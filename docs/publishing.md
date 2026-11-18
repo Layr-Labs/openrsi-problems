@@ -114,11 +114,12 @@ Build and test its evaluator from this repository:
 docker build --platform linux/arm64 -t openrsi-problem-echo-42:dev problems/echo.42
 ```
 
-The definition retains the existing `echo.42` / `v1` identity for provenance.
+The definition stages `echo.42` / `v2` with solver-facing `authoring.json`.
+The existing published v1 package is unchanged.
 For a fresh disposable test catalog, it can be published with the same generic
 publisher and a source record containing this checkout's full `problems_commit`.
 For an existing dev catalog, choose a new release identifier before publishing
-changed bytes or provenance. Do not replace the existing v1 package.
+changed bytes or provenance. Do not replace an existing package.
 
 ## Historical client compatibility snapshot
 
