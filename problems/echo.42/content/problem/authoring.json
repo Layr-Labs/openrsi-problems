@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "overview": "A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.",
+  "links": [
+    {
+      "label": "Problem statement",
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/echo.42/content/problem/description.md"
+    },
+    {
+      "label": "Package source",
+      "url": "https://github.com/Layr-Labs/openrsi-problems/tree/main/problems/echo.42"
+    }
+  ]
+}
