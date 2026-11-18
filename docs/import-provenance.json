@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "imports": [
+    {
+      "repository": "https://github.com/Layr-Labs/openrsi-space-dev.git",
+      "commit": "c297d64a24c12870b466c804c58d46c2111ccf2d",
+      "source": "src/openrsi_space/problem-set/ecdsa-fail",
+      "destination": "problems/ecdsa.fail/content/problem",
+      "files": {
+        "problems/ecdsa.fail/content/problem/README.md": "23489355c6010d53955d3ea91001e9b9f327ddafc46d3b071db12d7b9beab8b6",
+        "problems/ecdsa.fail/content/problem/description.md": "42ba9649dbece86c2bd09d4d4439dc07003b77478ecc5120e8700d004159fb6a",
+        "problems/ecdsa.fail/content/problem/historical/README.md": "b9023034a267a443587313607ef6b3c2954f7aaf6ccbf2cc255282f776cf1b6a",
+        "problems/ecdsa.fail/content/problem/historical/checkpoints/4b9cfbb55d002bb23ca020ae101d3e332fe275e5.yaml": "c5a448b1378fc9231379d44c58d2219c35612404fc86fc9f48a9dd9f38ba6e6f",
+        "problems/ecdsa.fail/content/problem/historical/checkpoints/62ae3d00d1e01d7bc640b5163cfea8dabffd8392.yaml": "b88715b67c43e17f4f59bcc6a17fec259749f91eea632857c32107e38246aa0f",
+        "problems/ecdsa.fail/content/problem/historical/checkpoints/afcc72ef9dce8cec98f2310fd3ca27d0dd021f2e.yaml": "3e2316c57e75a644fb4c77d75e51f1e7f743cf7b62a77242565b751bf75b1c67",
+        "problems/ecdsa.fail/content/problem/historical/checkpoints/c6f6d2c7f50353259241e296458afb0e651e6c37.yaml": "66f8f81b909d20ab4bd5b6540c7b2addf29b285c237fdf5e98752831fe87930d",
+        "problems/ecdsa.fail/content/problem/historical/problem.yaml": "dfb501c5c477b43011be61d0eb7a72f5a38c3780bfa70ce7a350721aa91ac0f0",
+        "problems/ecdsa.fail/content/problem/historical/run-spec.yaml": "6f01f1dbf89f35e11c9b077a1af5c3c9cf76fd6104b196156c77dc591ed03b2e",
+        "problems/ecdsa.fail/content/problem/historical/task/statement.txt": "64bb3f9135dfd719581059cef683d1d79a4366179d5dc0bc16311533ed44b4ee",
+        "problems/ecdsa.fail/content/problem/historical/task/task.yaml": "c829e53b1b6af3ec557da9da26522c75fc0cfe61a95c4395c874487d0fa5aa8f",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/06-haner-improved-quantum-circuits-ecdlp.pdf": "ed7daaba41f3a6d2a42536b977a91a97e343a23a9f0d9324d3b9aaf3eb0848c2",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/17-gidney-classical-quantum-adder.pdf": "31c8fb8d52329c79cd29816d8c22087d5e84aa6fee46458f1f5c0ef726adba3f",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/19-gidney-windowed-quantum-arithmetic.pdf": "a2196cd3a0e39958865dc958cd59a565de49af01f52562911f8bc535d34120a4",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/22-luongo-measurement-uncomputation-modular-arithmetic.pdf": "c5b152e5dbfdbc767e49edaec45f3550e623fdefa269fdabed0ab578d7a392f0",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/28-khattar-optimized-dqi-circuits.pdf": "dcbbd0034ebcc3918a31ecc211ab108ec3a11d02840a78f504f915b73a5370ca",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/30-kornerup-spooky-pebble-game.pdf": "13ee62c1108a9a2bd9654235f6ad6cffe30660c35f524b60dd54a38af8d18997",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/README.md": "e3187963a63452b2cc2461bfd93640511c2ab1ef740a8b6866895984903c4798",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/arxiv-2606-02235v1.pdf": "8744ef6db6c60b62d952a1dd24e5bd433242af970f4755c8b49b020a731584af",
+        "problems/ecdsa.fail/content/problem/knowledge-base/bundled/arxiv-2609-28882v1.pdf": "a82133bcf4d42fe8bb8cd0ddfd223c29a820bbe685eb2e318ce073f58e04465a",
+        "problems/ecdsa.fail/content/problem/knowledge-base/licenses-v1.json": "eb79db9da5146d95b475227db385b4d875b88ce7d12be6fe4e55d6d1b9d79834",
+        "problems/ecdsa.fail/content/problem/knowledge-base/v1.json": "73153a6bc42f62535c9828fd44a589e5cde8f406c421dccc1b87b74f9dd07460",
+        "problems/ecdsa.fail/content/problem/releases/v1.json": "f526ae84a746fb8c0d6871b28492425b1e046c6e2432d7f6f1111ee8733bf3af",
+        "problems/ecdsa.fail/content/problem/runtime-assets.json": "e0a66b9ed58a8716ee9ba58d0e49fe0aca5d53ada9315fe3aa6d62d5c4c844e8",
+        "problems/ecdsa.fail/content/problem/scaffolds/ecdsa-point-add-sdk-v1/candidate/mod.rs": "3f9ce9b329eea0074b990dcc5a09effd28d71d00e603016359d48d04a1283a56",
+        "problems/ecdsa.fail/content/problem/scaffolds/ecdsa-point-add-sdk-v1/scaffold.yaml": "4d321f0cd56afbf672f41c1a9d9e18ca6932813b164d2634fcb1957ce69a6f7b",
+        "problems/ecdsa.fail/content/problem/scaffolds/ecdsa-point-add-sdk-v1/trusted/POINT_ADD_SDK.md": "ed62eb2742cfae4a8fdbfd6582793a7de79366fa595530a44561f4c9ffe8bef5",
+        "problems/ecdsa.fail/content/problem/scaffolds/ecdsa-point-add-sdk-v1/trusted/point_add_sdk.rs": "d1df97ad7223eea4cfe1f11f8027165a655ab4b584719366091998d30bafb8b6",
+        "problems/ecdsa.fail/content/problem/verifiers/README.md": "ece7ab6b6bcd8abe06afaf2bdc8d931016d6b5af1474ac710e5e66804cc776e2",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/Dockerfile": "53e518e0823de77327a2adc7e2b5cea8a3d09606f8074177eda91090e88cf973",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/evaluator.lock.yaml": "4427e1c6400166a21d848f045b475c86057ed4d535d40c9dd498d230af6fdebc",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/grade.py": "e57b67977b4e326bf92080b126cbf6df2a6b7c78216ab8ebada711591e46cf66",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/low-memory-ops-streaming.patch": "900ae7eb76fd57f59bd1d3e0a6b67a6cfa64c06040adb97079552cd8bf0d47c7",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/serve.py": "abc5c1ee470aa3d6e150d5ea3965f7b6de6f3611236e227871bf1f61dfa45ce3",
+        "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/test.sh": "1cb986d677595cfd0484bdf73b288c19d579be48d60ac3cf56122f537a1663f5",
+        "problems/ecdsa.fail/content/problem/verifiers/experiment-bin/Dockerfile": "17f6febf1524643e5ea90e4272543d1f2bf085eb18e861fbafb802b53ca786d2",
+        "problems/ecdsa.fail/content/problem/verifiers/experiment-bin/evaluator.lock.yaml": "e7c0f5f4d609883d51ef9c9d389042f75ad5ce9c1d944ad1c322563f481af7e4",
+        "problems/ecdsa.fail/content/problem/verifiers/experiment-bin/grade.py": "f756bfeace2a8a76b46dc4c9a6908659b7bb128dd1dc672072ff5c86599038b6",
+        "problems/ecdsa.fail/content/problem/verifiers/experiment-bin/serve.py": "28af0919e5d389887b2c21c9aa6c7ec9a9165487fc86a7cb3aef674221b875d4",
+        "problems/ecdsa.fail/content/problem/verifiers/experiment-bin/test.sh": "1cb986d677595cfd0484bdf73b288c19d579be48d60ac3cf56122f537a1663f5"
+      }
+    },
+    {
+      "repository": "https://github.com/Layr-Labs/openrsi-space-dev.git",
+      "commit": "c297d64a24c12870b466c804c58d46c2111ccf2d",
+      "source": "problem-packages/ecdsa.fail",
+      "destination": "problems/ecdsa.fail",
+      "files": {
+        "problems/ecdsa.fail/Dockerfile": "e31601d5f9fafee493232e7420524acfc96516f55b6ec9c36e905817f3c66359",
+        "problems/ecdsa.fail/Trusted.Dockerfile": "6ee5f3016e89c440d1bf1b548c4e7a5eb32dfd8c979ef1a500a11289820773dc",
+        "problems/ecdsa.fail/build.sh": "5a8052b320aed4f504acea54fa0e316196cca1e717232e390993b1fa2af1c7a2",
+        "problems/ecdsa.fail/definition.json": "d8fd2b61365907e82ab7e89021d09c8f82e1c91ce6d86d1d5c78889888b0d9f4",
+        "problems/ecdsa.fail/score.py": "05a6e12060cabdc81c0bed352840192bcbe80b11491a97db335bbc9fe15c5d5a"
+      }
+    },
+    {
+      "repository": "https://github.com/Layr-Labs/enchantment.git",
+      "commit": "dbf12df79f380fbb96eadd0193512ea1dc257db0",
+      "source": "guest/problems/echo.42",
+      "destination": "problems/echo.42",
+      "files": {
+        "problems/echo.42/Dockerfile": "a16a5b5ffd35d5d31b39e696ab78b6b2c53ac1f8523ace9a87fb7f8866da68f9",
+        "problems/echo.42/build.py": "4f21a257d294762b59eadebeb1219b33c3a9ec754b6e64ae2a0db05bb17234b3",
+        "problems/echo.42/content/problem/description.md": "eaa1a01f8f8712d27cea91a44ecab68668ab4083b6600948e2e9ebdc7c5132ea",
+        "problems/echo.42/content/workspace/answer/answer.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+        "problems/echo.42/definition.json": "339c19f816f48d120483faf198c83a2e4d96be1211babdb277ed4dca08921a70",
+        "problems/echo.42/score.py": "fcad933dc83163d5fda2b7759af3c935e4c012c96a13c87cc28d7c061c9ec226"
+      }
+    },
+    {
+      "repository": "https://github.com/Layr-Labs/openrsi-space-dev.git",
+      "commit": "c297d64a24c12870b466c804c58d46c2111ccf2d",
+      "source": "tools/problem-publisher",
+      "destination": "tools/problem-publisher",
+      "files": {
+        "tools/problem-publisher/UPSTREAM.json": "49c30e26318632490f29f3802de146e246be5ae8dd7caf4d4ba0c9c2f9e57858",
+        "tools/problem-publisher/publisher/publish.py": "61e94d0a079dd76dc52e4694eca2a199dee7b892a7e7e4bee2a8e794f7b65a97",
+        "tools/problem-publisher/shared/openrsi_contract.py": "23f8d647e02f5f84ded744500bbf0e90e2cca754e37a61f5e6e8259c6a146fcd",
+        "tools/problem-publisher/shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2"
+      }
+    }
+  ]
+}
