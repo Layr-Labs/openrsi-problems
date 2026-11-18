@@ -35,10 +35,33 @@ not be silently refreshed when the published problem changes.
 
 This source migration does not republish an existing release or change verifier
 approvals. ECDSA's adapter remains the staged, unpublished v4 definition. Echo
-42's source describes the existing v1 package. A future build that changes
+42 is staged as unpublished v2 to add authoring metadata; existing v1 remains
+available under its original signed hash. A future build that changes
 package bytes or provenance must use a new release identifier before publishing
 to an existing catalog. Keep old content-addressed archives available.
 
 A problem that fits the current package/runtime contract does not require a
 new VM. New execution features still need runtime qualification. Publishing a
 package and approving it for attested execution remain separate steps.
+
+## Solver-facing guidance
+
+Each problem owns `content/problem/authoring.json`: plain-text overview,
+objective, harness-author requirements and HTTPS resource links, using schema
+version 1. See Enchantment's
+[guide contract](https://github.com/Layr-Labs/enchantment/blob/main/docs/problem-ownership.md).
+The manager displays this file after verifying and downloading the signed
+package, and includes the selected version's requirements in the coding-agent
+handoff. Adding a problem needs no problem-specific dashboard code.
+
+Current published packages predate this file. `catalog/legacy-guides.json`
+explicitly binds their exact signed document hashes to help authored here.
+`script/export-client-guides.py --revision <commit> --output <file>` exports a
+small generated manager fallback with source hashes. It does not rewrite a
+published package, override embedded guidance, or apply rules to future
+versions of the same problem. Never widen these bindings to all versions.
+
+Guidance is explanatory text, not executable policy. The current OpenRSI
+execution-report contract minimizes valid nonnegative scores. A different
+metric direction requires a coordinated execution/verifier contract change;
+putting it in help text cannot change scoring.

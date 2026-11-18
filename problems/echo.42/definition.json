@@ -1,1 +1,17 @@
-{"id":"echo.42","release":"v1","title":"Echo 42","description":"A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.","evaluator":{"candidate_path":"answer","build":["python","/opt/problem/build.py"],"score":["python","/opt/problem/score.py"]}}
+{
+  "id": "echo.42",
+  "release": "v2",
+  "title": "Echo 42",
+  "description": "A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.",
+  "evaluator": {
+    "candidate_path": "answer",
+    "build": [
+      "python",
+      "/opt/problem/build.py"
+    ],
+    "score": [
+      "python",
+      "/opt/problem/score.py"
+    ]
+  }
+}
