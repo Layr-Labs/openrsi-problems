@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "id": "echo.42",
+      "release": "v1",
+      "snapshot": "97a160b19f966e6b73821ade6167ff452eca4e8d30f264d9909cd401f92e4d6d",
+      "source": "problems/echo.42/content/problem/authoring.json"
+    },
+    {
+      "id": "ecdsa.fail",
+      "release": "v3",
+      "snapshot": "709d0c4cb9e9cebf10da35c74a17dedb8b37cd1f8b91fb9c662fe79404bbf124",
+      "source": "problems/ecdsa.fail/content/problem/authoring.json"
+    }
+  ]
+}

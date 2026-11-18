@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Publish Enchantment-compatible releases from operator-reviewed inputs."""
+import argparse
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import stat
+import re
+import subprocess
+import sys
+import tempfile
+import shutil
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / 'tools/problem-publisher'
+sys.path.insert(0, str(UPSTREAM / 'shared'))
+from openrsi_contract import canonical, read_regular, strict_json
+from problem_package import verify, extract
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+
+def public_key(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_nlink != 1:
+        raise ValueError('Signing key must be a private regular file (chmod 600), without links.')
+    return Ed25519PrivateKey.from_private_bytes(read_regular(path, 32)).public_key().public_bytes(
+        Encoding.Raw, PublicFormat.Raw).hex()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    init = sub.add_parser('init')
+    for arg in ('key', 'source'): init.add_argument('--' + arg, required=True, type=Path)
+    init.add_argument('--url', required=True)
+    release = sub.add_parser('release')
+    for arg in ('key', 'definition', 'content', 'store', 'source-record'):
+        release.add_argument('--' + arg, required=True, type=Path)
+    release.add_argument('--image', required=True, help='Already built and tested Linux ARM64 evaluator image')
+    check = sub.add_parser('verify')
+    check.add_argument('--store', required=True, type=Path)
+    check.add_argument('--source', required=True, type=Path)
+    args = parser.parse_args()
+    publisher = [sys.executable, str(UPSTREAM / 'publisher/publish.py')]
+    if args.command == 'init':
+        url = urlsplit(args.url)
+        if (url.scheme != 'https' and not (url.scheme == 'http' and url.hostname == '127.0.0.1')
+                or url.username or url.password or url.query or url.fragment or not url.hostname
+                or not url.path.endswith('/catalog.json')):
+            raise ValueError('Supply an HTTPS catalog.json URL.')
+        if args.source.exists(): raise ValueError('Source configuration already exists.')
+        subprocess.run([*publisher, 'init', '--key', str(args.key), '--source', str(args.source), '--url', args.url], check=True)
+        return
+    if args.command == 'verify':
+        public = strict_json(args.source.read_bytes())['public_key']
+        catalog = strict_json((args.store / 'catalog.json').read_bytes())
+        if catalog.get('version') != 1 or len(catalog['packages']) > 100: raise ValueError('Invalid catalog.')
+        identities = set()
+        for envelope in catalog['packages']:
+            manifest = verify(envelope, public)
+            identity = (manifest['id'], manifest['release'])
+            if identity in identities: raise ValueError('Duplicate release.')
+            identities.add(identity)
+            with tempfile.TemporaryDirectory() as tmp:
+                extract(args.store / (manifest['archive']['sha256'] + '.tar'), Path(tmp), manifest)
+        print(json.dumps({'verified_packages': len(identities)}))
+        return
+    public = public_key(args.key)
+    record = strict_json(args.source_record.read_bytes())
+    if (not isinstance(record, dict) or not 1 <= len(record) <= 32
+            or any(not re.fullmatch(r'[a-z][a-z0-9_]{0,63}_commit', k)
+                   or not isinstance(v, str) or not re.fullmatch(r'[0-9a-f]{40}', v)
+                   for k, v in record.items())):
+        raise ValueError('Source revisions must map component_commit names to full Git commit hashes.')
+    for path in args.content.rglob('*'):
+        mode = path.lstat().st_mode
+        if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise ValueError('Publisher content must contain only regular files and directories.')
+    args.store.mkdir(parents=True, exist_ok=True)
+    with (args.store / '.publish.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        catalog = args.store / 'catalog.json'
+        if catalog.exists():
+            current = strict_json(catalog.read_bytes())
+            if len(current['packages']) >= 100 or len(catalog.read_bytes()) > 4 * 1024**2 - 128 * 1024:
+                raise ValueError('App v1 catalog limit reached; retain archives and retire old catalog entries explicitly.')
+            for item in current['packages']: verify(item, public)
+        with tempfile.TemporaryDirectory() as tmp:
+            content = Path(tmp) / 'content'
+            shutil.copytree(args.content, content, symlinks=True)
+            problem = content / 'problem'
+            if problem.is_symlink() or not problem.is_dir(): raise ValueError('Missing regular problem directory.')
+            provenance = problem / 'source-revisions.json'
+            if provenance.exists() or provenance.is_symlink(): raise ValueError('Source revision file is publisher-owned.')
+            provenance.write_bytes(canonical(record) + b'\n')
+            subprocess.run([*publisher, 'release', '--key', str(args.key), '--definition', str(args.definition),
+                            '--content', str(content), '--store', str(args.store), '--image', args.image], check=True)
+        envelope = strict_json(catalog.read_bytes())['packages'][-1]
+        import base64
+        manifest_hash = hashlib.sha256(base64.b64decode(envelope['document'])).hexdigest()
+        print(json.dumps({'problem_sha256': manifest_hash, 'publisher_public_key': public}))
+
+
+if __name__ == '__main__':
+    main()
