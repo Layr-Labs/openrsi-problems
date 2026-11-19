@@ -13,6 +13,8 @@ solvers do not need to clone this repository.
 
 ## Develop and publish
 
+- [Authoring guide](docs/authoring.md): create an unpublished draft, test its
+  evaluator and reference harness locally, and prepare a GitHub PR.
 - [Publishing guide](docs/publishing.md): build, validate and sign a release.
 - [Repository boundaries](docs/architecture.md): source, runtime and release ownership.
 - [Migration provenance](docs/import-provenance.json): original revisions and file hashes.

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {"name": "correct", "candidate": "tests/correct", "expected": {"status": "evaluated", "score": 1}},
+    {"name": "wrong-answer", "candidate": "tests/wrong", "expected": {"status": "evaluated", "score": 0}},
+    {"name": "missing-answer", "candidate": "tests/missing", "expected": {"status": "invalid"}}
+  ],
+  "reference": {"path": "reference", "expected": {"status": "evaluated", "score": 1}}
+}
