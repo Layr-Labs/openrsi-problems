@@ -8,6 +8,53 @@ rebuild for each problem.
 Python 3.11+ runs the authoring CLI. Start Docker for execution checks; the
 examples use Linux ARM64 images and make no model calls.
 
+## One handoff from a challenge URL or idea
+
+The manager's **Create a problem** flow accepts a challenge link or a short
+description. Technical fields are optional. Its generated handoff asks the
+coding agent to research the sources, adapt the evaluator, implement and test
+the problem, and open a source PR for review. It does not authorize merging,
+signing or publishing a release.
+
+**Participants submit harnesses. A harness produces a candidate. A separate
+trusted evaluator grades that candidate locally in OpenRSI.** Keep these
+roles explicit even when the upstream challenge accepts candidate programs
+directly. The upstream hosted grading service is not OpenRSI's evaluation
+path, and a score claimed by a harness or candidate is not authoritative.
+
+The coding agent should follow the original statement, source and evaluator
+documentation, preserve source links and licenses, and handle routine
+implementation and dependency decisions itself. Ask the creator only about
+essential missing or conflicting rules, or a proposed scoring change. Do not
+turn source research into another form for the creator to fill out. If access
+or a dependency truly blocks progress, preserve the work and report the
+specific blocker with evidence.
+
+### Verify the local target before adapting the evaluator
+
+Inspect the configured manager's System information, selected VM's
+`image-manifest.json` and runtime pins, and the matching runtime's harness and
+evaluator contracts. The current Mac runtime uses Linux ARM64; verify the
+selected local version rather than assuming it from an upstream image name.
+Keep the Mac host, development Docker environment, selected VM and upstream
+hosted grader distinct.
+
+An upstream grader's x86/amd64 host or CI runner does **not** establish an x86
+requirement for the problem. Inspect source, build scripts and dependencies,
+try a native build for the verified local target, and inspect the built
+images' `Os` and `Architecture`. Adapt portable evaluator code without changing
+the challenge's correctness or score semantics. Declare an architecture
+blocker only with a specific required binary, instruction or dependency and
+a reproducible local build/run failure.
+
+Run a reference harness that generates a candidate and sends it through the
+real local trusted evaluator, including the relevant compiler, solver or
+simulator. A mock or grader-only test does not establish this complete path.
+Record the runtime identity, evidence paths and test commands in the PR.
+Docker authoring checks are not measured VM qualification: compare actual
+runtime contracts and limits, run additional local integration checks where
+available, and state precisely what remains unverified.
+
 ## 1. Create a draft
 
 ```sh
@@ -102,8 +149,11 @@ gh pr create --repo Layr-Labs/openrsi-problems --base main \
   --title "Add my-problem" --body-file local/my-problem-pr.md
 ```
 
-Agents should return the passing report and proposed changes for the author's
-review before opening the PR unless the author has already authorized submission.
+The manager's generated handoff authorizes the agent to complete these checks
+and open the source PR for review, without another routine approval round.
+Return the PR link, source folder, actual test report and remaining
+qualification gaps. Other authoring sessions follow the author's instructions
+about whether to submit or only prepare a PR.
 There is no new HTTP submission API. GitHub is the source review interface.
 A report is reproducible author evidence, not trusted attestation; reviewers
 must inspect and rerun the code.
