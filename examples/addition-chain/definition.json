@@ -1,0 +1,11 @@
+{
+  "id": "addition-chain",
+  "release": "v1",
+  "title": "Addition chain",
+  "description": "An unpublished authoring example: find a short addition chain for 15.",
+  "evaluator": {
+    "candidate_path": "answer",
+    "build": ["python", "/opt/problem/build.py"],
+    "score": ["python", "/opt/problem/score.py"]
+  }
+}
