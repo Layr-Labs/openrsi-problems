@@ -10,7 +10,7 @@ examples use Linux ARM64 images and make no model calls.
 
 ## One handoff from a challenge URL or idea
 
-The manager's **Create a problem** flow accepts a challenge link or a short
+The manager's **Import problem** flow accepts a challenge link or a short
 description. Technical fields are optional. Its generated handoff asks the
 coding agent to research the sources, adapt the evaluator, implement and test
 the problem, and open a source PR for review. It does not authorize merging,
