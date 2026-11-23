@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "requirements": {
+    "os": "linux",
+    "architecture": "arm64",
+    "capabilities": [
+      "offline-v1",
+      "two-stage-data-v1",
+      "isolated-candidate-subprocess-v1"
+    ]
+  },
+  "protected_stages": {
+    "prepare": {
+      "command": [
+        "python",
+        "/opt/problem/prepare.py"
+      ],
+      "limits": {
+        "memory_mib": 128,
+        "cpus": 1,
+        "timeout_seconds": 5
+      }
+    },
+    "candidate": {
+      "command": [
+        "python",
+        "-u",
+        "/input/program.py"
+      ],
+      "limits": {
+        "memory_mib": 128,
+        "cpus": 1,
+        "timeout_seconds": 5
+      }
+    }
+  },
+  "score": {
+    "name": "Validated protocol",
+    "unit": "",
+    "kind": "integer",
+    "direction": "minimize"
+  }
+}

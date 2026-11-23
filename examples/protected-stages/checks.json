@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {
+      "name": "valid",
+      "candidate": "tests/valid",
+      "expected": {
+        "status": "evaluated",
+        "score": 1
+      }
+    },
+    {
+      "name": "invalid",
+      "candidate": "tests/invalid",
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "timeout",
+      "candidate": "tests/timeout",
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "linked-output",
+      "candidate": "tests/linked-output",
+      "expected": {
+        "status": "invalid"
+      }
+    }
+  ],
+  "reference": {
+    "path": "reference",
+    "expected": {
+      "status": "evaluated",
+      "score": 1
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "protected-stages-example",
+  "release": "draft-v1",
+  "title": "Protected stage example",
+  "description": "Offline development example for isolated candidate programs and trusted scoring.",
+  "evaluator": {
+    "candidate_path": "answer",
+    "build": [
+      "python",
+      "/opt/problem/build.py"
+    ],
+    "score": [
+      "python",
+      "/opt/problem/score.py"
+    ]
+  }
+}
