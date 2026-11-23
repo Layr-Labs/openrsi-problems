@@ -2,6 +2,9 @@
 
 Canonical problem sources and publishing workflows for OpenRSI.
 
+For persistent local drafts, agent registration and offline Workspace tests, see
+[Manager drafts](docs/manager-drafts.md).
+
 | Problem | Source | Purpose |
 | --- | --- | --- |
 | ECDSA Fail | [problems/ecdsa.fail](problems/ecdsa.fail) | Research elliptic-curve point-addition circuits |
@@ -13,8 +16,12 @@ solvers do not need to clone this repository.
 
 ## Develop and publish
 
+- [Import an existing challenge](docs/importing.md): reuse ECDSA Fail's evaluator
+  pattern, adapt executable candidates, and save a draft for local testing.
 - [Authoring guide](docs/authoring.md): create an unpublished draft, test its
   evaluator and reference harness locally, and prepare a GitHub PR.
+- [Preparation and delivery contract](docs/check-contract.md): one `problem.py check`
+  command, dependency recipes, runtime compatibility, retained packages and exact-byte publication.
 - [Publishing guide](docs/publishing.md): build, validate and sign a release.
 - [Repository boundaries](docs/architecture.md): source, runtime and release ownership.
 - [Migration provenance](docs/import-provenance.json): original revisions and file hashes.
