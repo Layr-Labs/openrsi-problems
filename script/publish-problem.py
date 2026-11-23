@@ -40,10 +40,18 @@ def main():
     for arg in ('key', 'definition', 'content', 'store', 'source-record'):
         release.add_argument('--' + arg, required=True, type=Path)
     release.add_argument('--image', required=True, help='Already built and tested Linux ARM64 evaluator image')
+    prepared = sub.add_parser('release-prepared', help='Sign the exact package that passed problem.py check, without rebuilding.')
+    for arg in ('key', 'store', 'delivery', 'problem'):
+        prepared.add_argument('--' + arg, required=True, type=Path)
     check = sub.add_parser('verify')
     check.add_argument('--store', required=True, type=Path)
     check.add_argument('--source', required=True, type=Path)
     args = parser.parse_args()
+    if args.command == 'release-prepared':
+        import problem as author
+        from problem_delivery import publish
+        print(json.dumps(publish(args.delivery, args.problem, args.key, args.store, author)))
+        return
     publisher = [sys.executable, str(UPSTREAM / 'publisher/publish.py')]
     if args.command == 'init':
         url = urlsplit(args.url)

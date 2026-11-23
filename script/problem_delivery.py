@@ -1,0 +1,218 @@
+"""Immutable payload preparation and publication; signatures stay outside the payload."""
+import base64
+import gzip
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+from check_contract import canonical
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / "tools/problem-publisher"
+MAX_PACKAGE = 2 * 1024**3
+MAX_IMAGE_EXPORT = 32 * 1024**3
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def tools_hash():
+    paths = [*sorted((ROOT / "script").glob("*.py")),
+             *sorted((UPSTREAM / "shared").glob("*.py")), UPSTREAM / "publisher/publish.py"]
+    return hashlib.sha256(canonical({p.relative_to(ROOT).as_posix(): file_hash(p) for p in paths})).hexdigest()
+
+
+def package_api():
+    # Use exactly the pinned package validator used by the existing publisher.
+    sys.path.insert(0, str(UPSTREAM / "shared"))
+    import problem_package
+    return problem_package
+
+
+def exported_image_id(path):
+    # This helper handles both Docker classic and containerd image stores.
+    spec = importlib.util.spec_from_file_location("pinned_publisher", UPSTREAM / "publisher/publish.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(UPSTREAM / "shared"))
+    spec.loader.exec_module(module)
+    return module.exported_image_id(path)
+
+
+def export_image(image, target, timeout=600):
+    """Bound disk growth and deadline while Docker exports; never retain partial output."""
+    with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+        raw = Path(temporary) / "image.tar"
+        with raw.open("wb") as output, tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(["docker", "image", "save", image], stdout=output, stderr=errors)
+            deadline = time.monotonic() + timeout
+            try:
+                while process.poll() is None:
+                    size = raw.stat().st_size
+                    if size > MAX_IMAGE_EXPORT:
+                        raise ValueError(f"Raw Docker image export reached {size / 1024**3:.2f} GiB, "
+                                         f"exceeding the {MAX_IMAGE_EXPORT / 1024**3:g} GiB staging limit.")
+                    if time.monotonic() >= deadline:
+                        raise ValueError(f"Docker image export timed out after {timeout:g} seconds "
+                                         f"({size / 1024**3:.2f} GiB exported).")
+                    time.sleep(.1)
+                if process.returncode:
+                    raise ValueError("Docker image export failed.")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+        if raw.stat().st_size > MAX_IMAGE_EXPORT:
+            raise ValueError(f"Raw Docker image export reached {raw.stat().st_size / 1024**3:.2f} GiB, "
+                             f"exceeding the {MAX_IMAGE_EXPORT / 1024**3:g} GiB staging limit.")
+        try:
+            with raw.open("rb") as source, target.open("xb") as output:
+                with gzip.GzipFile(fileobj=output, mode="wb", filename="", mtime=0, compresslevel=1) as compressed:
+                    while chunk := source.read(1024**2):
+                        compressed.write(chunk)
+                        if output.tell() > MAX_PACKAGE:
+                            raise ValueError("Compressed image exceeds the 2 GiB package limit.")
+            if target.stat().st_size > MAX_PACKAGE:
+                raise ValueError("Compressed image exceeds the 2 GiB package limit.")
+            return exported_image_id(target)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
+
+def prepare(author, folder, definition, image, directory):
+    evaluator = directory / "evaluator.tar.gz"
+    image_id = export_image(image, evaluator)
+    package = directory / "package.tar"
+    content = author.source_files(folder / "content")
+    total = evaluator.stat().st_size + sum(len(raw) for raw, _ in content.values())
+    if total + (len(content) + 1) * 1024 + 10240 > MAX_PACKAGE:
+        raise ValueError("Published package exceeds 2 GiB.")
+    with tarfile.open(package, "w", format=tarfile.USTAR_FORMAT) as archive:
+        for name, path in [("evaluator.tar.gz", evaluator), *[
+                (name, folder / "content" / name) for name in sorted(content)]]:
+            entry = tarfile.TarInfo(name)
+            entry.mode, entry.size = 0o644, path.stat().st_size
+            with path.open("rb") as source:
+                archive.addfile(entry, source)
+    manifest = {**definition, "version": 1, "interface": "openrsi-problem-v1",
+                "archive": {"sha256": file_hash(package), "bytes": package.stat().st_size},
+                "evaluator": {**definition["evaluator"], "image": image_id}}
+    (directory / "manifest.json").write_bytes(canonical(manifest))
+    evaluator.unlink()  # The one immutable copy is now in package.tar.
+    return manifest
+
+
+def extract(directory, destination, author):
+    manifest = author.json_read(directory / "manifest.json", 128 * 1024)
+    package_api().extract(directory / "package.tar", destination, manifest)
+    if exported_image_id(destination / "evaluator.tar.gz") != manifest["evaluator"]["image"]:
+        raise ValueError("Package evaluator image differs from its manifest.")
+    return manifest
+
+
+def verified_delivery(directory, folder, author):
+    """Reports are reproducible author evidence, not authenticated remote attestations."""
+    report = author.json_read(directory / "report.json", 4 * 1024**2)
+    if (not isinstance(report, dict) or report.get("version") != 2 or report.get("kind") != "problem-check"
+            or report.get("passed") is not True or report.get("compatibility", {}).get("passed") is not True
+            or report.get("repeatability", {}).get("passed") is not True):
+        raise ValueError("Delivery has no passing preparation-and-test report.")
+    checks = report.get("checks")
+    if (not isinstance(checks, list) or not checks or any(item.get("passed") is not True for item in checks)
+            or not {"reference-harness", "missing-candidate"} <= {item.get("name") for item in checks}):
+        raise ValueError("Delivery lacks successful reference-harness and missing-candidate checks.")
+    if report.get("tools_sha256") != tools_hash():
+        raise ValueError("Authoring tools changed; rerun check.")
+    if report.get("environment", {}).get("protected_stages"):
+        evidence = report.get("stage_evidence")
+        if not isinstance(evidence, list) or not evidence:
+            raise ValueError("Protected-stage check lacks execution evidence.")
+        for item in evidence:
+            name = author.relative(item["path"])
+            if name.parts[0] != "logs" or len(name.parts) != 2:
+                raise ValueError("Invalid stage evidence path.")
+            path = directory / name
+            if path.is_symlink() or file_hash(path) != item["sha256"]:
+                raise ValueError("Protected-stage evidence changed or is missing.")
+    definition, _, files = author.validate(folder)
+    if report.get("source_sha256") != author.digest(files):
+        raise ValueError("Source changed; rerun check before review or publication.")
+    inventory = report.get("files", {})
+    if (not isinstance(inventory, dict) or not {"package.tar", "manifest.json", "reference.tar.gz"} <= inventory.keys()
+            or inventory.keys() - {"package.tar", "manifest.json", "reference.tar.gz", "dependencies.tar.gz"}):
+        raise ValueError("Delivery is missing immutable artifacts.")
+    for name, expected in inventory.items():
+        author.relative(name)
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or file_hash(path) != expected:
+            raise ValueError(f"Delivery file changed or is missing: {name}")
+    manifest = author.json_read(directory / "manifest.json", 128 * 1024)
+    if {key: manifest.get(key) for key in definition if key != "evaluator"} != {
+            key: value for key, value in definition.items() if key != "evaluator"}:
+        raise ValueError("Delivery manifest differs from the checked problem.")
+    if {k: v for k, v in manifest["evaluator"].items() if k != "image"} != definition["evaluator"]:
+        raise ValueError("Delivery evaluator differs from the source.")
+    if (report.get("payload_sha256") != inventory["package.tar"]
+            or manifest["archive"]["sha256"] != inventory["package.tar"]):
+        raise ValueError("Report does not identify this exact package.")
+    return manifest, report
+
+
+def publish(directory, folder, key_path, store, author):
+    """Operator action: sign verified bytes without Docker, builds, or repackaging."""
+    import fcntl
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    manifest, report = verified_delivery(directory, folder, author)
+    if report.get("verification_gaps") != []:
+        raise ValueError("Resolve the recorded verification gaps and rerun check before publishing.")
+    info = key_path.lstat()
+    if key_path.is_symlink() or info.st_mode & 0o077 or info.st_nlink != 1:
+        raise ValueError("Signing key must be a private regular file (chmod 600), without links.")
+    key = Ed25519PrivateKey.from_private_bytes(author.read_file(key_path, 32))
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+    raw = canonical(manifest)
+    api = package_api()
+    envelope = {"document": base64.b64encode(raw).decode(), "signature": key.sign(api.DOMAIN + raw).hex()}
+    api.verify(envelope, public)
+    if store.resolve() == directory.resolve() or store.resolve().is_relative_to(folder.resolve()):
+        raise ValueError("Keep the publication store separate from delivery and source.")
+    store.mkdir(parents=True, exist_ok=True)
+    with (store / ".publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        catalog_path = store / "catalog.json"
+        catalog = author.json_read(catalog_path, 4 * 1024**2) if catalog_path.exists() else {"version": 1, "packages": []}
+        if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
+            raise ValueError("Invalid or full v1 catalog.")
+        for item in catalog["packages"]:
+            previous = api.verify(item, public)
+            if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
+                raise ValueError("Release already exists; choose a new release identifier.")
+        with tempfile.TemporaryDirectory(dir=store) as temporary:
+            stage = Path(temporary)
+            # Copy first, then hash and extract that copy to guard changes during publication.
+            shutil.copyfile(directory / "package.tar", stage / "package.tar")
+            api.extract(stage / "package.tar", stage / "check", manifest)
+            target = store / (manifest["archive"]["sha256"] + ".tar")
+            if target.exists():
+                if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
+                    raise ValueError("Existing content-addressed archive is corrupt.")
+            else:
+                os.replace(stage / "package.tar", target)
+            catalog["packages"].append(envelope)
+            if len(canonical(catalog)) > 4 * 1024**2:
+                raise ValueError("Catalog exceeds the v1 size limit.")
+            author.write_json(catalog_path, catalog)
+    return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
+            "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,
+            "qualification_backend": report["runtime"]["backend"]}

@@ -1,0 +1,170 @@
+# Create and test a problem
+
+Open this repository as the project in your coding app, or start a terminal
+agent from its root. Problem-specific code and tests live here. The local
+manager consumes published packages. Problems that fit the runtime's supported
+execution contract need no problem-specific endpoint or VM rebuild. New execution
+facilities, such as protected stages, require separate runtime support.
+
+Python 3.11+ runs the authoring CLI. Start Docker for execution checks; the
+examples use Linux ARM64 images and make no model calls.
+
+For dependency preparation and end-to-end local validation, run:
+
+```sh
+uv run --locked python script/problem.py check problems/my-problem --runtime docker --local-only
+```
+
+This builds Docker images directly, tests fixtures and the reference harness,
+and retains a report and logs. It needs no Mac app, selected VM, signing key or
+publication archive. Register the folder in the manager to try another harness
+before the full suite passes. Repeat registration after source edits.
+
+Publication packaging is separate: omit `--local-only` when preparing the exact
+archive for publisher review. See [the delivery contract](check-contract.md).
+
+## Import a challenge with one handoff
+
+The manager's **Import a problem** flow accepts a challenge link or existing
+statement. Technical fields are optional. Its generated handoff asks the coding
+agent to research the sources, adapt the evaluator, and save a draft and test
+reports. Read the [import guide](importing.md) for the ECDSA Fail pattern and
+protected-stage alternative. Opening a PR, signing and publication are separate
+actions that require an explicit request.
+
+**Participants submit harnesses. A harness produces a candidate. A separate
+trusted evaluator grades that candidate locally in OpenRSI.** Keep these
+roles explicit even when the upstream challenge accepts candidate programs
+directly. The upstream hosted grading service is not OpenRSI's evaluation
+path, and a score claimed by a harness or candidate is not authoritative.
+
+The coding agent should follow the original statement, source and evaluator
+documentation, preserve source links and licenses, and handle routine
+implementation and dependency decisions itself. Ask the creator only about
+essential missing or conflicting rules, or a proposed scoring change. Do not
+turn source research into another form for the creator to fill out. If access
+or a dependency truly blocks progress, preserve the work and report the
+specific blocker with evidence.
+
+### Verify the local target before adapting the evaluator
+
+Inspect `docker info`, the problem's `environment.json`, and the built images'
+OS and architecture. Use the native Linux target when dependencies support it.
+Mac VM compatibility is a separate publication/attestation qualification step.
+
+An upstream grader's x86/amd64 host or CI runner does **not** establish an x86
+requirement for the problem. Inspect source, build scripts and dependencies,
+try a native build for the verified local target, and inspect the built
+images' `Os` and `Architecture`. Adapt portable evaluator code without changing
+the challenge's correctness or score semantics. Declare an architecture
+blocker only with a specific required binary, instruction or dependency and
+a reproducible local build/run failure.
+
+Run a reference harness that generates a candidate and sends it through the
+real local trusted evaluator, including the relevant compiler, solver or
+simulator. A mock or grader-only test does not establish this complete path.
+Record the runtime identity, evidence paths and test commands in the PR.
+Docker authoring checks are not measured VM qualification: compare actual
+runtime contracts and limits, run additional local integration checks where
+available, and state precisely what remains unverified.
+
+## 1. Create a draft
+
+```sh
+git switch -c problem/my-problem
+python3 script/problem.py init problems/my-problem --id my-problem --title "My problem"
+```
+
+This creates a working **addition-chain example**. Replace its statement,
+evaluator, fixtures and reference harness together with your actual problem.
+It is a starting point, not an automatically generated research challenge.
+Choose a fresh release identifier when changing an already published version.
+
+The folder contains:
+
+- `definition.json`: problem identity and the evaluator's build/score commands.
+- `content/problem/description.md`: task statement visible during execution.
+- `content/problem/authoring.json` (optional): separate instructions for harness
+  authors, such as a challenge-specific generality requirement.
+- `Dockerfile`, evaluator source: Linux ARM64 evaluator, pinned base image.
+- `checks.json`, `tests/`: expected outcomes for valid and invalid candidates.
+- `reference/`: a small, offline `openrsi-exec-v1` harness.
+
+Only `content/problem/` and `content/workspace/`, plus the built evaluator,
+enter the published package. Local fixtures and reference implementations
+remain review sources. Do not put private held-out answers in public source.
+The CLI rejects symlinks, special files, `.env` and key files.
+
+## 2. Validate and test locally
+
+```sh
+python3 script/problem.py validate problems/my-problem
+python3 script/problem.py check problems/my-problem --runtime docker --local-only --output local/my-problem-checks
+```
+
+`validate` checks source shape without Docker or publishing keys. `check --local-only` takes
+a temporary source snapshot, builds evaluator and reference images, runs the
+reference harness, and evaluates each fixture and the harness output twice in
+fresh containers. It writes a JSON report and returns a nonzero exit status
+when a check fails. Generated reports must live outside the problem folder.
+Source changes during testing fail the check; changes afterward invalidate
+the report for review.
+
+Candidate preparation reads `/candidate` and writes `/work/submission`.
+After it exits, only that regular data file crosses to the fresh scorer as
+`/input/submission`. The scorer writes `/output/result.json`:
+
+```json
+{"status": "evaluated", "score": 5}
+```
+
+or `{"status": "invalid", "reason": "..."}`. Valid scores are finite,
+nonnegative scalars; **lower is better**. The harness does not supply the
+trusted score. Optional `metrics` can explain evaluation. Crashes/timeouts of
+the trusted scorer are failures, not expected invalid answers.
+
+Echo 42 retains its existing integration-test convention: correct output
+returns raw score 1, wrong output 0. Its fixtures document that behavior
+without changing an existing release. Use a minimization score for new
+research problems, as the addition-chain example does.
+
+These are **local development checks**, not attested runs. Docker can fetch
+pinned base images; declared dependency downloads are verified by hash. Build
+steps and evaluator containers have no network. `environment.json` declares
+execution resources and capabilities. Containers and temporary snapshots/tags
+are cleaned up; Docker retains reusable build layers. Reports and candidates
+remain available for diagnosis. No image export limit applies to this local path.
+
+Local runs do not implement the interactive research evaluation endpoint.
+Publication and attestation qualification remain separate operator actions.
+
+## 3. Submit a GitHub PR for review
+
+```sh
+python3 script/problem.py review problems/my-problem \
+  --report local/my-problem-checks/report.json > local/my-problem-pr.md
+```
+
+Fill in the research question, licenses and scoring explanation in the
+generated PR text. Review the source and include the JSON report in the PR
+description (or attach it), then commit just the problem source and tests:
+
+```sh
+git add problems/my-problem
+git commit -m "Add my-problem source and local checks"
+git push -u origin HEAD
+gh pr create --repo Layr-Labs/openrsi-problems --base main \
+  --title "Add my-problem" --body-file local/my-problem-pr.md
+```
+
+The manager's generated instructions authorize local implementation, registration
+and testing. Open the source PR when the author requests publication review.
+Return its link, source folder, actual test report and remaining qualification gaps.
+There is no new HTTP submission API. GitHub is the source review interface.
+A report is reproducible author evidence, not trusted attestation; reviewers
+must inspect and rerun the code.
+
+After review and merge, an operator follows [Publishing](publishing.md) to
+build and sign an immutable release, update the catalog and arrange verifier
+approval. Draft checks do not change the public catalog, publish scores, or
+make a problem eligible for official attested runs.
