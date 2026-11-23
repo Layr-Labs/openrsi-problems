@@ -2,19 +2,35 @@
 
 Open this repository as the project in your coding app, or start a terminal
 agent from its root. Problem-specific code and tests live here. The local
-manager consumes published packages; it does not need a new endpoint or a VM
-rebuild for each problem.
+manager consumes published packages. Problems that fit the runtime's supported
+execution contract need no problem-specific endpoint or VM rebuild. New execution
+facilities, such as protected stages, require separate runtime support.
 
 Python 3.11+ runs the authoring CLI. Start Docker for execution checks; the
 examples use Linux ARM64 images and make no model calls.
 
-## One handoff from a challenge URL or idea
+For dependency preparation and end-to-end local validation, run:
 
-The manager's **Import problem** flow accepts a challenge link or a short
-description. Technical fields are optional. Its generated handoff asks the
-coding agent to research the sources, adapt the evaluator, implement and test
-the problem, and open a source PR for review. It does not authorize merging,
-signing or publishing a release.
+```sh
+uv run --locked python script/problem.py check problems/my-problem --runtime docker --local-only
+```
+
+This builds Docker images directly, tests fixtures and the reference harness,
+and retains a report and logs. It needs no Mac app, selected VM, signing key or
+publication archive. Register the folder in the manager to try another harness
+before the full suite passes. Repeat registration after source edits.
+
+Publication packaging is separate: omit `--local-only` when preparing the exact
+archive for publisher review. See [the delivery contract](check-contract.md).
+
+## Import a challenge with one handoff
+
+The manager's **Import a problem** flow accepts a challenge link or existing
+statement. Technical fields are optional. Its generated handoff asks the coding
+agent to research the sources, adapt the evaluator, and save a draft and test
+reports. Read the [import guide](importing.md) for the ECDSA Fail pattern and
+protected-stage alternative. Opening a PR, signing and publication are separate
+actions that require an explicit request.
 
 **Participants submit harnesses. A harness produces a candidate. A separate
 trusted evaluator grades that candidate locally in OpenRSI.** Keep these
@@ -32,12 +48,9 @@ specific blocker with evidence.
 
 ### Verify the local target before adapting the evaluator
 
-Inspect the configured manager's System information, selected VM's
-`image-manifest.json` and runtime pins, and the matching runtime's harness and
-evaluator contracts. The current Mac runtime uses Linux ARM64; verify the
-selected local version rather than assuming it from an upstream image name.
-Keep the Mac host, development Docker environment, selected VM and upstream
-hosted grader distinct.
+Inspect `docker info`, the problem's `environment.json`, and the built images'
+OS and architecture. Use the native Linux target when dependencies support it.
+Mac VM compatibility is a separate publication/attestation qualification step.
 
 An upstream grader's x86/amd64 host or CI runner does **not** establish an x86
 requirement for the problem. Inspect source, build scripts and dependencies,
@@ -86,10 +99,10 @@ The CLI rejects symlinks, special files, `.env` and key files.
 
 ```sh
 python3 script/problem.py validate problems/my-problem
-python3 script/problem.py test problems/my-problem --report local/my-problem-checks.json
+python3 script/problem.py check problems/my-problem --runtime docker --local-only --output local/my-problem-checks
 ```
 
-`validate` checks source shape without Docker or publishing keys. `test` takes
+`validate` checks source shape without Docker or publishing keys. `check --local-only` takes
 a temporary source snapshot, builds evaluator and reference images, runs the
 reference harness, and evaluates each fixture and the harness output twice in
 fresh containers. It writes a JSON report and returns a nonzero exit status
@@ -115,26 +128,21 @@ returns raw score 1, wrong output 0. Its fixtures document that behavior
 without changing an existing release. Use a minimization score for new
 research problems, as the addition-chain example does.
 
-These are **local development checks**, not App Attest runs. Docker builds
-can fetch base images, but `RUN` build steps and test containers have no
-network. Dependency-heavy recipes should prepare their base image separately.
-Execution uses no model credentials, read-only container roots, dropped
-capabilities and separate writable work directories. The diagnostic defaults
-are 1 CPU, 512 MiB, 128 processes and 60 seconds per stage (`--timeout` accepts
-1–1200 seconds); builds have a 10-minute deadline. The local artifact limit is
-64 MiB. Containers, source snapshots and temporary image tags are cleaned up;
-Docker may retain reusable build layers.
+These are **local development checks**, not attested runs. Docker can fetch
+pinned base images; declared dependency downloads are verified by hash. Build
+steps and evaluator containers have no network. `environment.json` declares
+execution resources and capabilities. Containers and temporary snapshots/tags
+are cleaned up; Docker retains reusable build layers. Reports and candidates
+remain available for diagnosis. No image export limit applies to this local path.
 
-This does not reproduce the measured Mac VM, gateway billing, interactive
-research evaluation, or runtime dependency network policy. Include separate
-qualification for features your problem depends on. Signing a release and
-approving it for attested execution are still operator actions.
+Local runs do not implement the interactive research evaluation endpoint.
+Publication and attestation qualification remain separate operator actions.
 
 ## 3. Submit a GitHub PR for review
 
 ```sh
 python3 script/problem.py review problems/my-problem \
-  --report local/my-problem-checks.json > local/my-problem-pr.md
+  --report local/my-problem-checks/report.json > local/my-problem-pr.md
 ```
 
 Fill in the research question, licenses and scoring explanation in the
@@ -149,11 +157,9 @@ gh pr create --repo Layr-Labs/openrsi-problems --base main \
   --title "Add my-problem" --body-file local/my-problem-pr.md
 ```
 
-The manager's generated handoff authorizes the agent to complete these checks
-and open the source PR for review, without another routine approval round.
-Return the PR link, source folder, actual test report and remaining
-qualification gaps. Other authoring sessions follow the author's instructions
-about whether to submit or only prepare a PR.
+The manager's generated instructions authorize local implementation, registration
+and testing. Open the source PR when the author requests publication review.
+Return its link, source folder, actual test report and remaining qualification gaps.
 There is no new HTTP submission API. GitHub is the source review interface.
 A report is reproducible author evidence, not trusted attestation; reviewers
 must inspect and rerun the code.

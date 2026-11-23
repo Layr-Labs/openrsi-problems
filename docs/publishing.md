@@ -18,6 +18,12 @@ Neither problem is authored in the manager or Enchantment repository.
 
 ## Publish
 
+For a delivery produced by `problem.py check`, prefer
+[`release-prepared`](check-contract.md#authorized-publication): it validates the
+source/report and signs the exact package that passed, without rebuilding or
+repackaging it. The legacy `release` commands below construct a new package and
+do not carry that exact-tested-package guarantee.
+
 Use a clean checkout and `uv sync --locked`. Initialize the dev key once,
 outside the repository and outside the served directory:
 

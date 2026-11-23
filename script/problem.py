@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shlex
 import shutil
 import stat
 import subprocess
@@ -187,11 +188,12 @@ def validate(folder):
     return definition, checks, files
 
 
-def run_command(argv, timeout=60):
+def run_command(argv, timeout=60, *, log_path=None):
     """Drain output continuously, retain a bounded tail, and always reap the process."""
     process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     output = bytearray()
     deadline = time.monotonic() + timeout
+    last_log = 0
     try:
         os.set_blocking(process.stdout.fileno(), False)
         with selectors.DefaultSelector() as ready:
@@ -206,12 +208,17 @@ def run_command(argv, timeout=60):
                     else:
                         output.extend(chunk)
                         del output[:-65536]
+                        if log_path and time.monotonic() - last_log >= .25:
+                            Path(log_path).write_bytes(output)
+                            last_log = time.monotonic()
         return process.wait(timeout=max(.1, deadline - time.monotonic())), output.decode(errors="replace")
     finally:
         if process.poll() is None:
             process.kill()
         process.wait()
         process.stdout.close()
+        if log_path:
+            Path(log_path).write_bytes(output)
 
 
 def docker(*args, timeout=60):
@@ -377,6 +384,69 @@ def test_problem(folder, report_path, seconds=60):
 
 
 def review(folder, report_path):
+    summary = json_read(report_path, 4 * 1024**2)
+    if not isinstance(summary, dict):
+        raise CheckError("Expected a JSON check report object.")
+    if summary.get("kind") == "problem-check" and summary.get("local_only"):
+        import problem_delivery
+        definition, _, files = validate(folder)
+        if (summary.get("passed") is not True or not summary.get("checks")
+                or not all(c.get("passed") is True for c in summary["checks"])
+                or summary.get("source_sha256") != digest(files)
+                or summary.get("tools_sha256") != problem_delivery.tools_hash()):
+            raise CheckError("Review requires passing local checks for the current source and tools.")
+        location = shlex.quote(str(folder.resolve()))
+        runtime = summary["runtime"]
+        gaps = summary.get("verification_gaps") or ["None declared; evaluator soundness still requires review."]
+        return f"""## Add {definition['title']} ({definition['id']} / {definition['release']})
+
+Research question, sources and licenses: [author/reviewer to complete]
+
+- Source SHA-256: `{summary['source_sha256']}`
+- Local runtime: {runtime['backend']} / {runtime.get('architecture')} ({runtime.get('execution_mode')})
+- {len(summary['checks'])} evaluator/reference cases passed, each run twice.
+- Images: `{json.dumps(summary.get('local_images', {}), sort_keys=True)}`
+
+Reproduce from source:
+```sh
+python3 script/problem.py check {location} --runtime docker --local-only --no-register --output /NEW/REPORT/DIRECTORY
+```
+
+Verification gaps:
+{chr(10).join('- ' + gap for gap in gaps)}
+
+Local source tests only. No publication package was produced and no attestation was performed.
+Before signing a release, the publisher must run the separate package checks and review the result.
+"""
+    if summary.get("kind") == "problem-check":
+        import problem_delivery
+        manifest, value = problem_delivery.verified_delivery(report_path.parent, folder, sys.modules[__name__])
+        runtime = value["runtime"]
+        gaps = value.get("verification_gaps") or ["None declared; reviewers must still assess evaluator soundness."]
+        absolute = folder.resolve()
+        location = shlex.quote(str(absolute.relative_to(ROOT) if absolute.is_relative_to(ROOT) else absolute))
+        return f"""## Add {manifest['title']} ({manifest['id']} / {manifest['release']})
+
+Research question, scoring rules, sources and licenses: [author/reviewer to complete]
+
+- Source SHA-256: `{value['source_sha256']}`
+- Tested package SHA-256: `{value['payload_sha256']}`
+- Runtime tested: {runtime['backend']} / {runtime.get('os')} / {runtime.get('architecture')} ({runtime.get('execution_mode')})
+- Delivery artifact link: [upload the complete delivery to authorized artifact storage and insert its link]
+
+Verification gaps:
+{chr(10).join('- ' + gap for gap in gaps)}
+
+Retest the delivered bytes with the same source and tools:
+```sh
+uv run --locked python script/problem.py check {location} --runtime docker \\
+  --prepared /PATH/TO/DELIVERY --output local/checks/review
+```
+
+{value.get('qualification', 'See the report for execution scope.')}
+This report is author evidence, not an execution attestation or publication approval.
+The operator can use `release-prepared` after review to sign the same payload without rebuilding.
+"""
     definition, _, files = validate(folder)
     report = json_read(report_path, 4 * 1024**2)
     if (report.get("kind") != "local-draft-checks" or report.get("passed") is not True
@@ -424,6 +494,36 @@ def main():
             command.add_argument("--report", type=Path, required=True)
         if name == "test":
             command.add_argument("--timeout", type=int, default=60, help="Seconds per stage, 1–1200 (default 60).")
+    check = sub.add_parser("check", help="Prepare dependencies, check runtime compatibility, test and retain the exact package.")
+    check.add_argument("folder", type=Path)
+    check.add_argument("--runtime", choices=("selected", "docker"), default="selected")
+    check.add_argument("--manager", default="http://127.0.0.1:8000")
+    check.add_argument("--mac-config", type=Path, default=os.environ.get("OPENRSI_MAC_CONFIG"))
+    check.add_argument("--output", type=Path, help="New delivery directory; defaults to local/checks/ID-UNIQUE.")
+    check.add_argument("--cache", type=Path, help="Checksum-verified dependency download cache.")
+    check.add_argument("--prepared", type=Path, help="Retest an unchanged delivery without rebuilding its images.")
+    check.add_argument("--local-only", action="store_true", help="Test source directly in Docker; skip publication packaging.")
+    check.add_argument("--project-id", help="Attach checks to an existing manager draft.")
+    check.add_argument("--token-file", type=Path, help="Optional manager api-token file; otherwise reads the local entry page.")
+    check.add_argument("--no-register", action="store_true", help="Keep this check standalone (used by manager jobs).")
+    check.add_argument("--handoff", type=Path, help="Write a manager-import file instead of contacting localhost.")
+    register = sub.add_parser("register", help="Save/update a local manager draft, including incomplete source.")
+    register.add_argument("folder", type=Path)
+    register.add_argument("--manager", default="http://127.0.0.1:8000")
+    register.add_argument("--project-id")
+    register.add_argument("--token-file", type=Path)
+    register.add_argument("--handoff", type=Path, help="Save registration to a file for the user to import; no network.")
+    attach = sub.add_parser("attach-check", help="Attach an existing check directory after an interrupted manager connection.")
+    attach.add_argument("folder", type=Path)
+    attach.add_argument("--manager", default="http://127.0.0.1:8000")
+    attach.add_argument("--project-id")
+    attach.add_argument("--token-file", type=Path)
+    attach.add_argument("--delivery", type=Path, required=True)
+    experiment = sub.add_parser("run-draft", help="Build and run a local harness from source; no package or Mac app required.")
+    experiment.add_argument("folder", type=Path)
+    experiment.add_argument("--prepared", type=Path, help="Optionally run an existing tested publication package.")
+    experiment.add_argument("--output", type=Path, required=True)
+    experiment.add_argument("--harness", type=Path, help="Defaults to the tested reference harness. No model access.")
     args = parser.parse_args()
     try:
         if args.command == "init":
@@ -442,7 +542,57 @@ def main():
             raise CheckError("Expected a problem folder.")
         if hasattr(args, "report") and args.report.resolve().is_relative_to(folder):
             raise CheckError("Keep generated check reports outside the problem source folder.")
-        if args.command == "validate":
+        if args.command in ("register", "attach-check"):
+            if args.command == "register" and args.handoff:
+                import draft_handoff
+                print(json.dumps(draft_handoff.save(sys.modules[__name__], folder, args.handoff, args.project_id)))
+                return 0
+            from manager_client import Manager
+            manager = Manager(args.manager, args.token_file)
+            result = manager.register(folder, args.project_id)
+            if args.command == "attach-check":
+                directory = args.delivery.resolve(strict=True)
+                report = json_read(directory / "report.json", 4 * 1024**2)
+                if report.get("kind") != "problem-check":
+                    raise CheckError("Expected a preparation/check delivery.")
+                result["project"] = manager.request("/api/problem-project-checks", {
+                    "project_id": result["project_id"], "check_id": hashlib.sha256(str(directory).encode()).hexdigest()[:32],
+                    "directory": str(directory)})
+            print(json.dumps(result))
+        elif args.command == "run-draft":
+            import draft_run
+            report = draft_run.run(sys.modules[__name__], folder, args.prepared.resolve(strict=True) if args.prepared else None,
+                                   args.output.resolve(), args.harness.resolve(strict=True) if args.harness else None)
+            print(json.dumps(report))
+            return 0 if report["passed"] else 1
+        elif args.command == "check":
+            import problem_check
+            output = args.output or ROOT / "local/checks" / (folder.name + "-" + uuid.uuid4().hex[:12])
+            if args.handoff:
+                if args.no_register:
+                    raise CheckError("Choose --handoff or --no-register, not both.")
+                import draft_handoff
+                print(json.dumps(draft_handoff.save(sys.modules[__name__], folder, args.handoff,
+                                                    args.project_id, output)), flush=True)
+            elif not args.no_register:
+                from manager_client import Manager
+                try:
+                    manager = Manager(args.manager, args.token_file)
+                    saved = manager.register(folder, args.project_id)
+                    manager.request("/api/problem-project-checks", {
+                        "project_id": saved["project_id"], "check_id": uuid.uuid4().hex,
+                        "directory": str(output.resolve())})
+                    print(json.dumps({"project_id": saved["project_id"], "dashboard_url": saved["dashboard_url"]}), flush=True)
+                except (OSError, ValueError) as error:
+                    print(f"Manager not updated: {error}. Check evidence will still be saved locally; "
+                          "use attach-check afterwards.", file=sys.stderr)
+            report = problem_check.check(sys.modules[__name__], folder, output,
+                                         runtime=args.runtime, manager=args.manager, config=args.mac_config,
+                                         cache=args.cache, prepared=args.prepared, local_only=args.local_only)
+            print(json.dumps({"passed": report["passed"], "delivery": str(output.resolve()),
+                              "failure_kind": report.get("failure_kind"), "error": report.get("error")}))
+            return 0 if report["passed"] else 1
+        elif args.command == "validate":
             definition, _, files = validate(folder)
             print(json.dumps({"valid": True, "problem_id": definition["id"], "source_sha256": digest(files)}))
         elif args.command == "review":

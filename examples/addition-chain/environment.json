@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "requirements": {
+    "os": "linux",
+    "architecture": "arm64",
+    "capabilities": ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"],
+    "minimum_free_disk_mib": 1024
+  },
+  "dependencies": {
+    "dockerfile": "Dependencies.Dockerfile",
+    "downloads": [],
+    "identities": {"python": "3.12.11"}
+  },
+  "limits": {
+    "harness": {"memory_mib": 512, "timeout_seconds": 60, "cpus": 1},
+    "candidate": {"memory_mib": 512, "timeout_seconds": 60, "cpus": 1},
+    "scorer": {"memory_mib": 512, "timeout_seconds": 60, "cpus": 1}
+  },
+  "artifact": {"format": "UTF-8 JSON array of addition-chain integers", "schema_version": "1", "max_bytes": 1048576},
+  "score": {"name": "Chain length", "unit": "additions", "kind": "integer", "direction": "minimize"},
+  "verification_gaps": []
+}

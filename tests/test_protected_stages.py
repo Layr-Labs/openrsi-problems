@@ -1,0 +1,121 @@
+import importlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "script"))
+author = importlib.import_module("problem")
+contract = importlib.import_module("check_contract")
+stages = importlib.import_module("protected_stages")
+handoff = importlib.import_module("draft_handoff")
+
+
+class ProtectedStagesTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "source"
+        shutil.copytree(ROOT / "examples/protected-stages", self.source)
+
+    def test_stage_contract_and_concurrent_resource_preflight(self):
+        env = contract.environment(self.source, author)
+        self.assertIn("isolated-candidate-subprocess-v1", contract.CAPABILITIES)
+        self.assertEqual(env["protected_stages"]["candidate"]["limits"]["pids"], 128)
+        runtime = {"backend": "docker", "os": "linux", "architecture": "arm64",
+                   "capabilities": contract.CAPABILITIES, "memory_mib": 600, "cpus": 1,
+                   "local_free_disk_mib": 4096}
+        errors = contract.compatibility(env, runtime)
+        self.assertTrue(any("plus the live scorer" in error for error in errors))
+        value = json.loads((self.source / "environment.json").read_text())
+        value["protected_stages"]["candidate"]["mounts"] = ["/var/run/docker.sock"]
+        author.write_json(self.source / "environment.json", value)
+        with self.assertRaises(ValueError):
+            contract.environment(self.source, author)
+
+    def test_capability_requires_adapter_declaration(self):
+        value = json.loads((self.source / "environment.json").read_text())
+        del value["protected_stages"]
+        author.write_json(self.source / "environment.json", value)
+        with self.assertRaisesRegex(ValueError, "Declare protected_stages"):
+            contract.environment(self.source, author)
+
+    def test_protocol_limits_are_declared_and_bounded(self):
+        value = json.loads((self.source / "environment.json").read_text())
+        protocol = {"max_message_bytes": 2 * 1024**2, "max_exchanges": 20000,
+                    "max_output_bytes": 128 * 1024**2}
+        value["protected_stages"]["candidate"]["protocol"] = protocol
+        author.write_json(self.source / "environment.json", value)
+        self.assertEqual(contract.environment(self.source, author)["protected_stages"]["candidate"]["protocol"], protocol)
+        for field, invalid in (("max_message_bytes", 16 * 1024**2), ("max_exchanges", 0),
+                               ("max_output_bytes", True), ("arbitrary_option", 1)):
+            value["protected_stages"]["candidate"]["protocol"] = {**protocol, field: invalid}
+            author.write_json(self.source / "environment.json", value)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                contract.environment(self.source, author)
+
+    def test_unfinished_adapter_preserves_source_and_review_gaps(self):
+        value = json.loads((self.source / "environment.json").read_text())
+        del value["protected_stages"]
+        value["verification_gaps"] = ["Proof-to-executable correspondence remains unverified."]
+        author.write_json(self.source / "environment.json", value)
+        checker = importlib.import_module("problem_check")
+        with patch.object(author, "docker", side_effect=AssertionError("Preflight must not execute")):
+            report = checker.check(author, self.source, self.root / "failed", runtime="docker")
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["source_sha256"], author.digest(author.source_files(self.source)))
+        self.assertEqual(report["verification_gaps"], value["verification_gaps"])
+        self.assertIn("Declare protected_stages", report["error"])
+        self.assertEqual(report["checks"], [])
+
+    def test_transfers_reject_links_parent_escape_fifo_and_size(self):
+        source = self.root / "incoming"
+        source.mkdir()
+        (source / "file").write_text("four")
+        (source / "link").symlink_to(source / "file")
+        (source / "dirlink").symlink_to(self.root, target_is_directory=True)
+        os.mkfifo(source / "fifo")
+        for path in ("link", "dirlink/source/definition.json", "fifo", "../source/definition.json"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                stages.copy_bounded(source, path, self.root / "copy",
+                                    {"bytes": 1024, "entries": 100})
+        with self.assertRaisesRegex(stages.StageLimit, "byte_limit"):
+            stages.copy_bounded(source, "file", self.root / "small", {"bytes": 3, "entries": 2})
+        stages.copy_bounded(source, "file", self.root / "good", {"bytes": 4, "entries": 2})
+        self.assertEqual((self.root / "good").read_text(), "four")
+        self.assertEqual((self.root / "good").stat().st_mode & 0o777, 0o444)
+
+    def test_scorer_cannot_select_host_files_or_arbitrary_commands(self):
+        broker = object.__new__(stages.Broker)
+        broker.sealed, broker.output, broker.artifacts = self.root, self.root, self.root
+        for path in ("/etc/passwd", "/output/../etc/passwd", "/var/run/docker.sock"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                broker.source(path)
+        request = {"version": 1, "sequence": 1, "operation": "start",
+                   "stage": "candidate", "inputs": {}, "command": ["sh"]}
+        with self.assertRaisesRegex(ValueError, "fields"):
+            broker.dispatch(request)
+
+    def test_file_handoff_never_uses_network_and_preserves_request_identity(self):
+        path = self.root / "handoff.json"
+        with patch("urllib.request.build_opener", side_effect=AssertionError("No network")):
+            first = handoff.save(author, self.source, path)
+            identity = author.json_read(path)["request_id"]
+            handoff.save(author, self.source, path, delivery=self.root / "delivery")
+            handoff.save(author, self.source, path, delivery=self.root / "delivery")
+        value = author.json_read(path)
+        self.assertEqual(first["status"], "ready_to_import")
+        self.assertEqual(value["request_id"], identity)
+        self.assertEqual(value["deliveries"], [str((self.root / "delivery").resolve())])
+        with self.assertRaisesRegex(ValueError, "outside"):
+            handoff.save(author, self.source, self.source / "handoff.json")
+
+
+if __name__ == "__main__":
+    unittest.main()
