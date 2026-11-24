@@ -11,7 +11,7 @@ from check_contract import compatibility, environment
 import local_execution
 
 
-def run_source(author, folder, output, harness=None, *, source_sha256=None, cache=None):
+def run_source(author, folder, output, harness=None, *, source_sha256=None, cache=None, harness_builder=None):
     if output.exists() or output.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Use a new output directory outside the problem source.")
     output.mkdir(parents=True)
@@ -49,7 +49,8 @@ def run_source(author, folder, output, harness=None, *, source_sha256=None, cach
                 author.command_args(execution.get("entrypoint"))
                 recipe = author.relative(execution.get("dockerfile"))
                 local_execution.progress(author, output, "Building harness")
-                image = engine.build(snapshot / reference["path"], recipe)
+                image = (harness_builder(engine, snapshot / reference["path"], recipe)
+                         if harness_builder else engine.build(snapshot / reference["path"], recipe))
             else:
                 harness_files = author.source_files(snapshot / reference["path"])
                 image = images["reference"]
@@ -85,9 +86,10 @@ def run_source(author, folder, output, harness=None, *, source_sha256=None, cach
     return report
 
 
-def run(author, folder, prepared, output, harness=None, *, source_sha256=None):
+def run(author, folder, prepared, output, harness=None, *, source_sha256=None, harness_builder=None):
     if prepared is None:
-        return run_source(author, folder, output, harness, source_sha256=source_sha256)
+        return run_source(author, folder, output, harness, source_sha256=source_sha256,
+                          harness_builder=harness_builder)
     if output.exists() or output.resolve().is_relative_to(folder):
         raise ValueError("Use a new output directory outside the problem source.")
     output.mkdir(parents=True)
@@ -142,7 +144,8 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None):
                 if previous.get("dependencies"):
                     author.docker("load", "-i", str(frozen / "dependencies.tar.gz"), timeout=600)
                     engine.dependencies = delivery.exported_image_id(frozen / "dependencies.tar.gz")
-                image = engine.build(snapshot / "experiment-harness", recipe)
+                image = (harness_builder(engine, snapshot / "experiment-harness", recipe)
+                         if harness_builder else engine.build(snapshot / "experiment-harness", recipe))
             else:
                 reference = spec["reference"]
                 author.docker("load", "-i", str(frozen / "reference.tar.gz"), timeout=600)

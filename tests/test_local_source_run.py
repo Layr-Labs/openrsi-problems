@@ -77,6 +77,23 @@ class LocalSourceTests(unittest.TestCase):
         self.assertIn("Register the update", report["error"])
         self.assertIsNone(self.engine)
 
+    def test_selected_harness_builder_does_not_replace_evaluator_build(self):
+        from unittest.mock import Mock
+        build = Mock(return_value="sha256:" + "f" * 64)
+        harness = self.source / "reference"
+        with self.fake_operations(), patch.object(checker, "score", return_value={"status": "evaluated", "score": 5}):
+            report = draft.run(author, self.source, None, self.output, harness, harness_builder=build)
+        self.assertTrue(report["passed"], report)
+        build.assert_called_once()
+        self.assertEqual(build.call_args.args[1].name, ".experiment-harness")
+        self.assertEqual(report["harness_image"], "sha256:" + "f" * 64)
+        self.assertNotEqual(report["runtime"]["evaluator_image"], report["harness_image"])
+        build.reset_mock()
+        with self.fake_operations(), patch.object(checker, "score", return_value={"status": "evaluated", "score": 5}):
+            report = draft.run(author, self.source, None, self.root / "reference-result", harness_builder=build)
+        self.assertTrue(report["passed"])
+        build.assert_not_called()
+
     def test_invalid_candidate_is_completed_and_failure_retains_candidate(self):
         with self.fake_operations(), patch.object(checker, "score", return_value={"status": "invalid", "reason": "bad_answer"}):
             report = draft.run(author, self.source, None, self.output)
