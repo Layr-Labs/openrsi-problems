@@ -1,0 +1,50 @@
+{"event": "simulation-start", "scenario": "honest-behaving-n4", "index": 0}
+{"event": "simulation-complete", "scenario": "honest-behaving-n4", "index": 0, "wall_seconds": 5.6892372099999875, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "honest-behaving-n4", "index": 1}
+{"event": "simulation-complete", "scenario": "honest-behaving-n4", "index": 1, "wall_seconds": 5.840619002999972, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "honest-behaving-n4", "index": 2}
+{"event": "simulation-complete", "scenario": "honest-behaving-n4", "index": 2, "wall_seconds": 5.672081253000044, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "honest-behaving-n4", "wall_seconds": 17.2033103}
+{"event": "simulation-start", "scenario": "crash-n4", "index": 0}
+{"event": "simulation-complete", "scenario": "crash-n4", "index": 0, "wall_seconds": 4.009353293000004, "exchanges": 109, "request_bytes": 17576, "response_bytes": 16856, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "crash-n4", "index": 1}
+{"event": "simulation-complete", "scenario": "crash-n4", "index": 1, "wall_seconds": 4.027176460000021, "exchanges": 109, "request_bytes": 17576, "response_bytes": 16856, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "crash-n4", "index": 2}
+{"event": "simulation-complete", "scenario": "crash-n4", "index": 2, "wall_seconds": 4.239514376999978, "exchanges": 109, "request_bytes": 17576, "response_bytes": 16856, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "crash-n4", "wall_seconds": 12.27748371399997}
+{"event": "simulation-start", "scenario": "honest-behaving-n7", "index": 0}
+{"event": "simulation-complete", "scenario": "honest-behaving-n7", "index": 0, "wall_seconds": 11.471843046999993, "exchanges": 319, "request_bytes": 50448, "response_bytes": 44360, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "honest-behaving-n7", "index": 1}
+{"event": "simulation-complete", "scenario": "honest-behaving-n7", "index": 1, "wall_seconds": 11.408425797000007, "exchanges": 319, "request_bytes": 50448, "response_bytes": 44360, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "honest-behaving-n7", "index": 2}
+{"event": "simulation-complete", "scenario": "honest-behaving-n7", "index": 2, "wall_seconds": 11.243833505999987, "exchanges": 319, "request_bytes": 50448, "response_bytes": 44360, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "honest-behaving-n7", "wall_seconds": 34.12579455800005}
+{"event": "simulation-start", "scenario": "crash-n7", "index": 0}
+{"event": "simulation-complete", "scenario": "crash-n7", "index": 0, "wall_seconds": 8.130791503000012, "exchanges": 223, "request_bytes": 36880, "response_bytes": 31256, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "crash-n7", "index": 1}
+{"event": "simulation-complete", "scenario": "crash-n7", "index": 1, "wall_seconds": 8.318604504000007, "exchanges": 223, "request_bytes": 36880, "response_bytes": 31256, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "crash-n7", "index": 2}
+{"event": "simulation-complete", "scenario": "crash-n7", "index": 2, "wall_seconds": 8.516693296000028, "exchanges": 223, "request_bytes": 36880, "response_bytes": 31256, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "crash-n7", "wall_seconds": 24.967578720000006}
+{"event": "simulation-start", "scenario": "withhold-n4", "index": 0}
+{"event": "simulation-complete", "scenario": "withhold-n4", "index": 0, "wall_seconds": 5.576674752999963, "exchanges": 148, "request_bytes": 23544, "response_bytes": 22760, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "withhold-n4", "index": 1}
+{"event": "simulation-complete", "scenario": "withhold-n4", "index": 1, "wall_seconds": 5.771918086000028, "exchanges": 150, "request_bytes": 23616, "response_bytes": 22904, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "withhold-n4", "index": 2}
+{"event": "simulation-complete", "scenario": "withhold-n4", "index": 2, "wall_seconds": 5.985059210999964, "exchanges": 148, "request_bytes": 23544, "response_bytes": 22760, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "withhold-n4", "wall_seconds": 17.33517150800003}
+{"event": "simulation-start", "scenario": "split-brain-n4", "index": 0}
+{"event": "simulation-complete", "scenario": "split-brain-n4", "index": 0, "wall_seconds": 7.893550504000018, "exchanges": 213, "request_bytes": 35616, "response_bytes": 30400, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "split-brain-n4", "index": 1}
+{"event": "simulation-complete", "scenario": "split-brain-n4", "index": 1, "wall_seconds": 7.75226879500002, "exchanges": 211, "request_bytes": 35544, "response_bytes": 30256, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "split-brain-n4", "index": 2}
+{"event": "simulation-complete", "scenario": "split-brain-n4", "index": 2, "wall_seconds": 7.409709920000012, "exchanges": 213, "request_bytes": 35616, "response_bytes": 30400, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "split-brain-n4", "wall_seconds": 23.05686055199999}
+{"event": "simulation-start", "scenario": "spike-n4", "index": 0}
+{"event": "simulation-complete", "scenario": "spike-n4", "index": 0, "wall_seconds": 5.547504835999973, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "spike-n4", "index": 1}
+{"event": "simulation-complete", "scenario": "spike-n4", "index": 1, "wall_seconds": 6.203775253000003, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "simulation-start", "scenario": "spike-n4", "index": 2}
+{"event": "simulation-complete", "scenario": "spike-n4", "index": 2, "wall_seconds": 5.957186669000009, "exchanges": 152, "request_bytes": 23688, "response_bytes": 23048, "max_callback_bytes": 1133}
+{"event": "scenario-complete", "scenario": "spike-n4", "wall_seconds": 17.710111133999987}
+{"event": "simulation-start", "scenario": "honest-behaving-n10", "index": 0}

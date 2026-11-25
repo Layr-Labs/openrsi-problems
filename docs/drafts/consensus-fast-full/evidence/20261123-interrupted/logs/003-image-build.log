@@ -1,0 +1,34 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 115B done
+#1 WARN: InvalidDefaultArgInFrom: Default value for ARG ${OPENRSI_DEPENDENCIES} results in empty or invalid base image name (line 2)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/openrsi-check-779c901b4bb24ee7b18da47a45469ce8:latest
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/2] FROM docker.io/library/openrsi-check-779c901b4bb24ee7b18da47a45469ce8:latest
+#4 CACHED
+
+#5 [internal] load build context
+#5 transferring context: 455B done
+#5 DONE 0.0s
+
+#6 [2/2] COPY agent.py /agent.py
+#6 DONE 0.0s
+
+#7 exporting to image
+#7 exporting layers done
+#7 writing image sha256:2e4c17f968a82296a1341bb168036ab231e8148bb9d8a0ed0b6f164bf8cb4301 done
+#7 naming to docker.io/library/openrsi-check-7133b13445f5478db6ccfe5685cd2ebe done
+#7 DONE 0.0s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - InvalidDefaultArgInFrom: Default value for ARG ${OPENRSI_DEPENDENCIES} results in empty or invalid base image name (line 2)
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/jxyqaaidqng8z06tj0ar8m1ae

@@ -1,0 +1,307 @@
+{
+  "attested": false,
+  "checks": [],
+  "compatibility": {
+    "issues": [],
+    "passed": true
+  },
+  "environment": {
+    "artifact": {
+      "format": "UTF-8 JSON object with exactly version=1 and files={canonical Lean module path: UTF-8 source}. No binary outputs, scores or verification receipts; bounded parsing in submission_io.py.",
+      "max_bytes": 67108864,
+      "schema_version": "1"
+    },
+    "dependencies": {
+      "dockerfile": "Dependencies.Dockerfile",
+      "downloads": [
+        {
+          "path": "lean-4.35.0-linux_aarch64.zip",
+          "sha256": "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05",
+          "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.zip"
+        },
+        {
+          "path": "mathlib.tar.gz",
+          "sha256": "0b7e30024f363b0a29af119780d720430aa625bad56897faff91a9fcb9e0bdec",
+          "url": "https://codeload.github.com/leanprover-community/mathlib4/tar.gz/56a005855ea17e0b0958f73ec801ae140b0a1679"
+        },
+        {
+          "path": "plausible.tar.gz",
+          "sha256": "38ee06eb210766f8654488c3bef5eaab69da8973df1d3086d7e9d9acd8a62712",
+          "url": "https://codeload.github.com/leanprover-community/plausible/tar.gz/dfa4f38190d07c37e315953e08b90fe2d95b3c24"
+        },
+        {
+          "path": "LeanSearchClient.tar.gz",
+          "sha256": "48a1db95bdf50539108c8c3d8d81a6055e5c1634d89d4e027884c50b085cd24c",
+          "url": "https://codeload.github.com/leanprover-community/LeanSearchClient/tar.gz/d6b4c7be5be75ec4917c873ac50c756dc1436372"
+        },
+        {
+          "path": "importGraph.tar.gz",
+          "sha256": "91875838f855188049316843074bef65d4217eb77deb7583859b2b1361890599",
+          "url": "https://codeload.github.com/leanprover-community/import-graph/tar.gz/a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93"
+        },
+        {
+          "path": "proofwidgets.tar.gz",
+          "sha256": "ecebf36cb328900ef5ad80f32b7685837ebaeedcb560a5b5bb01e1824ca50e8d",
+          "url": "https://codeload.github.com/leanprover-community/ProofWidgets4/tar.gz/df72b022e558978a1c50264cfc4d7fec86fa8e04"
+        },
+        {
+          "path": "aesop.tar.gz",
+          "sha256": "cfe751d074f39c85c1b8f5f17559055fc97ba566e3e5c04f9cec7b3a2ee3d9ee",
+          "url": "https://codeload.github.com/leanprover-community/aesop/tar.gz/4a174c490d8707121c4a9290800489f105d85e07"
+        },
+        {
+          "path": "Qq.tar.gz",
+          "sha256": "7e52ecadce6e19bef51f3953f23e7fbad8e7ea6e2e7a7220366ad188c4a84797",
+          "url": "https://codeload.github.com/leanprover-community/quote4/tar.gz/dce0ad79c486cb1fb504af04f953c3466b0c6db8"
+        },
+        {
+          "path": "batteries.tar.gz",
+          "sha256": "ff42abf6afe22a336c31ebbf9b0caac33dcbcdcc63efa9a9f54d9ff8fb103730",
+          "url": "https://codeload.github.com/leanprover-community/batteries/tar.gz/66e469188fe07963e5cf666c7d4433f45b8131c5"
+        },
+        {
+          "path": "Cli.tar.gz",
+          "sha256": "a40996a648058268e0c50b562729632414d4742b83060a657c520f4475d12e01",
+          "url": "https://codeload.github.com/leanprover/lean4-cli/tar.gz/c24fe6078c630e89b489bffe59b3e20ac30d12c8"
+        }
+      ],
+      "identities": {
+        "Cli": "c24fe6078c630e89b489bffe59b3e20ac30d12c8",
+        "LeanSearchClient": "d6b4c7be5be75ec4917c873ac50c756dc1436372",
+        "Qq": "dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+        "aesop": "4a174c490d8707121c4a9290800489f105d85e07",
+        "batteries": "66e469188fe07963e5cf666c7d4433f45b8131c5",
+        "importGraph": "a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93",
+        "lean": "leanprover/lean4:v4.35.0 (Linux ARM64)",
+        "mathlib": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+        "native_build_tools": "python:3.12.11-bookworm@sha256:13c9584604a99ca134c4f41800f74ffc64ee6ac8cf555cf1e704a6087fc84f12",
+        "plausible": "dfa4f38190d07c37e315953e08b90fe2d95b3c24",
+        "profile": "consensus-fast-dev-v2; sha256:c96faec95db71dc46715edcef156453aeb791878449185e5e598f62f378c64d1",
+        "proofwidgets": "df72b022e558978a1c50264cfc4d7fec86fa8e04",
+        "python": "3.12.11",
+        "upstream": "3a4f0598f01e6ff42fad140ff07a35d1da3ca60b"
+      }
+    },
+    "limits": {
+      "candidate": {
+        "cpus": 1,
+        "memory_mib": 512,
+        "timeout_seconds": 60
+      },
+      "harness": {
+        "cpus": 1,
+        "memory_mib": 512,
+        "timeout_seconds": 60
+      },
+      "scorer": {
+        "cpus": 1,
+        "memory_mib": 2048,
+        "timeout_seconds": 12000
+      }
+    },
+    "protected_stages": {
+      "audit": {
+        "command": [
+          "python",
+          "/opt/problem/stages/lean_stage.py",
+          "audit"
+        ],
+        "limits": {
+          "cpus": 4,
+          "memory_mib": 10240,
+          "pids": 256,
+          "timeout_seconds": 600,
+          "tmp_mib": 1024
+        },
+        "protocol": {
+          "max_exchanges": 10000,
+          "max_message_bytes": 65536,
+          "max_output_bytes": 67108864
+        },
+        "transfer_max_bytes": 1073741824,
+        "transfer_max_files": 20000
+      },
+      "compile": {
+        "command": [
+          "python",
+          "/opt/problem/stages/lean_stage.py",
+          "compile"
+        ],
+        "limits": {
+          "cpus": 4,
+          "memory_mib": 10240,
+          "pids": 256,
+          "timeout_seconds": 1200,
+          "tmp_mib": 1024
+        },
+        "protocol": {
+          "max_exchanges": 10000,
+          "max_message_bytes": 65536,
+          "max_output_bytes": 67108864
+        },
+        "transfer_max_bytes": 536870912,
+        "transfer_max_files": 5000
+      },
+      "extract": {
+        "command": [
+          "python",
+          "/opt/problem/stages/lean_stage.py",
+          "extract"
+        ],
+        "limits": {
+          "cpus": 4,
+          "memory_mib": 10240,
+          "pids": 256,
+          "timeout_seconds": 1250,
+          "tmp_mib": 1024
+        },
+        "protocol": {
+          "max_exchanges": 10000,
+          "max_message_bytes": 65536,
+          "max_output_bytes": 67108864
+        },
+        "transfer_max_bytes": 536870912,
+        "transfer_max_files": 5000
+      },
+      "proof": {
+        "command": [
+          "python",
+          "/opt/problem/stages/lean_stage.py",
+          "proof"
+        ],
+        "limits": {
+          "cpus": 4,
+          "memory_mib": 10240,
+          "pids": 256,
+          "timeout_seconds": 1800,
+          "tmp_mib": 1024
+        },
+        "protocol": {
+          "max_exchanges": 10000,
+          "max_message_bytes": 65536,
+          "max_output_bytes": 67108864
+        },
+        "transfer_max_bytes": 1073741824,
+        "transfer_max_files": 20000
+      },
+      "protocol": {
+        "command": [
+          "python",
+          "-u",
+          "/opt/problem/stages/protocol.py"
+        ],
+        "limits": {
+          "cpus": 4,
+          "memory_mib": 10240,
+          "pids": 256,
+          "timeout_seconds": 600,
+          "tmp_mib": 1024
+        },
+        "protocol": {
+          "max_exchanges": 1000000,
+          "max_message_bytes": 8388608,
+          "max_output_bytes": 1073741824
+        },
+        "transfer_max_bytes": 536870912,
+        "transfer_max_files": 100
+      }
+    },
+    "requirements": {
+      "architecture": "arm64",
+      "capabilities": [
+        "offline-v1",
+        "two-stage-data-v1",
+        "initial-workspace-v1",
+        "isolated-candidate-subprocess-v1"
+      ],
+      "minimum_free_disk_mib": 16384,
+      "os": "linux"
+    },
+    "score": {
+      "direction": "minimize",
+      "kind": "integer",
+      "name": "Mean last-honest decision latency, rounded up once",
+      "unit": "nanoseconds"
+    },
+    "verification_gaps": [
+      "The released Mac attested runtime does not implement protected stages. Passing Docker authoring checks would not establish Mac attested compatibility.",
+      "Prepared /opt dependencies occupy about 15.3 GiB. Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful image builds or early stages alone do not establish full evaluation success.",
+      "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange, including action lists. This fits individual upstream 1 MiB payloads, but larger action batches may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per run are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
+      "Upstream per-callback 5-second checks run with the native driver inside the protected worker; the broker enforces the outer stage deadline. The per-call checks are not independently trusted against a compromised native worker. Transport time is excluded from simulated cost but consumes the 600-second per-scenario wall deadline. Callback timing and proof-to-executable correspondence need qualification.",
+      "Upstream documents shared compiled-output trust and proof-to-executable assurance gaps. The adapter prevents cross-stage writable overlays but does not independently kernel-replay imported candidate objects or prove extracted-code correspondence. See resources/upstream/docs/THREAT-MODEL.md.",
+      "Redistribution permissions for the private upstream repository and imported formalization/simulator are unresolved. No publication or signing is authorized."
+    ],
+    "version": 1
+  },
+  "files": {},
+  "kind": "problem-check",
+  "local_images": {
+    "dependencies": "sha256:5a121d5e8333534c1aa1aa8e4ba3f406c37a6926640f9c8a993b8a98d457a0f6",
+    "evaluator": "sha256:acb4c248a7be5f618e5aa787ebba01220ef867f4aa1efc89fce173385c7672e7",
+    "reference": "sha256:2e4c17f968a82296a1341bb168036ab231e8148bb9d8a0ed0b6f164bf8cb4301"
+  },
+  "local_only": true,
+  "passed": false,
+  "problem_id": "consensus-fast-full",
+  "publication_ready": false,
+  "release": "draft-v1",
+  "repeatability": {
+    "passed": false
+  },
+  "runtime": {
+    "architecture": "arm64",
+    "backend": "docker",
+    "capabilities": [
+      "offline-v1",
+      "two-stage-data-v1",
+      "initial-workspace-v1",
+      "isolated-candidate-subprocess-v1"
+    ],
+    "cpus": 14,
+    "daemon_architecture": "arm64",
+    "draft_execution_supported": true,
+    "engine_version": "29.9.3",
+    "evaluator_image": "sha256:acb4c248a7be5f618e5aa787ebba01220ef867f4aa1efc89fce173385c7672e7",
+    "execution_mode": "native",
+    "limits": {
+      "candidate": {
+        "cpus": 1,
+        "memory_mib": 512,
+        "timeout_seconds": 60
+      },
+      "harness": {
+        "cpus": 1,
+        "memory_mib": 512,
+        "timeout_seconds": 60
+      },
+      "scorer": {
+        "cpus": 1,
+        "memory_mib": 2048,
+        "timeout_seconds": 12000
+      }
+    },
+    "local_free_disk_mib": 39669,
+    "memory_mib": 40041,
+    "os": "linux",
+    "reference_image": "sha256:2e4c17f968a82296a1341bb168036ab231e8148bb9d8a0ed0b6f164bf8cb4301",
+    "scratch_quota_enforced": false
+  },
+  "source_sha256": "348598886933114212647591b287b931c10f92d2d88118cccd6947e3de2d371e",
+  "stage_evidence": [
+    {
+      "path": "logs/protected-10e2e6e5d7c34ca4b75da005d2d426b2.json",
+      "sha256": "d82c188c02c35352275ab5c3df379706abdf35809d3dbd759e1b2d8ce1c5cdab"
+    }
+  ],
+  "tools_sha256": "3e992aac237e3871621b1d1e514df552448ff63db04a95980b9d5180af08ea08",
+  "verification_gaps": [
+    "The released Mac attested runtime does not implement protected stages. Passing Docker authoring checks would not establish Mac attested compatibility.",
+    "Prepared /opt dependencies occupy about 15.3 GiB. Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful image builds or early stages alone do not establish full evaluation success.",
+    "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange, including action lists. This fits individual upstream 1 MiB payloads, but larger action batches may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per run are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
+    "Upstream per-callback 5-second checks run with the native driver inside the protected worker; the broker enforces the outer stage deadline. The per-call checks are not independently trusted against a compromised native worker. Transport time is excluded from simulated cost but consumes the 600-second per-scenario wall deadline. Callback timing and proof-to-executable correspondence need qualification.",
+    "Upstream documents shared compiled-output trust and proof-to-executable assurance gaps. The adapter prevents cross-stage writable overlays but does not independently kernel-replay imported candidate objects or prove extracted-code correspondence. See resources/upstream/docs/THREAT-MODEL.md.",
+    "Redistribution permissions for the private upstream repository and imported formalization/simulator are unresolved. No publication or signing is authorized.",
+    "Protected stages are qualified only in the local Docker authoring backend; the current signed Mac v1 runtime does not implement this interface."
+  ],
+  "version": 2
+}

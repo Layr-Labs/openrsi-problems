@@ -1,0 +1,17 @@
+{
+  "id": "consensus-fast-full",
+  "release": "draft-v1",
+  "title": "Consensus Fast \u2014 Full Development Track",
+  "description": "Development draft of proof-certified one-shot consensus minimizing simulated latency on consensus-fast-dev-v2. Runtime integration and redistribution review are pending.",
+  "evaluator": {
+    "candidate_path": "submission",
+    "build": [
+      "python",
+      "/opt/problem/build.py"
+    ],
+    "score": [
+      "python",
+      "/opt/problem/score.py"
+    ]
+  }
+}

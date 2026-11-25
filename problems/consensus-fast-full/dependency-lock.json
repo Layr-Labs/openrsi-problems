@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "dependencies": {
+    "dockerfile": "Dependencies.Dockerfile",
+    "downloads": [
+      {
+        "path": "lean-4.35.0-linux_aarch64.zip",
+        "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.zip",
+        "sha256": "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05"
+      },
+      {
+        "path": "mathlib.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/mathlib4/tar.gz/56a005855ea17e0b0958f73ec801ae140b0a1679",
+        "sha256": "0b7e30024f363b0a29af119780d720430aa625bad56897faff91a9fcb9e0bdec"
+      },
+      {
+        "path": "plausible.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/plausible/tar.gz/dfa4f38190d07c37e315953e08b90fe2d95b3c24",
+        "sha256": "38ee06eb210766f8654488c3bef5eaab69da8973df1d3086d7e9d9acd8a62712"
+      },
+      {
+        "path": "LeanSearchClient.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/LeanSearchClient/tar.gz/d6b4c7be5be75ec4917c873ac50c756dc1436372",
+        "sha256": "48a1db95bdf50539108c8c3d8d81a6055e5c1634d89d4e027884c50b085cd24c"
+      },
+      {
+        "path": "importGraph.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/import-graph/tar.gz/a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93",
+        "sha256": "91875838f855188049316843074bef65d4217eb77deb7583859b2b1361890599"
+      },
+      {
+        "path": "proofwidgets.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/ProofWidgets4/tar.gz/df72b022e558978a1c50264cfc4d7fec86fa8e04",
+        "sha256": "ecebf36cb328900ef5ad80f32b7685837ebaeedcb560a5b5bb01e1824ca50e8d"
+      },
+      {
+        "path": "aesop.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/aesop/tar.gz/4a174c490d8707121c4a9290800489f105d85e07",
+        "sha256": "cfe751d074f39c85c1b8f5f17559055fc97ba566e3e5c04f9cec7b3a2ee3d9ee"
+      },
+      {
+        "path": "Qq.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/quote4/tar.gz/dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+        "sha256": "7e52ecadce6e19bef51f3953f23e7fbad8e7ea6e2e7a7220366ad188c4a84797"
+      },
+      {
+        "path": "batteries.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/batteries/tar.gz/66e469188fe07963e5cf666c7d4433f45b8131c5",
+        "sha256": "ff42abf6afe22a336c31ebbf9b0caac33dcbcdcc63efa9a9f54d9ff8fb103730"
+      },
+      {
+        "path": "Cli.tar.gz",
+        "url": "https://codeload.github.com/leanprover/lean4-cli/tar.gz/c24fe6078c630e89b489bffe59b3e20ac30d12c8",
+        "sha256": "a40996a648058268e0c50b562729632414d4742b83060a657c520f4475d12e01"
+      }
+    ],
+    "identities": {
+      "lean": "leanprover/lean4:v4.35.0 (Linux ARM64)",
+      "python": "3.12.11",
+      "native_build_tools": "python:3.12.11-bookworm@sha256:13c9584604a99ca134c4f41800f74ffc64ee6ac8cf555cf1e704a6087fc84f12",
+      "upstream": "3a4f0598f01e6ff42fad140ff07a35d1da3ca60b",
+      "profile": "consensus-fast-dev-v2; sha256:c96faec95db71dc46715edcef156453aeb791878449185e5e598f62f378c64d1",
+      "mathlib": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+      "plausible": "dfa4f38190d07c37e315953e08b90fe2d95b3c24",
+      "LeanSearchClient": "d6b4c7be5be75ec4917c873ac50c756dc1436372",
+      "importGraph": "a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93",
+      "proofwidgets": "df72b022e558978a1c50264cfc4d7fec86fa8e04",
+      "aesop": "4a174c490d8707121c4a9290800489f105d85e07",
+      "Qq": "dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+      "batteries": "66e469188fe07963e5cf666c7d4433f45b8131c5",
+      "Cli": "c24fe6078c630e89b489bffe59b3e20ac30d12c8"
+    }
+  }
+}
