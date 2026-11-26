@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import importlib
 import io
 import json
@@ -35,18 +36,56 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(generic["dependencies"])
         self.assertEqual(generic["limits"]["candidate"]["memory_mib"], 512)
 
-    def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
-        guest_id = "sha256:" + "a" * 64
-        daemon_id = "sha256:" + "b" * 64
+    def image_archive(self, entries):
         archive = self.root / "image.tar.gz"
         with tarfile.open(archive, "w:gz") as stream:
-            raw = json.dumps({"manifests": [{"digest": daemon_id}]}).encode()
-            entry = tarfile.TarInfo("index.json")
-            entry.size = len(raw)
-            stream.addfile(entry, io.BytesIO(raw))
+            for name, raw in entries.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(raw)
+                stream.addfile(entry, io.BytesIO(raw))
+        return archive
+
+    def oci_archive(self, config):
+        blob = json.dumps({"config": {"digest": config}}).encode()
+        digest = hashlib.sha256(blob).hexdigest()
+        daemon_id = "sha256:" + digest
+        index = {"manifests": [{"digest": daemon_id}]}
+        archive = self.image_archive({"index.json": json.dumps(index).encode(), "blobs/sha256/" + digest: blob})
+        return archive, daemon_id
+
+    def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
+        guest_id = "sha256:" + "a" * 64
+        archive, daemon_id = self.oci_archive(guest_id)
         engine = checker.DockerChecks(author, self.env, self.root)
         with patch.object(author, "docker", return_value=f"Loaded image ID: {daemon_id}\n"):
             self.assertEqual(engine.load(archive, guest_id), daemon_id)
+
+    def test_load_rejects_oci_index_pointing_to_another_config(self):
+        archive, daemon_id = self.oci_archive("sha256:" + "b" * 64)
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with patch.object(author, "docker", return_value=f"Loaded image ID: {daemon_id}\n"):
+            with self.assertRaisesRegex(ValueError, "config digest"):
+                engine.load(archive, "sha256:" + "a" * 64)
+
+    def test_load_rejects_malformed_oci_index(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        for raw in (b"[]", b'{"manifests": [{}]}', b'{"manifests": [{"digest": 1}]}'):
+            archive = self.image_archive({"index.json": raw})
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Docker export"):
+                engine.load(archive, "sha256:" + "a" * 64)
+
+    def test_load_classic_archive_requires_one_expected_identity(self):
+        image = "sha256:" + "a" * 64
+        loaded = f"Loaded image ID: {image}\n"
+        archive = self.image_archive({})
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with patch.object(author, "docker", return_value=loaded):
+            self.assertEqual(engine.load(archive, image), image)
+        for output in (loaded + loaded, loaded + "Loaded image ID: invalid\n",
+                       "Loaded image ID: sha256:" + "b" * 64 + "\n"):
+            with self.subTest(output=output), patch.object(author, "docker", return_value=output):
+                with self.assertRaisesRegex(ValueError, "unexpected image identity"):
+                    engine.load(archive, image)
 
     def test_unknown_capability_and_resource_requests_fail_before_build(self):
         runtime = {"backend": "docker", "os": "linux", "architecture": "arm64",

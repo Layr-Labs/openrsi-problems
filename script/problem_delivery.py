@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tarfile
 import tempfile
 import time
 
-from check_contract import canonical
+from check_contract import MIB, canonical
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "tools/problem-publisher"
@@ -46,6 +47,80 @@ def exported_image_id(path):
     sys.path.insert(0, str(UPSTREAM / "shared"))
     spec.loader.exec_module(module)
     return module.exported_image_id(path)
+
+
+def exported_image_load_ids(path, config_digest):
+    """Resolve the single runnable OCI image without trusting Docker's output."""
+    strict_json = package_api().strict_json
+    with tarfile.open(path, "r:gz") as archive:
+        def read(entry):
+            if not entry.isfile() or entry.size > MIB:
+                raise ValueError("Invalid Docker export metadata.")
+            with archive.extractfile(entry) as source:
+                return source.read()
+
+        def object_value(raw):
+            value = strict_json(raw)
+            if not isinstance(value, dict):
+                raise ValueError("Invalid Docker export metadata.")
+            return value
+
+        def blob(digest):
+            if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                raise ValueError("Invalid Docker export descriptor digest.")
+            raw = read(archive.getmember("blobs/sha256/" + digest.removeprefix("sha256:")))
+            if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError("Docker export descriptor does not match its digest.")
+            return object_value(raw)
+
+        def resolve(index, depth=0):
+            manifests = index.get("manifests")
+            if depth >= 8 or not isinstance(manifests, list):
+                raise ValueError("Invalid Docker export index.")
+            images, attestations = [], []
+            for descriptor in manifests:
+                if not isinstance(descriptor, dict):
+                    raise ValueError("Invalid Docker export descriptor.")
+                platform = descriptor.get("platform")
+                annotations = descriptor.get("annotations")
+                annotations = annotations if isinstance(annotations, dict) else {}
+                subject = annotations.get("io.containerd.manifest.subject")
+                if (platform == {"os": "unknown", "architecture": "unknown"}
+                        and annotations.get("vnd.docker.reference.type") == "attestation-manifest"):
+                    subject = annotations.get("vnd.docker.reference.digest")
+                if isinstance(subject, str):
+                    attestations.append((descriptor.get("digest"), subject))
+                    continue
+                images.append(descriptor.get("digest"))
+            if len(images) != 1:
+                raise ValueError("Docker export index must describe one runnable image.")
+            digest = images[0]
+            manifest = blob(digest)
+            if "manifests" in manifest:
+                ids = {digest, *resolve(manifest, depth + 1)}
+            else:
+                config = manifest.get("config")
+                if not isinstance(config, dict) or config.get("digest") != config_digest:
+                    raise ValueError("Docker export manifest does not match the expected config digest.")
+                ids = {digest, config_digest}
+            # Docker saves attestations both inside the index and as separate referrers.
+            for attestation, subject in attestations:
+                config = blob(attestation).get("config")
+                if subject not in ids or not isinstance(config, dict):
+                    raise ValueError("Invalid Docker export attestation.")
+                metadata = blob(config.get("digest"))
+                if (metadata.get("os"), metadata.get("architecture")) != ("unknown", "unknown"):
+                    raise ValueError("Invalid Docker export attestation platform.")
+            return ids
+
+        try:
+            index = archive.getmember("index.json")
+        except KeyError:
+            return {config_digest}
+        try:
+            return resolve(object_value(read(index)))
+        except KeyError as error:
+            raise ValueError("Docker export index refers to a missing blob.") from error
 
 
 def export_image(image, target, timeout=600):

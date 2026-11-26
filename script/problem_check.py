@@ -4,11 +4,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess
-import tarfile
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -161,23 +159,19 @@ class DockerChecks:
                 self.author.docker("rm", "-f", name)
 
     def load(self, archive, image):
-        ids = {image}
-        with tarfile.open(archive, "r:gz") as stream:
-            try:
-                entry = stream.getmember("index.json")
-            except KeyError:
-                pass
-            else:
-                if not entry.isfile() or entry.size > MIB:
-                    raise ValueError("Invalid Docker export index.")
-                index = json.load(stream.extractfile(entry))
-                ids.update(item["digest"] for item in index["manifests"]
-                           if re.fullmatch(r"sha256:[0-9a-f]{64}", item["digest"]))
+        ids = delivery.exported_image_load_ids(archive, image)
         loaded = self.author.docker("load", "-i", str(archive), timeout=600)
-        match = re.search(r"^Loaded image ID: (sha256:[0-9a-f]{64})$", loaded, re.M)
-        if not match or match[1] not in ids:
+        reported = [line.removeprefix("Loaded image ID: ") for line in loaded.splitlines()
+                    if line.startswith("Loaded image ID:")]
+        if len(reported) != 1 or reported[0] not in ids:
             raise ValueError("Docker loaded an unexpected image identity.")
-        return match[1]
+        return reported[0]
+
+    def tag(self, image):
+        tag = "openrsi-check-" + uuid.uuid4().hex
+        self.author.docker("image", "tag", image, tag)
+        self.tags.append(tag)
+        return tag
 
     def close(self):
         for tag in self.tags:
@@ -369,16 +363,17 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                 package = stage / "package"
                 manifest = delivery.extract(output, package, author)
                 evaluator = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
-                reference_image = engine.load(output / "reference.tar.gz",
-                                              delivery.exported_image_id(output / "reference.tar.gz"))
+                reference_config = delivery.exported_image_id(output / "reference.tar.gz")
+                reference_image = engine.load(output / "reference.tar.gz", reference_config)
+                actual.update(loaded_evaluator_image=evaluator, loaded_reference_image=reference_image)
                 report["payload_sha256"] = manifest["archive"]["sha256"]
                 shutil.rmtree(snapshot / "content")
                 (snapshot / "content").mkdir()
                 for name in ("problem", "workspace"):
                     if (package / name).is_dir():
                         shutil.copytree(package / name, snapshot / "content" / name)
-            report["runtime"]["evaluator_image"] = evaluator
-            report["runtime"]["reference_image"] = reference_image
+            actual.update(evaluator_image=manifest["evaluator"]["image"],
+                          reference_image=reference_image if local_only else reference_config)
             missing = stage / ("absent-" + uuid.uuid4().hex)
             cases = checks["tests"] + [{"name": "missing-candidate", "candidate": missing, "expected": {"status": "invalid"}}]
             for case in [*cases, {"name": "reference-harness", "expected": reference["expected"]}]:
