@@ -15,11 +15,16 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "content/problem/resources/upstream"
 sys.path.insert(0, str(ROOT))
+import develop
 import submission_io
 import score
 sys.path[:0] = [str(UPSTREAM / name) for name in ("scripts", "verifier", "simulator")]
 import common
 import evaluate
+
+
+def setUpModule():
+    develop.prepare()
 
 
 class DraftTests(unittest.TestCase):

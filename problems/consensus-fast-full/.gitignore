@@ -1,0 +1,6 @@
+# Recreated from the pinned upstream baseline by develop.py.
+/content/workspace/submission/
+/tests/valid/
+/tests/invalid-proof/
+/tests/invalid-certificate/
+/tests/unexpected-file/

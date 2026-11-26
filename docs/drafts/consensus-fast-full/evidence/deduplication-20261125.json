@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-25",
+  "prior_commit": "a713bc2c57b5f5761bbe57ba0d8ab43251ac5063",
+  "source_sha256": "f3988a48a6a4b904f22a3728514d0415646f26f328e30fef2a4535a5caf4005a",
+  "changes": "Replace five tracked baseline copies with one pinned baseline and three small overlays; simplify docs and remove unused host_evaluate.py.",
+  "validation": {
+    "command": ".venv/bin/python -B problems/consensus-fast-full/develop.py validate",
+    "passed": true
+  },
+  "adapter_and_preparation_tests": {
+    "command": ".venv/bin/python -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v",
+    "tests": 32,
+    "passed": true,
+    "coverage": "Fresh source preparation and real CLI validation; byte-identical fixture generation, idempotence, preservation of existing edits, symlink rejection, baseline pinning, CLI forwarding, and existing adapter tests."
+  },
+  "original_and_generated_tree_sha256": {
+    "content/workspace/submission": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
+    "tests/valid": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
+    "tests/invalid-proof": "029857c9520143ff5aabca56d42bfd730c56d8e22da89466b7c353d51bc31e8a",
+    "tests/invalid-certificate": "460b0a9a89adef732164b05f034b27e36ab389f81cd085e20f7c2a1a8bf2b71e",
+    "tests/unexpected-file": "0570d9442b09b9cbfc00ba945e46caff9f9bd3594b0e022f6d73a98671eb2262"
+  },
+  "unchanged_evaluation_inputs": [
+    "content/problem/resources/upstream",
+    "content/problem/resources/SOURCES.json",
+    "content/problem/description.md",
+    "Dependencies.Dockerfile",
+    "dependency-lock.json",
+    "prepare_dependencies.py",
+    "prepare_libraries.py",
+    "Dockerfile",
+    "build.py",
+    "score.py",
+    "submission_io.py",
+    "callback_transport.py",
+    "build_adapter.py",
+    "stages",
+    "environment.json",
+    "checks.json",
+    "reference"
+  ],
+  "regression": {
+    "command": "UV_NO_CONFIG=1 TMPDIR=/private/tmp make check",
+    "tests": 67,
+    "skipped": 5,
+    "passed": true,
+    "log": "deduplication-regression-20261125.log",
+    "log_sha256": "761e27dc16dac1b22061a1243a481250282889471f17f5b5c309b561b621bddf"
+  },
+  "full_docker_check_rerun": false,
+  "measured_final_score": null,
+  "note": "Source validation and host unit tests only. The retained November 23 Docker report is historical, bound to the prior source hash. No new baseline score, Mac VM qualification or publication claim."
+}

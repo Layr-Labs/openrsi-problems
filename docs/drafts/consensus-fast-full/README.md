@@ -35,8 +35,8 @@ validates callback responses and computes the score.
 
 ## Existing evidence
 
-The [unaltered report](evidence/20261123-interrupted/report.json) binds problem
-source SHA-256:
+The [unaltered historical report](evidence/20261123-interrupted/report.json) binds
+the source **before the baseline deduplication**, SHA-256:
 
 ```text
 348598886933114212647591b287b931c10f92d2d88118cccd6947e3de2d371e
@@ -68,25 +68,30 @@ passed 67 tests with five Docker integration tests skipped; the
 [regression log](evidence/regression-20261125.log) includes synthetic failure cases. Those tests cover parsing, policy, aggregation, transfers and
 synthetic stage outcomes; they do not replace real Lean/simulator grading.
 
-The problem's `README.md` and `RUNTIME.md` retain earlier implementation history.
-This page and its linked report summarize the latest retained attempt.
+The baseline is now stored once, with three small fixture overlays. Preparation
+recreates all five removed copies byte-for-byte, verified against their original
+hashes. Vendored upstream files and active evaluator/build inputs are unchanged.
+The new helper, tests and documentation change the source hash, so the historical
+Docker report does not qualify the current source. See the
+[cleanup validation](evidence/deduplication-20261125.json).
 
 ## Terminal workflow
 
-From the canonical repository root, use its authoring CLI:
+From the canonical repository root, use the problem's preparation helper. It
+materializes the workspace/fixtures, then calls the existing authoring CLI:
 
 ```sh
-python3 script/problem.py validate problems/consensus-fast-full
+python3 problems/consensus-fast-full/develop.py validate
 python3 -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v
 
 # Full offline fixtures and repeated reference-harness evaluation.
 # Omit --output to allocate a fresh evidence directory automatically.
-python3 script/problem.py check problems/consensus-fast-full \
+python3 problems/consensus-fast-full/develop.py check \
   --runtime docker --local-only --no-register
 
 # One offline harness experiment, using the reference harness by default.
 # Supply --harness /absolute/path/to/harness for another harness.
-python3 script/problem.py run-draft problems/consensus-fast-full \
+python3 problems/consensus-fast-full/develop.py run-draft \
   --output /absolute/path/to/new-run-output
 ```
 
@@ -94,6 +99,10 @@ Run with the repository's locked Python dependencies installed. On this Mac,
 `UV_NO_CONFIG=1` avoids a global uv package-age setting conflicting with the
 lockfile, and `TMPDIR=/private/tmp` avoids symlinked temporary paths. These are
 per-command environment settings; no security checks or lockfile are changed.
+
+Run `develop.py prepare` first if using `script/problem.py` directly or checking
+a fresh clone through the manager. Generated directories are ignored only by
+Git; the authoring CLI includes their complete bytes in snapshots and reports.
 
 `--local-only` uses Docker build caches and skips publication image exports.
 It does not skip evaluator stages or convert an incomplete check into a pass.
