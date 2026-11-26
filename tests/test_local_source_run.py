@@ -5,7 +5,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 author = importlib.import_module("problem")
@@ -80,7 +80,6 @@ class LocalSourceTests(unittest.TestCase):
         return prepared, guest, daemon
 
     def test_prepared_draft_executes_with_loaded_images(self):
-        from unittest.mock import Mock
         for custom in (False, True):
             with self.subTest(custom_harness=custom), ExitStack() as stack:
                 prepared, guest, daemon = self.prepared_operations(stack)
@@ -136,6 +135,30 @@ class LocalSourceTests(unittest.TestCase):
         self.assertEqual(report["failure_kind"], "repeatability_mismatch")
         self.assertEqual([c["name"] for c in report["checks"] if not c["passed"]], ["valid"])
 
+    def test_draft_cleanup_conflict_preserves_execution_outcome(self):
+        for prepared_mode in (False, True):
+            for scorer_error in (None, ValueError("scorer crashed")):
+                with self.subTest(prepared=prepared_mode, scorer_error=scorer_error), ExitStack() as stack:
+                    cleanup = ValueError("image still in use")
+                    if prepared_mode:
+                        prepared, _, daemon = self.prepared_operations(stack)
+                        engine = stack.enter_context(patch.object(checker, "DockerChecks")).return_value
+                        engine.load.return_value = daemon
+                        engine.close.side_effect = cleanup
+                        stack.enter_context(patch.object(author, "reference_candidate", side_effect=self.reference))
+                    else:
+                        prepared = None
+                        stack.enter_context(self.fake_operations())
+                        stack.enter_context(patch.object(self.Engine, "close", side_effect=cleanup))
+                    stack.enter_context(patch.object(checker, "score", side_effect=scorer_error,
+                                                     return_value={"status": "evaluated", "score": 5}))
+                    output = self.root / f"cleanup-{prepared_mode}-{scorer_error is not None}"
+                    report = draft.run(author, self.source, prepared, output)
+                    self.assertEqual(report["passed"], scorer_error is None)
+                    self.assertEqual(report.get("error"), str(scorer_error) if scorer_error else None)
+                    self.assertEqual(report.get("failure_kind"), "execution_failure" if scorer_error else None)
+                    self.assertEqual(report.get("cleanup_error"), str(cleanup))
+
     def test_registered_source_runs_before_checks_or_publication(self):
         with self.fake_operations(), patch.object(checker, "score", return_value={"status": "evaluated", "score": 0}):
             report = draft.run(author, self.source, None, self.output,
@@ -156,7 +179,6 @@ class LocalSourceTests(unittest.TestCase):
         self.assertIsNone(self.engine)
 
     def test_selected_harness_builder_does_not_replace_evaluator_build(self):
-        from unittest.mock import Mock
         build = Mock(return_value="sha256:" + "f" * 64)
         harness = self.source / "reference"
         with self.fake_operations(), patch.object(checker, "score", return_value={"status": "evaluated", "score": 5}):
@@ -195,11 +217,14 @@ class LocalSourceTests(unittest.TestCase):
                 return expected.copy()
             return {"status": "invalid"}
         with self.fake_operations(), patch.object(checker, "score", side_effect=result):
-            report = checker.check(author, self.source, self.output, runtime="docker", local_only=True)
+            report = checker.check(author, self.source, self.output, runtime="docker", local_only=True,
+                                   target_architecture="arm64")
         self.assertTrue(report["passed"], report.get("error"))
         self.assertFalse(report["publication_ready"])
         self.assertEqual(report["files"], {})
-        self.assertIn("No publication package", author.review(self.source, self.output / "report.json"))
+        review = author.review(self.source, self.output / "report.json")
+        self.assertIn("No publication package", review)
+        self.assertIn("--target-architecture arm64", review)
         with self.assertRaises(ValueError):
             delivery.verified_delivery(self.output, self.source, author)
 

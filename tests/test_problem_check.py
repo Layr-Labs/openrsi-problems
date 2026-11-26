@@ -414,7 +414,8 @@ class CheckTests(unittest.TestCase):
         image = "sha256:" + "a" * 64
         loaded = f"Loaded image ID: {image}\n"
         archive = self.image_archive({"manifest.json": b"[{}]"})
-        engine = checker.DockerChecks(author, self.env, self.root)
+        with patch.dict("os.environ", {"OPENRSI_VERIFY_IMAGE_SCOPE": ""}):
+            engine = checker.DockerChecks(author, self.env, self.root)
         with patch.object(author, "docker", side_effect=['[["Backing Filesystem", "extfs"]]', loaded]):
             self.assertEqual(engine.load(archive, image), image)
         for output in (loaded + loaded, loaded + "Loaded image ID: invalid\n",
@@ -425,8 +426,9 @@ class CheckTests(unittest.TestCase):
 
     def test_target_architecture_is_for_local_docker_checks_only(self):
         with patch.object(checker, "docker_runtime", side_effect=ValueError("stop")) as runtime:
-            checker.check(author, self.source, self.root / "native", runtime="docker",
-                          local_only=True, target_architecture="amd64")
+            report = checker.check(author, self.source, self.root / "native", runtime="docker",
+                                   local_only=True, target_architecture="amd64")
+        self.assertEqual(report.get("target_architecture"), "amd64")
         self.assertEqual(runtime.call_args.args[1]["requirements"]["architecture"], "amd64")
         self.assertEqual(contract.environment(self.source, author)["requirements"]["architecture"], "arm64")
         with patch.object(checker, "DockerChecks", side_effect=AssertionError("must not build")):

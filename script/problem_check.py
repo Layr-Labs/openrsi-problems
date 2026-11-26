@@ -310,6 +310,13 @@ def score(author, engine, image, policy, candidate, stage, env):
     return result
 
 
+def validate_target_architecture(target, runtime, local_only, prepared):
+    if target is not None and (
+            target not in ("arm64", "amd64") or runtime != "docker" or not local_only or prepared):
+        raise ValueError("--target-architecture requires --runtime docker --local-only without --prepared "
+                         "and an arm64 or amd64 target.")
+
+
 def check(author, folder, output, *, runtime="selected", manager="http://127.0.0.1:8000", config=None, cache=None,
           prepared=None, local_only=False, target_architecture=None):
     if output.exists():
@@ -320,15 +327,13 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
     report = {"version": 2, "kind": "problem-check", "passed": False, "attested": False,
               "source_sha256": None, "tools_sha256": delivery.tools_hash(),
               "compatibility": {"passed": False}, "repeatability": {"passed": False},
-              "checks": [], "files": {}, "verification_gaps": [], "local_only": local_only}
+              "checks": [], "files": {}, "verification_gaps": [], "local_only": local_only,
+              "target_architecture": target_architecture}
     engine = None
     try:
         if local_only and (prepared or runtime != "docker"):
             raise ValueError("Local source checks require --runtime docker and no --prepared package.")
-        if target_architecture is not None and (
-                target_architecture not in ("arm64", "amd64") or not local_only):
-            raise ValueError("A target architecture override requires --runtime docker --local-only "
-                             "and an arm64 or amd64 target.")
+        validate_target_architecture(target_architecture, runtime, local_only, prepared)
         definition, checks, files = author.validate(folder)
         # Record the inspected source before validating optional execution facilities.
         # An unfinished adapter still needs an identifiable, useful failure report.
