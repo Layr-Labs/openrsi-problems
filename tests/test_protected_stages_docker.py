@@ -34,10 +34,11 @@ class DockerFailureTests(unittest.TestCase):
     def setUp(self):
         self.engine = None
         parent = Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]).resolve().parent
+        output = Path(self.enterContext(tempfile.TemporaryDirectory(dir=parent)))
         self.root = self.enterContext(checker.docker_scratch("protected-stage-", lambda: self.engine, dir=parent))
         self.source = ROOT / "examples/protected-stages"
         self.env = contract.environment(self.source, author)
-        self.engine = checker.DockerChecks(author, self.env, self.root)
+        self.engine = checker.DockerChecks(author, self.env, output)
         self.created = []
         create = self.engine.create
 

@@ -483,6 +483,25 @@ class CheckTests(unittest.TestCase):
                 engine.reclaim_scratch(scratch)
         self.assertIn("helper removal failed", (engine.logs / "002-cleanup.log").read_text())
 
+    def test_scratch_reclaim_survives_removal_of_its_logs(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        engine = checker.DockerChecks(author, self.env, scratch)
+        engine.scratch_image = "stage-image"
+
+        def partial_cleanup():
+            engine.logs.rmdir()
+            raise PermissionError("container owns answer")
+
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(sys, "stderr", io.StringIO()) as stderr):
+            temporary.return_value.name = str(scratch)
+            temporary.return_value.cleanup.side_effect = partial_cleanup
+            with checker.docker_scratch("test-", lambda: engine):
+                pass
+        self.assertFalse(scratch.exists())
+        self.assertIn("Reclaiming scratch", stderr.getvalue())
+
     def test_scratch_cleanup_keeps_primary_error_when_reclaim_fails(self):
         engine = checker.DockerChecks(author, self.env, self.root)
         engine.scratch_image = "stage-image"
@@ -512,6 +531,29 @@ class CheckTests(unittest.TestCase):
         evidence = json.loads((self.root / ".verify/evidence.json").read_text())
         self.assertEqual(evidence["error"], "check failed")
         self.assertEqual(evidence["cleanup_error"], "scratch cleanup failed")
+
+    def test_verify_doctor_requires_referrer_support_on_containerd(self):
+        from verify import problems
+
+        containerd = [["driver-type", "io.containerd.snapshotter.v1"]]
+        cases = [(containerd, "28.5.2", False), (containerd, "29.0.4", False),
+                 (containerd, "29.1.0", True), ([], "28.5.2", True)]
+        for driver_status, version, supported in cases:
+            verify = problems.Verification(self.root)
+            runtime = {"daemon_architecture": "arm64", "os": "linux", "engine_version": version}
+            with (self.subTest(driver_status=driver_status, version=version),
+                  patch.object(problems.platform, "system", return_value="Darwin"),
+                  patch.object(problems, "native_architecture", return_value="arm64"),
+                  patch.object(problems, "fixture_base_image", return_value="test-image"),
+                  patch.object(checker, "docker_runtime", return_value=runtime),
+                  patch.object(verify, "must_run", return_value=json.dumps(driver_status)) as run):
+                if supported:
+                    self.assertEqual(verify.doctor(self.root), "arm64")
+                    self.assertEqual("containerd-referrer" in verify.evidence["skips"], not driver_status)
+                else:
+                    with self.assertRaisesRegex(problems.VerificationError, f"Found {version}"):
+                        verify.doctor(self.root)
+                    self.assertNotIn("docker-arm64-preflight", [args[0] for args, _ in run.call_args_list])
 
     def test_scratch_reclaim_chmods_host_directories_without_docker(self):
         engine = checker.DockerChecks(author, self.env, self.root)

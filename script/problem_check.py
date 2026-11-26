@@ -84,9 +84,14 @@ class DockerChecks:
         self.logs = output / "logs"
         self.logs.mkdir()
 
-    def log(self, label, output):
+    def log(self, label, output, *, fallback=False):
         self.log_count += 1
-        (self.logs / f"{self.log_count:03d}-{label}.log").write_text(output)
+        try:
+            (self.logs / f"{self.log_count:03d}-{label}.log").write_text(output)
+        except FileNotFoundError:
+            if not fallback:
+                raise
+            print(output, file=sys.stderr)
 
     def command(self, label, args, timeout):
         self.log_count += 1
@@ -208,7 +213,7 @@ class DockerChecks:
 
     def reclaim_scratch(self, root):
         # Docker can restore directory ownership through its archive API without running the image.
-        self.log("scratch-reclaim", f"Reclaiming scratch directories under {root}")
+        self.log("scratch-reclaim", f"Reclaiming scratch directories under {root}", fallback=True)
         uid, gid = os.getuid(), os.getgid()
         name = None
         try:
@@ -245,7 +250,7 @@ class DockerChecks:
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     if primary_error is None:
                         raise
-                    self.log("cleanup", str(error))
+                    self.log("cleanup", str(error), fallback=True)
 
     def close(self):
         errors = []
