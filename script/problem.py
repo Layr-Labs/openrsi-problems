@@ -503,6 +503,8 @@ def main():
     check.add_argument("--cache", type=Path, help="Checksum-verified dependency download cache.")
     check.add_argument("--prepared", type=Path, help="Retest an unchanged delivery without rebuilding its images.")
     check.add_argument("--local-only", action="store_true", help="Test source directly in Docker; skip publication packaging.")
+    check.add_argument("--target-architecture", choices=("arm64", "amd64"),
+                       help="Override the target for a compatible --local-only Docker check.")
     check.add_argument("--project-id", help="Attach checks to an existing manager draft.")
     check.add_argument("--token-file", type=Path, help="Optional manager api-token file; otherwise reads the local entry page.")
     check.add_argument("--no-register", action="store_true", help="Keep this check standalone (used by manager jobs).")
@@ -566,6 +568,8 @@ def main():
             print(json.dumps(report))
             return 0 if report["passed"] else 1
         elif args.command == "check":
+            if args.target_architecture and (not args.local_only or args.runtime != "docker" or args.prepared):
+                raise CheckError("--target-architecture requires --runtime docker --local-only without --prepared.")
             import problem_check
             output = args.output or ROOT / "local/checks" / (folder.name + "-" + uuid.uuid4().hex[:12])
             if args.handoff:
@@ -588,7 +592,8 @@ def main():
                           "use attach-check afterwards.", file=sys.stderr)
             report = problem_check.check(sys.modules[__name__], folder, output,
                                          runtime=args.runtime, manager=args.manager, config=args.mac_config,
-                                         cache=args.cache, prepared=args.prepared, local_only=args.local_only)
+                                         cache=args.cache, prepared=args.prepared, local_only=args.local_only,
+                                         target_architecture=args.target_architecture)
             print(json.dumps({"passed": report["passed"], "delivery": str(output.resolve()),
                               "failure_kind": report.get("failure_kind"), "error": report.get("error")}))
             return 0 if report["passed"] else 1

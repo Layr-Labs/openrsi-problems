@@ -415,6 +415,17 @@ class CheckTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected image identity"):
                     engine.load(archive, image)
 
+    def test_target_architecture_is_for_local_docker_checks_only(self):
+        with patch.object(checker, "docker_runtime", side_effect=ValueError("stop")) as runtime:
+            checker.check(author, self.source, self.root / "native", runtime="docker",
+                          local_only=True, target_architecture="amd64")
+        self.assertEqual(runtime.call_args.args[1]["requirements"]["architecture"], "amd64")
+        self.assertEqual(contract.environment(self.source, author)["requirements"]["architecture"], "arm64")
+        with patch.object(checker, "DockerChecks", side_effect=AssertionError("must not build")):
+            report = checker.check(author, self.source, self.root / "publication", runtime="docker",
+                                   target_architecture="amd64")
+        self.assertIn("requires --runtime docker --local-only", report["error"])
+
     def test_unknown_capability_and_resource_requests_fail_before_build(self):
         runtime = {"backend": "docker", "os": "linux", "architecture": "arm64",
                    "capabilities": contract.CAPABILITIES, "memory_mib": 2048, "cpus": 4,
