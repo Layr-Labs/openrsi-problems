@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "tools/problem-publisher"
 MAX_PACKAGE = 2 * 1024**3
 MAX_IMAGE_EXPORT = 32 * 1024**3
+OCI_DOCUMENT_KEYS = {"schemaVersion", "mediaType", "artifactType", "annotations", "subject"}
+OCI_DESCRIPTOR_KEYS = {"mediaType", "digest", "size", "urls", "annotations", "data", "platform", "artifactType"}
+OCI_PLATFORM_KEYS = {"architecture", "os", "os.version", "os.features", "variant"}
+DOCKER_MANIFEST_KEYS = {"Config", "RepoTags", "Layers", "Parent", "LayerSources"}
 
 
 def file_hash(path):
@@ -65,6 +69,36 @@ def exported_image_load_ids(path, config_digest):
                 raise ValueError("Invalid Docker export metadata.")
             return value
 
+        def check_keys(value, allowed, kind):
+            if not isinstance(value, dict):
+                raise ValueError(f"Invalid Docker export {kind}.")
+            # Go folds key case when decoding structs, so accept only the exported spellings.
+            if value.keys() - allowed:
+                raise ValueError(f"Unknown key in Docker export {kind}.")
+
+        def check_descriptor(descriptor):
+            check_keys(descriptor, OCI_DESCRIPTOR_KEYS, "descriptor")
+            if descriptor.get("platform") is not None:
+                check_keys(descriptor["platform"], OCI_PLATFORM_KEYS, "platform")
+
+        def check_document(value, fields, kind):
+            check_keys(value, OCI_DOCUMENT_KEYS | fields, kind)
+            if value.get("subject") is not None:
+                check_descriptor(value["subject"])
+
+        def manifest_config(manifest):
+            check_document(manifest, {"config", "layers"}, "manifest")
+            layers = manifest.get("layers")
+            if layers is not None:
+                if not isinstance(layers, list):
+                    raise ValueError("Invalid Docker export layers.")
+                for layer in layers:
+                    check_descriptor(layer)
+            config = manifest.get("config")
+            if config is not None:
+                check_descriptor(config)
+            return config
+
         def blob(digest):
             if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise ValueError("Invalid Docker export descriptor digest.")
@@ -74,24 +108,26 @@ def exported_image_load_ids(path, config_digest):
             return object_value(raw)
 
         def resolve(index, depth=0):
+            check_document(index, {"manifests"}, "index")
             manifests = index.get("manifests")
             if depth >= 8 or not isinstance(manifests, list):
                 raise ValueError("Invalid Docker export index.")
             images, attestations = [], []
             for descriptor in manifests:
-                if not isinstance(descriptor, dict):
-                    raise ValueError("Invalid Docker export descriptor.")
-                platform = descriptor.get("platform")
+                check_descriptor(descriptor)
+                unknown = descriptor.get("platform") == {"os": "unknown", "architecture": "unknown"}
                 annotations = descriptor.get("annotations")
                 annotations = annotations if isinstance(annotations, dict) else {}
-                subject = annotations.get("io.containerd.manifest.subject")
-                if (platform == {"os": "unknown", "architecture": "unknown"}
-                        and annotations.get("vnd.docker.reference.type") == "attestation-manifest"):
-                    subject = annotations.get("vnd.docker.reference.digest")
-                if isinstance(subject, str):
-                    attestations.append((descriptor.get("digest"), subject))
-                    continue
-                images.append(descriptor.get("digest"))
+                if {"io.containerd.image.name", "org.opencontainers.image.ref.name"}.intersection(annotations):
+                    raise ValueError("Docker export must not contain image tags.")
+                digest = descriptor.get("digest")
+                if (depth == 0 and ("platform" not in descriptor or unknown)
+                        and "io.containerd.manifest.subject" in annotations):
+                    attestations.append((digest, annotations["io.containerd.manifest.subject"]))
+                elif depth > 0 and unknown and "vnd.docker.reference.type" in annotations:
+                    attestations.append((digest, annotations.get("vnd.docker.reference.digest")))
+                else:
+                    images.append(digest)
             if len(images) != 1:
                 raise ValueError("Docker export index must describe one runnable image.")
             digest = images[0]
@@ -99,20 +135,37 @@ def exported_image_load_ids(path, config_digest):
             if "manifests" in manifest:
                 ids = {digest, *resolve(manifest, depth + 1)}
             else:
-                config = manifest.get("config")
+                config = manifest_config(manifest)
                 if not isinstance(config, dict) or config.get("digest") != config_digest:
                     raise ValueError("Docker export manifest does not match the expected config digest.")
                 ids = {digest, config_digest}
-            # Docker saves attestations both inside the index and as separate referrers.
             for attestation, subject in attestations:
-                config = blob(attestation).get("config")
-                if subject not in ids or not isinstance(config, dict):
+                config = manifest_config(blob(attestation))
+                if not isinstance(subject, str) or subject not in ids or not isinstance(config, dict):
                     raise ValueError("Invalid Docker export attestation.")
                 metadata = blob(config.get("digest"))
                 if (metadata.get("os"), metadata.get("architecture")) != ("unknown", "unknown"):
                     raise ValueError("Invalid Docker export attestation platform.")
             return ids
 
+        try:
+            manifest = archive.getmember("manifest.json")
+        except KeyError:
+            pass
+        else:
+            images = strict_json(read(manifest))
+            if not isinstance(images, list):
+                raise ValueError("Invalid Docker export metadata.")
+            for image in images:
+                check_keys(image, DOCKER_MANIFEST_KEYS, "legacy manifest")
+                if image.get("RepoTags") is not None:
+                    raise ValueError("Docker export must not contain image tags.")
+                sources = image.get("LayerSources")
+                if sources is not None:
+                    if not isinstance(sources, dict):
+                        raise ValueError("Invalid Docker export layer sources.")
+                    for descriptor in sources.values():
+                        check_descriptor(descriptor)
         try:
             index = archive.getmember("index.json")
         except KeyError:

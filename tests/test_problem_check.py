@@ -53,6 +53,182 @@ class CheckTests(unittest.TestCase):
         archive = self.image_archive({"index.json": json.dumps(index).encode(), "blobs/sha256/" + digest: blob})
         return archive, daemon_id
 
+    def docker_export(self, *, fake_attestation_platform=None, top_referrer=False, extra_image=False,
+                      depth=1, image_annotations=None, manifest_fields=None):
+        entries = {}
+        config_type = "application/vnd.oci.image.config.v1+json"
+        manifest_type = "application/vnd.oci.image.manifest.v1+json"
+        index_type = "application/vnd.oci.image.index.v1+json"
+        platform = {"os": "linux", "architecture": "arm64"}
+        unknown = {"os": "unknown", "architecture": "unknown"}
+
+        def blob(value, media_type):
+            raw = json.dumps(value).encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            entries[f"blobs/sha256/{digest}"] = raw
+            return {"mediaType": media_type, "digest": f"sha256:{digest}", "size": len(raw)}
+
+        def manifest(target):
+            config = blob(target, config_type)
+            value = {"schemaVersion": 2, "mediaType": manifest_type, "config": config, "layers": []}
+            if target == platform:
+                value.update(manifest_fields or {})
+            descriptor = blob(value, manifest_type)
+            return config["digest"], {**descriptor, "platform": target}
+
+        config, image = manifest(platform)
+        _, attestation = manifest(unknown)
+        attestation["annotations"] = {
+            "vnd.docker.reference.type": "attestation-manifest",
+            "vnd.docker.reference.digest": image["digest"],
+        }
+        if fake_attestation_platform is not None:
+            attestation["platform"] = fake_attestation_platform
+            attestation["annotations"] = {"io.containerd.manifest.subject": image["digest"]}
+        if image_annotations is not None:
+            image["annotations"] = image_annotations
+        descriptors = [image, attestation]
+        if extra_image:
+            _, other_image = manifest({"os": "linux", "architecture": "amd64"})
+            descriptors.append(other_image)
+        ids = {config, image["digest"]}
+        for _ in range(depth):
+            nested = blob({"schemaVersion": 2, "mediaType": index_type, "manifests": descriptors}, index_type)
+            ids.add(nested["digest"])
+            descriptors = [nested]
+        if top_referrer:
+            layer = blob({"predicateType": "https://slsa.dev/provenance/v0.2"}, "application/vnd.in-toto+json")
+            referrer = blob({"schemaVersion": 2, "mediaType": manifest_type, "layers": [layer],
+                             "config": blob(unknown, config_type)}, manifest_type)
+            referrer["annotations"] = {"io.containerd.manifest.subject": image["digest"]}
+            descriptors.append(referrer)
+        entries["index.json"] = json.dumps({"schemaVersion": 2, "manifests": descriptors}).encode()
+        entries["manifest.json"] = json.dumps(
+            [{"Config": "blobs/" + config.replace(":", "/"), "RepoTags": None, "Layers": []}]
+        ).encode()
+        return entries, config, ids
+
+    def test_load_accepts_nested_docker_export_with_attestation(self):
+        entries, config, ids = self.docker_export()
+        self.assertEqual(delivery.exported_image_load_ids(self.image_archive(entries), config), ids)
+
+    def test_load_rejects_mixed_case_manifest_config(self):
+        entries, config, _ = self.docker_export(manifest_fields={"Config": {"digest": "sha256:" + "a" * 64}})
+        with self.assertRaisesRegex(ValueError, "Unknown key in Docker export manifest"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_mixed_case_index_manifests(self):
+        entries, config, _ = self.docker_export()
+        index = json.loads(entries["index.json"])
+        index["Manifests"] = []
+        entries["index.json"] = json.dumps(index).encode()
+        with self.assertRaisesRegex(ValueError, "Unknown key in Docker export index"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_unknown_index_descriptor_and_platform_keys(self):
+        entries, config, _ = self.docker_export()
+        for kind in ("index", "descriptor", "platform"):
+            index = json.loads(entries["index.json"])
+            descriptor = index["manifests"][0]
+            platform = descriptor.setdefault("platform", {"os": "linux", "architecture": "arm64"})
+            objects = {"index": index, "descriptor": descriptor, "platform": platform}
+            objects[kind]["unexpected"] = True
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, f"Unknown key in Docker export {kind}"):
+                archive = self.image_archive({**entries, "index.json": json.dumps(index).encode()})
+                delivery.exported_image_load_ids(archive, config)
+
+    def test_load_rejects_unknown_layer_and_subject_descriptor_keys(self):
+        for field, value in (("layers", [{"Digest": "sha256:" + "a" * 64}]), ("subject", {"extra": True})):
+            entries, config, _ = self.docker_export(manifest_fields={field: value})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Unknown key in Docker export descriptor"):
+                delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_mixed_case_legacy_manifest_tags(self):
+        entries, config, _ = self.docker_export()
+        legacy = json.loads(entries["manifest.json"])
+        legacy[0]["repotags"] = ["fixture:latest"]
+        entries["manifest.json"] = json.dumps(legacy).encode()
+        with self.assertRaisesRegex(ValueError, "Unknown key in Docker export legacy manifest"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_accepts_repeat_build_export_with_top_level_referrer(self):
+        entries, config, ids = self.docker_export(top_referrer=True)
+        with self.subTest(platform="absent"):
+            self.assertEqual(delivery.exported_image_load_ids(self.image_archive(entries), config), ids)
+        index = json.loads(entries["index.json"])
+        index["manifests"][1]["platform"] = {"os": "unknown", "architecture": "unknown"}
+        entries["index.json"] = json.dumps(index).encode()
+        with self.subTest(platform="unknown"):
+            self.assertEqual(delivery.exported_image_load_ids(self.image_archive(entries), config), ids)
+
+    def test_load_rejects_invalid_top_level_referrers(self):
+        entries, config, _ = self.docker_export(top_referrer=True)
+        nested, referrer = json.loads(entries["index.json"])["manifests"]
+        subject = referrer["annotations"]["io.containerd.manifest.subject"]
+        for field, value, error in (
+            ("platform", {"os": "linux", "architecture": "arm64"}, "one runnable image"),
+            ("annotations", {"io.containerd.manifest.subject": "sha256:" + "a" * 64}, "Invalid Docker export attestation"),
+            ("digest", subject, "Invalid Docker export attestation platform"),
+        ):
+            index = {"schemaVersion": 2, "manifests": [nested, {**referrer, field: value}]}
+            entries["index.json"] = json.dumps(index).encode()
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, error):
+                delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_platform_labelled_fake_attestation(self):
+        for platform in ({"os": "linux", "architecture": "arm64"}, {"os": "unknown", "architecture": "unknown"}):
+            entries, config, _ = self.docker_export(fake_attestation_platform=platform)
+            with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, "one runnable image"):
+                delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_nested_docker_export_with_two_runnable_images(self):
+        entries, config, _ = self.docker_export(extra_image=True)
+        with self.assertRaisesRegex(ValueError, "one runnable image"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_damaged_nested_docker_export(self):
+        entries, config, _ = self.docker_export()
+        nested = json.loads(entries["index.json"])["manifests"][0]["digest"]
+        blob = "blobs/" + nested.replace(":", "/")
+        with self.subTest(damage="tampered bytes"), self.assertRaisesRegex(ValueError, "does not match its digest"):
+            delivery.exported_image_load_ids(self.image_archive({**entries, blob: b"{}"}), config)
+        del entries[blob]
+        with self.subTest(damage="missing blob"), self.assertRaisesRegex(ValueError, "missing blob"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_overdeep_docker_export_index(self):
+        entries, config, _ = self.docker_export(depth=7)
+        delivery.exported_image_load_ids(self.image_archive(entries), config)
+        entries, config, _ = self.docker_export(depth=8)
+        with self.assertRaisesRegex(ValueError, "Invalid Docker export index"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_nested_docker_export_with_wrong_config(self):
+        entries, _, _ = self.docker_export()
+        with self.assertRaisesRegex(ValueError, "expected config digest"):
+            delivery.exported_image_load_ids(self.image_archive(entries), "sha256:" + "a" * 64)
+
+    def test_load_rejects_named_oci_descriptors_before_docker_load(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        for annotation in ("io.containerd.image.name", "org.opencontainers.image.ref.name"):
+            entries, config, _ = self.docker_export(image_annotations={annotation: "fixture:latest"})
+            with self.subTest(annotation=annotation), patch.object(author, "docker") as docker:
+                docker.return_value = f"Loaded image ID: {config}\n"
+                with self.assertRaisesRegex(ValueError, "image tags"):
+                    engine.load(self.image_archive(entries), config)
+                docker.assert_not_called()
+
+    def test_load_rejects_non_null_repo_tags_before_docker_load(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        config = "sha256:" + "a" * 64
+        for tags in (["fixture:latest"], []):
+            archive = self.image_archive({"manifest.json": json.dumps([{"RepoTags": tags}]).encode()})
+            with self.subTest(tags=tags), patch.object(author, "docker") as docker:
+                docker.return_value = f"Loaded image ID: {config}\n"
+                with self.assertRaisesRegex(ValueError, "image tags"):
+                    engine.load(archive, config)
+                docker.assert_not_called()
+
     def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
         guest_id = "sha256:" + "a" * 64
         archive, daemon_id = self.oci_archive(guest_id)
