@@ -23,6 +23,7 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "problems/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+KISSING = ROOT / "problems/kissing-number-11"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
@@ -47,7 +48,7 @@ def grade_rows(report):
 
 def fixture_base_image(override):
     bases = set()
-    for source in (ADDITION_CHAIN, ECHO, PROTECTED):
+    for source in (ADDITION_CHAIN, ECHO, PROTECTED, KISSING):
         _, spec, _ = problem.validate(source)
         env = check_contract.environment(source, problem)
         dependency = env["dependencies"]
@@ -190,27 +191,30 @@ class Verification:
         self.evidence["counts"]["unit_tests"] = int(count[1])
         self.evidence["unit_test_seconds"] = float(count[2])
 
-    def sign_and_read(self, scratch, echo_delivery):
+    def sign_and_read(self, scratch, deliveries):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
         self.must_run("catalog-init", [PYTHON, "script/publish-problem.py", "init", "--key", key,
                                        "--source", source, "--url", "http://127.0.0.1/catalog.json"])
+        releases = {}
         try:
-            signed = json.loads(self.must_run("catalog-sign", [
-                PYTHON, "script/publish-problem.py", "release-prepared", "--key", key,
-                "--store", store, "--delivery", echo_delivery, "--problem", ECHO]))
+            for folder, delivery in deliveries.items():
+                signed = json.loads(self.must_run(f"catalog-sign-{folder.name}", [
+                    PYTHON, "script/publish-problem.py", "release-prepared", "--key", key,
+                    "--store", store, "--delivery", delivery, "--problem", folder]))
+                archive = store / f"{signed['package_sha256']}.tar"
+                require(problem_delivery.file_hash(archive) == problem_delivery.file_hash(delivery / "package.tar")
+                        and signed["problem_sha256"] == problem_delivery.file_hash(delivery / "manifest.json"),
+                        f"{folder.name}: the signed manifest or archive differs from the checked delivery.")
+                releases[folder.name] = signed
         finally:
             key.unlink(missing_ok=True)
         args = [PYTHON, "script/publish-problem.py", "verify", "--source", source]
         read = json.loads(self.must_run("catalog-verify", [*args, "--store", store]))
-        require(read == {"verified_packages": 1}, "The disposable catalog must contain the checked release.")
-        archive = store / f"{signed['package_sha256']}.tar"
-        require(problem_delivery.file_hash(archive) == problem_delivery.file_hash(echo_delivery / "package.tar")
-                and signed["problem_sha256"] == problem_delivery.file_hash(echo_delivery / "manifest.json"),
-                "The signed manifest or published archive differs from the checked delivery.")
+        require(read == {"verified_packages": len(deliveries)}, "The disposable catalog must contain the checked releases.")
         for path in (source, store / "catalog.json"):
             shutil.copyfile(path, self.directory / ("catalog-" + path.name))
-        self.evidence["catalog"] = signed
-        return args, store, archive.name
+        self.evidence["catalog"] = releases
+        return args, store, f"{releases[ECHO.name]['package_sha256']}.tar"
 
     def prove(self, scratch, arch, catalog):
         args, store, archive_name = catalog
@@ -274,6 +278,22 @@ raise SystemExit(24)
                    and any(probe_message in p.read_text(errors="replace")
                            for p in logs.glob("*-scorer.log")), "The grader could not open a network route.")
 
+        source = scratch / "kissing-rounded-boundary"
+        shutil.copytree(KISSING, source)
+        scorer = source / "score.py"
+        exact = "return a * a > 2 * b * b"
+        original = scorer.read_text()
+        require(original.count(exact) == 1, "The kissing boundary fault could not locate the exact comparison.")
+        scorer.write_text(original.replace(exact, "return a + b * 2.0**0.5 > 0"))
+        report = self.check("fault-kissing-rounded-boundary", source, target=arch, expected_exit=1)
+        failures = [case for case in report["checks"] if not case["passed"]]
+        self.proof("kissing-rounded-boundary", report["failure_kind"] == "expectation_mismatch"
+                   and report["repeatability"]["passed"]
+                   and [case["name"] for case in failures] == ["rounded-violation"]
+                   and all(row["status"] == "evaluated" and row["metrics"]["kissing_number"] == 2
+                           for row in failures[0]["attempts"]),
+                   "Rounding the angular comparison accepted the near-boundary violation twice.")
+
     def proof(self, name, detected, reason):
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
@@ -308,6 +328,58 @@ raise SystemExit(24)
                 build["cleanup_error"] = str(error)
                 print(f"Echo build cleanup failed: {error}", file=sys.stderr)
 
+    def check_kissing(self, arch):
+        name = KISSING.name
+        native = self.check(f"{name}-native", KISSING, target=arch)
+        delivery = self.directory / f"{name}-delivery"
+        prepared = self.check(delivery.name, KISSING)
+        replay = self.check(f"{name}-replay", KISSING, prepared=delivery)
+        require(prepared["files"] == replay["files"] and grade_rows(prepared) == grade_rows(replay),
+                "Kissing package replay changed the delivery bytes or complete grades.")
+        require(grade_rows(native) == grade_rows(prepared),
+                "Native and ARM64 kissing grades differ across complete per-case results.")
+        self.evidence["kissing_number_architectures"] = {
+            "native": arch, "delivery": "arm64", "complete_results_equal": True,
+        }
+        self.time_kissing(arch)
+        return delivery
+
+    def time_kissing(self, arch):
+        _, checks, files = problem.validate(KISSING)
+        source = self.scratch / "kissing-timing-source"
+        problem.copy_files(files, source)
+        output = self.directory / "kissing-timing"
+        output.mkdir()
+        env = check_contract.environment(KISSING, problem)
+        env["requirements"]["architecture"] = arch
+        engine = problem_check.DockerChecks(problem, env, output)
+        engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
+        working = problem.writable(self.scratch / "kissing-timing-output")
+        script = ROOT / "verify/kissing_timing.py"
+        timing = self.evidence["kissing_number_timing"] = {
+            "logs": self.relative(engine.logs), "cpus": env["limits"]["scorer"]["cpus"],
+        }
+        print("Running kissing-number-timing", flush=True)
+        try:
+            evaluator = engine.build(source, checks["dockerfile"])
+            status, log = engine.run(evaluator, ["python", "/measure.py"],
+                                     [(script, "/measure.py", False), (working, "/output", True)],
+                                     "/output", user="20001:20001")
+            require(status == 0, f"Kissing timing failed (exit {status}). {log[-1800:].strip()}")
+            timing.update(json.loads(log), evaluator_image=evaluator)
+            require(ARCH[timing["architecture"]] == arch and timing["cpus"] == 1,
+                    "The kissing timer must run natively on one CPU.")
+            require(0 < timing["seconds"] < 1, f"Kissing full scan took {timing['seconds']:.3f}s.")
+        finally:
+            primary_error = sys.exception()
+            try:
+                engine.close()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                if primary_error is None:
+                    raise
+                timing["cleanup_error"] = str(error)
+                print(f"Kissing timing cleanup failed: {error}", file=sys.stderr)
+
     def drive(self, scratch, arch, prove):
         if arch == "arm64":
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
@@ -336,7 +408,8 @@ raise SystemExit(24)
         require(prepared["files"] == replayed["files"] and grade_rows(prepared) == grade_rows(replayed),
                 "Prepared replay changed the delivery bytes or grades.")
         require(grade_rows(prepared) == grade_rows(echo), "Native and package Echo grades differ.")
-        catalog = self.sign_and_read(scratch, echo_delivery)
+        kissing_delivery = self.check_kissing(arch)
+        catalog = self.sign_and_read(scratch, {ECHO: echo_delivery, KISSING: kissing_delivery})
         if prove:
             self.prove(scratch, arch, catalog)
 

@@ -26,10 +26,19 @@ make verify
 
 ## Drive
 
-- Run `make verify` after each change. It checks Addition Chain and Echo 42 on native Docker. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
-- The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
-- Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons.
+- Run `make verify` after each change. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
+- Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to catch each seeded fault for its specified reason.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
+
+## Feature map
+
+| Feature | Path through the loop | Expected result |
+| --- | --- | --- |
+| Protected Stages | Prepared Docker delivery and unit suite | The tests exercise the broker using the prepared evaluator. |
+| Addition Chain | Native Docker, plus ARM64 replay on x86-64 Linux | Complete grades agree across runs. Prove mode catches a scored invalid chain. |
+| Echo 42 | Native Docker, rebuilt ARM64 delivery, and replay of the same package | Files and complete grades agree. Prove mode catches score drift and a grader network call. |
+| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, and replay of the same package | Complete grades agree, the display rule recovers the point count, and the forced full scan takes under one second on one CPU. Prove mode catches a scorer that rounds away an angular violation. |
+| Signed catalog | Sign both checked releases with a disposable key and verify them with the pinned Enchantment reader | The manifest and archive hashes match the checked deliveries. Prove mode catches an edited archive. |
 
 ## Evidence
 
@@ -44,6 +53,7 @@ make verify
 ## Gotchas
 
 - The Mac runs ARM64 natively. The Linux job runs AMD64 natively and uses QEMU for the separate ARM64 replay.
+- The kissing timing workload uses 868 equal-norm points with dense coefficients at the cap. It forces all 376,278 angular comparisons even after a violation, and measures parsing and scoring in the native container. It does not establish an 868-point packing or measure emulated speed.
 - The catalog replay uses local files and the vendored Enchantment reader. Live HTTPS delivery, installed Mac app behavior and official verifier admission need separate checks.
 - The fixtures qualify the checked problem paths and sampled limits. They do not qualify every problem, prove grader correctness, measure peak host memory or run live App Attest.
 - All inputs are local fixtures. The commands do not use models, production services or operator signing credentials.

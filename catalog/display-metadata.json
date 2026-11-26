@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "id": "kissing-number-11",
+      "release": "v1",
+      "native_value": "kissing_number",
+      "unit": "points",
+      "native_direction": "maximize",
+      "display_rule": {
+        "operation": "offset_minus_score",
+        "offset": 868
+      }
+    }
+  ]
+}
