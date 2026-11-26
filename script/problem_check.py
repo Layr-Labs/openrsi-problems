@@ -208,9 +208,9 @@ class DockerChecks:
 
     def reclaim_scratch(self, root):
         # Docker can restore directory ownership through its archive API without running the image.
+        self.log("scratch-reclaim", f"Reclaiming scratch directories under {root}")
         uid, gid = os.getuid(), os.getgid()
-        name = self.create(self.scratch_image, ["/unused"], [(root, "/cleanup", True)], "/",
-                           self.env["limits"]["harness"], user=f"{uid}:{gid}")
+        name = None
         try:
             for folder, directories, _ in os.walk(root):
                 for directory in directories:
@@ -218,18 +218,34 @@ class DockerChecks:
                     info = path.lstat()
                     if not stat.S_ISDIR(info.st_mode):
                         continue
-                    if info.st_uid == uid and info.st_mode & 0o700 == 0o700:
+                    if info.st_uid == uid:
+                        if info.st_mode & 0o700 != 0o700:
+                            path.chmod(0o700)
                         continue
+                    if name is None:
+                        name = self.create(self.scratch_image, ["/unused"], [(root, "/cleanup", True)], "/",
+                                           self.env["limits"]["harness"], user=f"{uid}:{gid}")
                     buffer = io.BytesIO()
                     with tarfile.open(fileobj=buffer, mode="w") as archive:
                         entry = tarfile.TarInfo(path.name)
                         entry.type, entry.mode, entry.uid, entry.gid = tarfile.DIRTYPE, 0o700, uid, gid
                         archive.addfile(entry)
                     target = (Path("/cleanup") / path.parent.relative_to(root)).as_posix()
-                    subprocess.run(["docker", "cp", "-a", "-", f"{name}:{target}"],
-                                   input=buffer.getvalue(), timeout=15, check=True)
+                    try:
+                        subprocess.run(["docker", "cp", "-a", "-", f"{name}:{target}"],
+                                       input=buffer.getvalue(), stderr=subprocess.PIPE, timeout=15, check=True)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                        diagnostic = (error.stderr or b"").decode(errors="replace").strip()
+                        raise ValueError(f"Docker scratch reclaim failed: {error}\n{diagnostic}".rstrip()) from error
         finally:
-            self.author.docker("rm", name, timeout=15)
+            primary_error = sys.exception()
+            if name is not None:
+                try:
+                    self.author.docker("rm", name, timeout=15)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    if primary_error is None:
+                        raise
+                    self.log("cleanup", str(error))
 
     def close(self):
         errors = []
@@ -246,20 +262,33 @@ class DockerChecks:
 
 
 @contextmanager
-def docker_scratch(prefix, get_engine):
-    temporary = tempfile.TemporaryDirectory(prefix=prefix)
+def docker_scratch(prefix, get_engine, *, dir=None):
+    temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=dir)
     root = Path(temporary.name)
     try:
         yield root
     finally:
+        primary_error = sys.exception()
+        engine = None
         try:
-            temporary.cleanup()
-        except PermissionError:
-            engine = get_engine()
-            if engine is None or not engine.scratch_image:
+            try:
+                temporary.cleanup()
+            except PermissionError:
+                engine = get_engine()
+                if engine is None or not engine.scratch_image:
+                    raise
+                engine.reclaim_scratch(root)
+                shutil.rmtree(root)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if primary_error is None:
                 raise
-            engine.reclaim_scratch(root)
-            shutil.rmtree(root)
+            if engine is not None:
+                try:
+                    engine.log("cleanup", str(error))
+                except OSError:
+                    print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
+            else:
+                print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
 
 
 def docker_runtime(author, env, output):

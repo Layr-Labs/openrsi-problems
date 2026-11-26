@@ -32,9 +32,9 @@ class DockerFailureTests(unittest.TestCase):
             cls.image = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]).resolve().parent)
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.engine = None
+        parent = Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]).resolve().parent
+        self.root = self.enterContext(checker.docker_scratch("protected-stage-", lambda: self.engine, dir=parent))
         self.source = ROOT / "examples/protected-stages"
         self.env = contract.environment(self.source, author)
         self.engine = checker.DockerChecks(author, self.env, self.root)
