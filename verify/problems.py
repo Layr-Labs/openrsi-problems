@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
@@ -126,6 +127,9 @@ class Verification:
             "docker": runtime["engine_version"], "base_image": cache_image,
         }
         self.evidence["host"] = {"os": platform.system(), "architecture": arch, "docker": runtime}
+        self.evidence["host"]["docker_driver_status"] = json.loads(self.must_run(
+            "docker-driver-status", ["docker", "info", "--format", "{{json .DriverStatus}}"]
+        ))
         self.evidence["docker_image_scope"] = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
         (scratch / "probe").write_text("ok")
         for target in dict.fromkeys((arch, "arm64")):
@@ -262,6 +266,36 @@ raise SystemExit(24)
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
 
+    def check_rebuilt_echo(self):
+        _, checks, files = problem.validate(ECHO)
+        source = self.scratch / "echo-first-source"
+        problem.copy_files(files, source)
+        output = self.directory / "echo-first-build"
+        output.mkdir()
+        engine = problem_check.DockerChecks(problem, check_contract.environment(ECHO, problem), output)
+        engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
+        build = self.evidence["echo_first_build"] = {"logs": self.relative(engine.logs)}
+        print("Running echo-first-build", flush=True)
+        try:
+            evaluator = engine.build(source, checks["dockerfile"])
+            archive = self.scratch / "echo-first-image.tar.gz"
+            config = problem_delivery.export_image(evaluator, archive)
+            # Loading registers the attestation, and the build tag keeps it alive for the second export.
+            build.update(evaluator_image=config, loaded_evaluator_image=engine.load(archive, config))
+            prepared = self.check("echo-delivery", ECHO)
+            require(config == prepared["runtime"]["evaluator_image"],
+                    "Repeated Echo builds produced different evaluator images.")
+            return prepared
+        finally:
+            primary_error = sys.exception()
+            try:
+                engine.close()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                if primary_error is None:
+                    raise
+                build["cleanup_error"] = str(error)
+                print(f"Echo build cleanup failed: {error}", file=sys.stderr)
+
     def drive(self, scratch, arch, prove):
         if arch == "arm64":
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
@@ -277,7 +311,16 @@ raise SystemExit(24)
             arm_addition = self.check("addition-chain-arm64", ADDITION_CHAIN, target="arm64")
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
         echo_delivery = self.directory / "echo-delivery"
-        prepared = self.check("echo-delivery", ECHO)
+        prepared = self.check_rebuilt_echo()
+        driver_status = self.evidence["host"]["docker_driver_status"] or []
+        if ["driver-type", "io.containerd.snapshotter.v1"] in driver_status:
+            with (tarfile.open(echo_delivery / "package.tar") as package,
+                  tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
+                index = json.load(image.extractfile("index.json"))
+            self.evidence["echo_rebuild_index"] = index
+            require(any("io.containerd.manifest.subject" in descriptor.get("annotations", {})
+                        for descriptor in index["manifests"]),
+                    "The rebuilt Echo delivery lacks a top-level containerd referrer.")
         replayed = self.check("echo-replay", ECHO, prepared=echo_delivery)
         require(prepared["files"] == replayed["files"] and grade_rows(prepared) == grade_rows(replayed),
                 "Prepared replay changed the delivery bytes or grades.")
