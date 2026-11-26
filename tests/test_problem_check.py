@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,6 +138,65 @@ class CheckTests(unittest.TestCase):
         manifest.write_bytes(gzip.compress(b" " * (8 * contract.MIB + 1)))
         with self.assertRaisesRegex(ValueError, "exceeds"):
             contract.dependency_downloads(recipe, self.root)
+
+    def test_download_manifest_errors_produce_failed_check_reports(self):
+        original = json.loads((self.source / "environment.json").read_text())
+        manifest = self.source / "cache.json.gz"
+        cases = [
+            (b"", {"manifest": manifest.name}, "manifest"),
+            (gzip.compress(b"[]")[:-4], {"manifest": manifest.name}, "manifest"),
+            (b"", {"path": "x", "url": 7, "sha256": "a" * 64}, "HTTPS"),
+        ]
+        for index, (content, entry, message) in enumerate(cases):
+            with self.subTest(index=index):
+                manifest.write_bytes(content)
+                value = copy.deepcopy(original)
+                value["dependencies"]["downloads"] = [entry]
+                author.write_json(self.source / "environment.json", value)
+                with patch.object(checker, "docker_runtime", side_effect=AssertionError("no Docker needed")):
+                    report = checker.check(author, self.source, self.root / str(index), runtime="docker")
+                self.assertFalse(report["passed"])
+                self.assertIn(message, report["error"])
+                self.assertTrue((self.root / str(index) / "report.json").is_file())
+
+    def test_download_paths_keep_original_restrictions(self):
+        for character in "\\\0\n\r,":
+            name = "cache" + character + "entry"
+            entry = {"path": name, "url": "https://example.com/x", "sha256": "a" * 64}
+            with self.subTest(character=repr(character)), self.assertRaisesRegex(ValueError, "path"):
+                contract.dependency_downloads({"downloads": [entry]}, self.root)
+            with self.subTest(manifest=repr(character)), self.assertRaisesRegex(ValueError, "manifest"):
+                contract.dependency_downloads({"downloads": [{"manifest": name + ".json.gz"}]}, self.root)
+
+    def test_failed_download_cancels_queued_downloads(self):
+        shutting_down = threading.Event()
+
+        class SingleWorker(ThreadPoolExecutor):
+            def __init__(self, **_kwargs):
+                super().__init__(max_workers=1)
+
+            def shutdown(self, *args, **kwargs):
+                shutting_down.set()
+                return super().shutdown(*args, **kwargs)
+
+        class Opener:
+            def open(self, url, **_kwargs):
+                if url.endswith("/0"):
+                    raise OSError("first download failed")
+                if not shutting_down.wait(5):
+                    raise TimeoutError("downloader did not shut down")
+                return io.BytesIO(url.encode())
+
+        entries = [{"path": f"{index}.bin", "url": f"https://example.com/{index}",
+                    "sha256": hashlib.sha256(f"https://example.com/{index}".encode()).hexdigest()}
+                   for index in range(12)]
+        stage = self.root / "prepared"
+        with patch.object(checker, "ThreadPoolExecutor", SingleWorker), \
+                patch.object(checker.urllib.request, "build_opener", return_value=Opener()), \
+                self.assertRaisesRegex(OSError, "first download failed"):
+            checker.downloads({"downloads": entries}, self.root / "cache", stage)
+        # One request may already be in flight; the remaining queued work must not run.
+        self.assertLessEqual(len(list(stage.glob("*.bin"))), 1)
 
     def test_multi_architecture_selects_daemon_or_explicit_platform(self):
         info = {"Architecture": "aarch64", "OSType": "linux",

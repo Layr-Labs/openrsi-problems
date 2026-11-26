@@ -58,17 +58,21 @@ def dependency_downloads(recipe, folder):
         if isinstance(item, dict) and "manifest" in item:
             fields(item, ["manifest"])
             name = item["manifest"]
-            if (not isinstance(name, str) or not name.endswith(".json.gz")
+            if (not isinstance(name, str) or not name.endswith(".json.gz") or len(name) > 4096
+                    or any(c in name for c in "\\\0\n\r,")
                     or Path(name).is_absolute() or any(p in ("", ".", "..") for p in name.split("/"))):
                 raise ValueError("Dependency manifest must be a relative .json.gz source file.")
             path = folder / name
             if path.is_symlink() or not path.resolve().is_relative_to(folder.resolve()):
                 raise ValueError("Dependency manifest must remain inside the source.")
-            with gzip.open(path, "rb") as stream:
-                data = stream.read(8 * MIB + 1)
-            if len(data) > 8 * MIB:
-                raise ValueError("Dependency manifest exceeds 8 MiB uncompressed.")
-            nested = json.loads(data)
+            try:
+                with gzip.open(path, "rb") as stream:
+                    data = stream.read(8 * MIB + 1)
+                if len(data) > 8 * MIB:
+                    raise ValueError("exceeds 8 MiB uncompressed")
+                nested = json.loads(data)
+            except (OSError, EOFError, ValueError) as error:
+                raise ValueError(f"Invalid dependency manifest {name}: {error}") from error
             if not isinstance(nested, list):
                 raise ValueError("Dependency manifest must contain a list of downloads.")
             expanded.extend(nested)
@@ -81,9 +85,12 @@ def dependency_downloads(recipe, folder):
         fields(item, ["path", "url", "sha256"], ["architectures"])
         name = item["path"]
         if (not isinstance(name, str) or not name or len(name) > 4096
+                or any(c in name for c in "\\\0\n\r,")
                 or Path(name).is_absolute() or any(p in ("", ".", "..") for p in name.split("/"))):
             raise ValueError("Invalid dependency download path.")
         paths.append(name)
+        if not isinstance(item["url"], str):
+            raise ValueError("Dependencies require HTTPS URL strings.")
         url = urlsplit(item["url"])
         if (url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment
                 or not isinstance(item["sha256"], str) or not HASH.fullmatch(item["sha256"])):
