@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,19 @@ class CheckTests(unittest.TestCase):
         generic = contract.environment(self.source, author)
         self.assertIsNone(generic["dependencies"])
         self.assertEqual(generic["limits"]["candidate"]["memory_mib"], 512)
+
+    def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
+        guest_id = "sha256:" + "a" * 64
+        daemon_id = "sha256:" + "b" * 64
+        archive = self.root / "image.tar.gz"
+        with tarfile.open(archive, "w:gz") as stream:
+            raw = json.dumps({"manifests": [{"digest": daemon_id}]}).encode()
+            entry = tarfile.TarInfo("index.json")
+            entry.size = len(raw)
+            stream.addfile(entry, io.BytesIO(raw))
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with patch.object(author, "docker", return_value=f"Loaded image ID: {daemon_id}\n"):
+            self.assertEqual(engine.load(archive, guest_id), daemon_id)
 
     def test_unknown_capability_and_resource_requests_fail_before_build(self):
         runtime = {"backend": "docker", "os": "linux", "architecture": "arm64",
