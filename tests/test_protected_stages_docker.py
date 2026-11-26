@@ -78,11 +78,18 @@ Path("/output/result.json").write_text('{"status":"evaluated","score":1}')
 
     def test_scorer_exit_cancels_live_candidate(self):
         self.stage(["python", "-c", "import time;time.sleep(60)"], seconds=60)
-        with self.assertRaisesRegex(ValueError, "Trusted scorer failed"):
-            self.evaluate('from openrsi_stages import Stages\nStages().start("probe")\nraise SystemExit(3)')
+        with self.assertRaisesRegex(ValueError, "Trusted scorer failed") as failure:
+            self.evaluate('from openrsi_stages import Stages\nStages().start("probe")\n'
+                          'print("Scorer stopped with a live stage.")\nraise SystemExit(3)')
+        self.assertIn("Scorer stopped with a live stage.", str(failure.exception))
 
     def test_memory_limit_remains_candidate_limit(self):
-        self.stage(["python", "-c", "x=bytearray(256*1024*1024)"], memory=64)
+        # Keep PID 1 alive after the kill so systemd preserves the cgroup for Docker's OOM watcher.
+        self.stage(["python", "-c", """import signal, subprocess, sys, time
+child = subprocess.run([sys.executable, "-c", "bytearray(256 * 1024 * 1024)"])
+assert child.returncode == -signal.SIGKILL, child.returncode
+time.sleep(1)
+"""], memory=64)
         result = self.evaluate("""from openrsi_stages import Stages
 from pathlib import Path
 result=Stages().run("probe")
