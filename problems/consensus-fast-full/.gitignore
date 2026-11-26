@@ -1,4 +1,6 @@
 # Recreated from the pinned upstream baseline by develop.py.
+/content/problem/resources/upstream/
+/content/problem/resources/SOURCES.json
 /content/workspace/submission/
 /tests/valid/
 /tests/invalid-proof/

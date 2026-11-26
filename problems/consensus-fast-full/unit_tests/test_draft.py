@@ -14,6 +14,8 @@ import unittest
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "content/problem/resources/upstream"
+if not UPSTREAM.is_dir():
+    raise unittest.SkipTest("Pinned upstream required: run develop.py --upstream CHECKOUT prepare.")
 sys.path.insert(0, str(ROOT))
 import develop
 import submission_io

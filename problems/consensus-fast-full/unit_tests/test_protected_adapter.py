@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import callback_transport as transport
 import prepare_libraries
-import score
+
+PREPARED = (ROOT / "content/problem/resources/upstream").is_dir()
 
 
 def words(*values):
@@ -53,7 +54,9 @@ class CallbackTests(unittest.TestCase):
         value = transport.encode(b"\0" * transport.MAX_FRAME)
         self.assertLessEqual(len(json.dumps(value).encode()) + 1, transport.MAX_MESSAGE)
 
+    @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for evaluator adapter tests.")
     def test_stage_infrastructure_failure_cannot_satisfy_invalid_fixture(self):
+        import score
         for code in (125, 126, 127):
             with self.assertRaises(RuntimeError):
                 score.require_success({"status": "exited", "exit_code": code}, "proof")
@@ -87,6 +90,7 @@ class CallbackTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("cc"), "a host C compiler is needed for parser tests")
+@unittest.skipUnless(PREPARED, "Prepare the pinned upstream for trusted C parser tests.")
 class TrustedDecoderTests(unittest.TestCase):
     """Compile/run only the trusted byte parser, never candidate code."""
     @classmethod

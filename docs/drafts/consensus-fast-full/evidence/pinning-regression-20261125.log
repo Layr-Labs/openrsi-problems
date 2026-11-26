@@ -1,0 +1,78 @@
+uv run --locked python -m unittest discover -s tests
+..........Checking Docker
+Preparing dependencies
+Building evaluator
+Building reference harness
+Running harness
+Evaluating candidate
+Completed
+Checking Docker
+Preparing dependencies
+Building evaluator
+Building reference harness
+Running harness
+Evaluating candidate
+Run failed: scorer crashed
+.Runtime: {"backend": "docker", "os": "linux", "architecture": "arm64", "execution_mode": "native", "capabilities": ["offline-v1", "two-stage-data-v1", "initial-workspace-v1", "isolated-candidate-subprocess-v1"], "memory_mib": 32768, "cpus": 16, "local_free_disk_mib": 65536}
+Preparing dependencies
+Building evaluator
+Building reference harness
+Testing evaluator: valid · attempt 1/2
+Testing evaluator: valid · attempt 2/2
+Testing evaluator: invalid-chain · attempt 1/2
+Testing evaluator: invalid-chain · attempt 2/2
+Testing evaluator: missing-answer · attempt 1/2
+Testing evaluator: missing-answer · attempt 2/2
+Testing evaluator: missing-candidate · attempt 1/2
+Testing evaluator: missing-candidate · attempt 2/2
+Testing evaluator: reference-harness · attempt 1/2
+Testing evaluator: reference-harness · attempt 2/2
+Checks passed
+.Checking Docker
+Preparing dependencies
+Building evaluator
+Building reference harness
+Running harness
+Evaluating candidate
+Completed
+.Run failed: Source changed after registration. Register the update and retry.
+.Checking Docker
+Preparing dependencies
+Building evaluator
+Building harness
+Running harness
+Evaluating candidate
+Completed
+Checking Docker
+Preparing dependencies
+Building evaluator
+Building reference harness
+Running harness
+Evaluating candidate
+Completed
+....Checking valid twice in fresh containers
+Checking valid twice in fresh containers
+Checking invalid-chain twice in fresh containers
+Checking missing-answer twice in fresh containers
+Checking reference-harness twice in fresh containers
+.....Checking valid twice in fresh containers
+Checking invalid-chain twice in fresh containers
+Checking missing-answer twice in fresh containers
+Checking reference-harness twice in fresh containers
+.Checking valid twice in fresh containers
+Checking invalid-chain twice in fresh containers
+Checking missing-answer twice in fresh containers
+Checking reference-harness twice in fresh containers
+..........Checks failed: Start Docker.
+..........Runtime: {"backend": "mac-vm", "selection": "/private/tmp/tmppb0z2ugr/mac.json", "os": "linux", "architecture": null, "execution_mode": "unknown", "image_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "runtime_digest": null, "manifest_sha256": "32bf7c91aa6afa972e167d155532846f5b90c5894fa4282affa0d00e24c5bcc9", "features": [], "capabilities": [], "scratch_bytes": null, "draft_execution_supported": false}
+Checks failed: Requires architecture=arm64; selected runtime reports unknown.
+Unsupported capability: offline-v1. Available: none advertised.
+Unsupported capability: two-stage-data-v1. Available: none advertised.
+Unsupported capability: initial-workspace-v1. Available: none advertised.
+The selected Mac VM accepts publisher-signed packages only and has no unsigned-draft check endpoint. Use --runtime docker for development checks; qualification on this VM requires a supported draft-execution interface or an operator-published test release. No VM run was started.
+..................Checks failed: isolated-candidate-subprocess-v1 is available in the Docker checker. Declare protected_stages in environment.json and use /run/openrsi-sdk/openrsi_stages.py from the trusted scorer. See docs/protected-stages.md.
+.sssss
+----------------------------------------------------------------------
+Ran 68 tests in 13.575s
+
+OK (skipped=5)

@@ -68,12 +68,13 @@ passed 67 tests with five Docker integration tests skipped; the
 [regression log](evidence/regression-20261125.log) includes synthetic failure cases. Those tests cover parsing, policy, aggregation, transfers and
 synthetic stage outcomes; they do not replace real Lean/simulator grading.
 
-The baseline is now stored once, with three small fixture overlays. Preparation
-recreates all five removed copies byte-for-byte, verified against their original
-hashes. Vendored upstream files and active evaluator/build inputs are unchanged.
-The new helper, tests and documentation change the source hash, so the historical
-Docker report does not qualify the current source. See the
-[cleanup validation](evidence/deduplication-20261125.json).
+The [deduplication check](evidence/deduplication-20261125.json) verified that one
+baseline and three overlays recreate the five original fixture/workspace copies.
+The subsequent [pinning check](evidence/pinning-20261125.json) removes upstream
+source and its generated inventory from Git: a revision and tree checksum now
+materialize the same bytes during preparation. Active evaluator/build inputs are
+unchanged. These packaging changes alter the source hash; the historical Docker
+report does not qualify the current source.
 
 ## Terminal workflow
 
@@ -81,6 +82,11 @@ From the canonical repository root, use the problem's preparation helper. It
 materializes the workspace/fixtures, then calls the existing authoring CLI:
 
 ```sh
+# Once per fresh checkout; reuse an existing upstream repository if available.
+git clone git@github.com:Layr-Labs/consensus-fast-dev.git local/consensus-fast-upstream
+python3 problems/consensus-fast-full/develop.py \
+  --upstream local/consensus-fast-upstream prepare
+
 python3 problems/consensus-fast-full/develop.py validate
 python3 -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v
 
@@ -100,9 +106,13 @@ Run with the repository's locked Python dependencies installed. On this Mac,
 lockfile, and `TMPDIR=/private/tmp` avoids symlinked temporary paths. These are
 per-command environment settings; no security checks or lockfile are changed.
 
-Run `develop.py prepare` first if using `script/problem.py` directly or checking
-a fresh clone through the manager. Generated directories are ignored only by
-Git; the authoring CLI includes their complete bytes in snapshots and reports.
+Preparation requires access to the pinned upstream repository once. Its checkout
+need not be clean or at that revision: only the pinned committed objects are read.
+Generated sources, inventories and fixtures are ignored only by Git; the
+authoring CLI includes their complete bytes in snapshots and reports.
+Repository CI without upstream access runs the dependency-free pinning tests and
+explicitly skips upstream adapter tests. Local prepared-source tests still cover
+the full adapter. See the pinning report for both modes.
 
 `--local-only` uses Docker build caches and skips publication image exports.
 It does not skip evaluator stages or convert an incomplete check into a pass.
@@ -147,7 +157,8 @@ on every new check rather than assuming equality with historical tooling.
 - [Pinned upstream source](https://github.com/Layr-Labs/consensus-fast-dev/tree/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b)
 - [Rules](https://github.com/Layr-Labs/consensus-fast-dev/blob/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b/RULES.md)
 - [Evaluation specification](https://github.com/Layr-Labs/consensus-fast-dev/blob/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b/docs/performance-evaluation.md)
-- [Per-file source and license inventory](../../../problems/consensus-fast-full/content/problem/resources/SOURCES.json)
+- [Upstream revision, tree checksum and license provenance](../../../problems/consensus-fast-full/upstream.lock.json);
+  preparation generates the per-file inventory at `content/problem/resources/SOURCES.json`.
 - Formalization provenance: `CharlieQiu2017/async_lean` at
   `5048ccab8a8914f4761a75a2a08fe76076e672da`.
 - Simulator provenance: `ChunjiangChe/BFT_simulator` at

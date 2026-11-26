@@ -10,10 +10,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import develop
-sys.path.insert(0, str(ROOT / "content/problem/resources/upstream/scripts"))
-from common import digest_paths
+UPSTREAM = ROOT / "content/problem/resources/upstream"
+if UPSTREAM.is_dir():
+    sys.path.insert(0, str(UPSTREAM / "scripts"))
+    from common import digest_paths
 
 
+@unittest.skipUnless(UPSTREAM.is_dir(), "Prepare the pinned upstream for baseline fixture tests.")
 class PreparationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -21,10 +24,11 @@ class PreparationTests(unittest.TestCase):
         self.repo = Path(temporary.name)
         self.root = self.repo / "problems/consensus-fast-full"
         resources = self.root / "content/problem/resources"
-        shutil.copytree(ROOT / "content/problem/resources/upstream/submission",
-                        resources / "upstream/submission")
+        shutil.copytree(UPSTREAM, resources / "upstream",
+                        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
         shutil.copyfile(ROOT / "content/problem/resources/SOURCES.json",
                         resources / "SOURCES.json")
+        shutil.copyfile(ROOT / "upstream.lock.json", self.root / "upstream.lock.json")
         shutil.copytree(ROOT / "fixtures", self.root / "fixtures")
 
     def test_generated_bytes_match_all_original_trees_and_are_idempotent(self):
@@ -80,7 +84,7 @@ class PreparationTests(unittest.TestCase):
             develop.prepare(self.root)
         self.assertFalse((self.root / "tests").exists())
 
-    def test_fresh_source_can_validate_through_real_authoring_cli(self):
+    def test_prepared_upstream_can_validate_through_real_authoring_cli(self):
         def omit_generated(folder, names):
             return [name for name in names if name in {"__pycache__", ".DS_Store"}
                     or (Path(folder) / name).relative_to(ROOT).as_posix() in develop.GENERATED]

@@ -6,6 +6,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import pinned_source
 
 ROOT = Path(__file__).resolve().parent
 GENERATED = {
@@ -31,7 +32,8 @@ def read_tree(folder):
     return files
 
 
-def prepare(root=ROOT):
+def prepare(root=ROOT, upstream=None):
+    pinned_source.prepare(root, upstream)
     resources = root / "content/problem/resources"
     baseline = read_tree(resources / "upstream/submission")
     inventory = json.loads((resources / "SOURCES.json").read_text())["files"]
@@ -72,6 +74,8 @@ def prepare(root=ROOT):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", type=Path,
+                        help="Local Git checkout containing the revision in upstream.lock.json.")
     parser.add_argument("command", choices=[
         "prepare", "validate", "test", "check", "run-draft", "review", "register", "attach-check",
     ])
@@ -80,8 +84,8 @@ def main(argv=None):
     if args.command == "prepare" and args.arguments:
         parser.error("prepare takes no additional arguments")
     try:
-        prepare()
-    except (OSError, ValueError) as error:
+        prepare(upstream=args.upstream)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Preparation failed: {error}", file=sys.stderr)
         return 2
     if args.command == "prepare":
