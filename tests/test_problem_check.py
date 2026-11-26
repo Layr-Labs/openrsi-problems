@@ -4,12 +4,14 @@ import hashlib
 import importlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
@@ -423,6 +425,45 @@ class CheckTests(unittest.TestCase):
             with self.subTest(output=output), patch.object(author, "docker", return_value=output):
                 with self.assertRaisesRegex(ValueError, "unexpected image identity"):
                     engine.load(archive, image)
+
+    def test_scratch_cleanup_reclaims_foreign_directories(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.scratch_image = "stage-image"
+        scratch = self.root / "scratch"
+        answer = scratch / "workspace" / "answer"
+        answer.mkdir(parents=True)
+        (answer / "result").write_text("candidate")
+        (scratch / "link").symlink_to(self.source, target_is_directory=True)
+        lstat = Path.lstat
+
+        def file_info(path):
+            info = lstat(path)
+            if path == answer:
+                return SimpleNamespace(st_uid=os.getuid() + 1, st_mode=info.st_mode)
+            return info
+
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(engine, "create", return_value="reclaim") as create,
+              patch.object(author, "docker") as docker,
+              patch.object(checker.subprocess, "run") as copy,
+              patch.object(Path, "lstat", file_info)):
+            temporary.return_value.name = str(scratch)
+            temporary.return_value.cleanup.side_effect = PermissionError("container owns answer")
+            with checker.docker_scratch("test-", lambda: engine) as path:
+                self.assertEqual(path, scratch)
+        self.assertEqual(create.call_args.args[:3],
+                         ("stage-image", ["/unused"], [(scratch, "/cleanup", True)]))
+        self.assertEqual(create.call_args.kwargs["user"], f"{os.getuid()}:{os.getgid()}")
+        docker.assert_called_once_with("rm", "reclaim", timeout=15)
+        copy.assert_called_once()
+        self.assertEqual(copy.call_args.args[0], ["docker", "cp", "-a", "-", "reclaim:/cleanup/workspace"])
+        with tarfile.open(fileobj=io.BytesIO(copy.call_args.kwargs["input"])) as archive:
+            member, = archive.getmembers()
+        self.assertEqual((member.name, member.uid, member.gid, member.mode),
+                         ("answer", os.getuid(), os.getgid(), 0o700))
+        self.assertTrue(member.isdir())
+        self.assertFalse(scratch.exists())
+        self.assertTrue(self.source.is_dir())
 
     def test_target_architecture_is_for_local_docker_checks_only(self):
         with patch.object(checker, "docker_runtime", side_effect=ValueError("stop")) as runtime:

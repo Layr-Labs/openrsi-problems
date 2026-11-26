@@ -1,7 +1,9 @@
 """Prepare and test a problem, retaining exact payload bytes and bounded diagnostics."""
+from contextlib import contextmanager
 import errno
 from functools import cached_property
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -74,6 +77,7 @@ class DockerChecks:
         self.author, self.env, self.output = author, env, output
         self.tags, self.log_count = [], 0
         self.dependencies = None
+        self.scratch_image = None
         self.loaded_images = []
         self.verify_scope = os.environ.get("OPENRSI_VERIFY_IMAGE_SCOPE")
         self.seconds = env["limits"]["harness"]["timeout_seconds"]
@@ -137,6 +141,7 @@ class DockerChecks:
         for key, value in values.items():
             args += ["--env", key + "=" + value]
         self.author.docker(*args, "--entrypoint", argv[0], image, *argv[1:], timeout=15)
+        self.scratch_image = image
         return name
 
     def run(self, image, argv, mounts, workdir, env=None, user="10000:10000"):
@@ -201,6 +206,31 @@ class DockerChecks:
         self.tags.append(tag)
         return tag
 
+    def reclaim_scratch(self, root):
+        # Docker can restore directory ownership through its archive API without running the image.
+        uid, gid = os.getuid(), os.getgid()
+        name = self.create(self.scratch_image, ["/unused"], [(root, "/cleanup", True)], "/",
+                           self.env["limits"]["harness"], user=f"{uid}:{gid}")
+        try:
+            for folder, directories, _ in os.walk(root):
+                for directory in directories:
+                    path = Path(folder) / directory
+                    info = path.lstat()
+                    if not stat.S_ISDIR(info.st_mode):
+                        continue
+                    if info.st_uid == uid and info.st_mode & 0o700 == 0o700:
+                        continue
+                    buffer = io.BytesIO()
+                    with tarfile.open(fileobj=buffer, mode="w") as archive:
+                        entry = tarfile.TarInfo(path.name)
+                        entry.type, entry.mode, entry.uid, entry.gid = tarfile.DIRTYPE, 0o700, uid, gid
+                        archive.addfile(entry)
+                    target = (Path("/cleanup") / path.parent.relative_to(root)).as_posix()
+                    subprocess.run(["docker", "cp", "-a", "-", f"{name}:{target}"],
+                                   input=buffer.getvalue(), timeout=15, check=True)
+        finally:
+            self.author.docker("rm", name, timeout=15)
+
     def close(self):
         errors = []
         for image in [*self.tags, *self.loaded_images]:
@@ -213,6 +243,23 @@ class DockerChecks:
                     errors.append(output.strip())
         if errors:
             raise ValueError("Docker image cleanup failed: " + "\n".join(errors))
+
+
+@contextmanager
+def docker_scratch(prefix, get_engine):
+    temporary = tempfile.TemporaryDirectory(prefix=prefix)
+    root = Path(temporary.name)
+    try:
+        yield root
+    finally:
+        try:
+            temporary.cleanup()
+        except PermissionError:
+            engine = get_engine()
+            if engine is None or not engine.scratch_image:
+                raise
+            engine.reclaim_scratch(root)
+            shutil.rmtree(root)
 
 
 def docker_runtime(author, env, output):
@@ -374,8 +421,7 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             report["failure_kind"] = "unsupported_runtime"
             raise ValueError("\n".join(issues))
         engine = DockerChecks(author, env, output)
-        with tempfile.TemporaryDirectory(prefix="openrsi-check-") as temporary:
-            stage = Path(temporary)
+        with docker_scratch("openrsi-check-", lambda: engine) as stage:
             snapshot = stage / "source"
             author.copy_files(files, snapshot)
             if (snapshot / ".openrsi-downloads").exists():
