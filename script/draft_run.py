@@ -78,7 +78,7 @@ def run_source(author, folder, output, harness=None, *, source_sha256=None, cach
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, error=str(error), failure_kind="cleanup_failure")
+                report["cleanup_error"] = str(error)
         report["finished_at"] = time.time()
         local_execution.progress(author, output, "Completed" if report.get("completed") else "Run failed",
                                  report.get("error", ""))
@@ -175,7 +175,7 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, error=str(error), failure_kind="cleanup_failure")
+                report["cleanup_error"] = str(error)
         report["finished_at"] = time.time()
         author.write_json(output / "report.json", report)
     return report

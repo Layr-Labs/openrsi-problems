@@ -398,6 +398,8 @@ def review(folder, report_path):
         location = shlex.quote(str(folder.resolve()))
         runtime = summary["runtime"]
         gaps = summary.get("verification_gaps") or ["None declared; evaluator soundness still requires review."]
+        target = summary.get("target_architecture")
+        architecture_flag = f" --target-architecture {shlex.quote(target)}" if target else ""
         return f"""## Add {definition['title']} ({definition['id']} / {definition['release']})
 
 Research question, sources and licenses: [author/reviewer to complete]
@@ -409,7 +411,7 @@ Research question, sources and licenses: [author/reviewer to complete]
 
 Reproduce from source:
 ```sh
-python3 script/problem.py check {location} --runtime docker --local-only --no-register --output /NEW/REPORT/DIRECTORY
+python3 script/problem.py check {location} --runtime docker --local-only{architecture_flag} --no-register --output /NEW/REPORT/DIRECTORY
 ```
 
 Verification gaps:
@@ -568,9 +570,8 @@ def main():
             print(json.dumps(report))
             return 0 if report["passed"] else 1
         elif args.command == "check":
-            if args.target_architecture and (not args.local_only or args.runtime != "docker" or args.prepared):
-                raise CheckError("--target-architecture requires --runtime docker --local-only without --prepared.")
             import problem_check
+            problem_check.validate_target_architecture(args.target_architecture, args.runtime, args.local_only, args.prepared)
             output = args.output or ROOT / "local/checks" / (folder.name + "-" + uuid.uuid4().hex[:12])
             if args.handoff:
                 if args.no_register:
