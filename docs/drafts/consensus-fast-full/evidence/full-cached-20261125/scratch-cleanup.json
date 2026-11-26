@@ -1,0 +1,30 @@
+[
+  {
+    "architecture": "arm64",
+    "deleted_scratch": "/private/tmp/openrsi-check-1v_izw0a/valid/0/evaluate/protected",
+    "preserved_result": "/private/tmp/openrsi-check-1v_izw0a/valid/0/evaluate/output/result.json",
+    "result_sha256": "9434914683bfe5693d649d7d0e49a376f1af01320804a270f8d396ff88b5c97b",
+    "time": 1795669587.508654
+  },
+  {
+    "architecture": "amd64",
+    "deleted_scratch": "/private/tmp/openrsi-check-_03vjkby/valid/0/evaluate/protected",
+    "preserved_result": "/private/tmp/openrsi-check-_03vjkby/valid/0/evaluate/output/result.json",
+    "result_sha256": "9434914683bfe5693d649d7d0e49a376f1af01320804a270f8d396ff88b5c97b",
+    "time": 1795669587.8478699
+  },
+  {
+    "architecture": "arm64",
+    "deleted_scratch": "/private/tmp/openrsi-check-1v_izw0a/valid/1/evaluate/protected",
+    "preserved_result": "/private/tmp/openrsi-check-1v_izw0a/valid/1/evaluate/output/result.json",
+    "result_sha256": "9434914683bfe5693d649d7d0e49a376f1af01320804a270f8d396ff88b5c97b",
+    "time": 1795670340.836565
+  },
+  {
+    "architecture": "amd64",
+    "deleted_scratch": "/private/tmp/openrsi-check-_03vjkby/valid/1/evaluate/protected",
+    "preserved_result": "/private/tmp/openrsi-check-_03vjkby/valid/1/evaluate/output/result.json",
+    "result_sha256": "9434914683bfe5693d649d7d0e49a376f1af01320804a270f8d396ff88b5c97b",
+    "time": 1795670341.169006
+  }
+]

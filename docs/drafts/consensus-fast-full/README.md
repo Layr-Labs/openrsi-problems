@@ -6,11 +6,11 @@ and in [`problems/consensus-fast-full`](../../../problems/consensus-fast-full).
 Update the same PR with source changes, check evidence and remaining work.
 The manager is an optional local view, not a prerequisite for development.
 
-**Current status: both cached baseline runs passed.** Native ARM64 and emulated
-AMD64 each measured **61,459,150 ns** across all 33 simulations, with identical
-per-scenario results. The complete valid/invalid/missing/repeated fixture suite
-has not been rerun for this recipe. This remains a development source-review PR,
-not a passing full-check receipt or a release request.
+**Current status: complete local Docker checks passed.** Native ARM64 and
+emulated AMD64 each passed all seven cases twice. The valid baseline and both
+fresh reference-harness runs measured **61,459,150 ns**, with identical results
+across architectures. This remains a development source-review PR; Mac
+attestation, native x86 hardware and publication are unqualified.
 
 ## Task and evaluation
 
@@ -35,7 +35,50 @@ audit, extraction, native compilation and protocol execution. Only the protected
 worker loads the candidate native library. The separate trusted simulator
 validates callback responses and computes the score.
 
-## Current cached-build evidence
+## Complete local checks
+
+The [summary](evidence/full-cached-20261125/summary.json), unmodified
+[ARM64 report](evidence/full-cached-20261125/arm64-report.json) and
+[AMD64 report](evidence/full-cached-20261125/amd64-report.json) bind source
+`bd6ac60ca3f99e04c5af7008ea1eb93bd27148a6260e760252cdb866acedf750`
+and tools `354e3412e734c8b37b22196dd7a0b83e9ba87da0d1b598da3d7eb62af630e372`.
+
+| Case | Both attempts, on both architectures |
+| --- | --- |
+| Valid baseline | Evaluated: 61,459,150 ns |
+| Invalid proof, invalid certificate, unexpected file | Rejected without a score |
+| Empty submission, absent candidate directory | Rejected without a score |
+| Fresh reference harness | Evaluated: 61,459,150 ns |
+
+Each architecture completed 132 real simulations: four graded candidates with
+33 executions each. Each recorded 78,672 callback exchanges, with a largest
+encoded callback of 1,133 bytes. All outcomes, including individual scenario
+latencies and rejection reasons, were identical across repetitions and targets.
+The reference harness copies the supplied baseline; it makes no model calls.
+
+The [agent CLI review](evidence/full-cached-20261125/cli-review.json) records
+three validation/error-reporting fixes in commit `a9a5f1e`. The
+[regressions](evidence/full-cached-20261125/regression.log) passed: 73 tests run,
+five skipped, including all 38 prepared problem tests. This is an agent code
+review, not independent GitHub approval. CLI review receipts were generated
+successfully for both full reports.
+
+The [inventory](evidence/full-cached-20261125/inventory.json) hashes the reports,
+review receipts and compressed complete logs. Completed baseline-trial scratch
+was reclaimed during disk pressure only after results and stage evidence were
+saved and no container used it; the
+[cleanup record](evidence/full-cached-20261125/scratch-cleanup.json) records those
+paths. Active trials and frozen inputs were preserved. No images were published.
+
+A separate [stock Codex 0.167.1 / `gpt-6-astra` high experiment](evidence/full-cached-20261125/stock-codex-attempt.json) failed at the
+Dungeness gateway before any upstream model call (`conversation_history_rejected`,
+`input[0].type`). The runner then graded its unchanged starting baseline at
+61,459,150 ns. Its report's `passed: true` describes that candidate's grading,
+not successful model execution: harness exit code was 2, model requests/tokens
+and cost were zero. A proposed direct CLI retry did not start because permission
+for execution without the gateway's cost cap remained blocked.
+
+## Earlier cached-build evidence
 
 The [summary and hashes](evidence/cached-20261125/summary.json) and unmodified
 [ARM64](evidence/cached-20261125/arm64-report.json) /
@@ -69,7 +112,7 @@ downloads and explicit selection among declared architectures. Isolation and
 scoring are unchanged. [Repository regressions](evidence/cached-20261125/regression.log)
 passed: 70 tests run, five skipped. All [38 problem unit tests](evidence/cached-20261125/problem-tests.log)
 passed. These logs contain intentional failure cases; they do not substitute for
-the outstanding real invalid/missing/repeat fixture checks.
+the complete Docker checks recorded above.
 
 ## Historical evidence
 
@@ -179,12 +222,12 @@ on every new check rather than assuming equality with historical tooling.
 
 - [x] Complete real baseline evaluation with official caches on native ARM64 and
       emulated AMD64; compare all 33 outcomes without changing scoring semantics.
-- [ ] Reject invalid and missing candidates through the actual evaluator.
-- [ ] Complete both reference-harness runs and repeated candidate scoring in
+- [x] Reject invalid and missing candidates through the actual evaluator.
+- [x] Complete both reference-harness runs and repeated candidate scoring in
       fresh containers; retain the new source-bound report and diagnostics.
 - [x] Execute all baseline scenarios within the declared protected-stage limits.
       This does not qualify arbitrary candidates or resolve callback timing gaps.
-- [ ] Generate the CLI review receipt after the complete fixture check passes.
+- [x] Generate the CLI review receipt after the complete fixture check passes.
 
 ## Sources and remaining qualification gaps
 
