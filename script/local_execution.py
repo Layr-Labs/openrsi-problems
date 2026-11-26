@@ -22,7 +22,7 @@ def build(author, engine, snapshot, spec, *, cache=None, reference=True):
         dep = env["dependencies"]
         progress(author, engine.output, "Preparing dependencies")
         problem_check.downloads(dep, cache or author.ROOT / "local/dependency-cache",
-                                snapshot / ".openrsi-downloads")
+                                snapshot / ".openrsi-downloads", env["requirements"]["architecture"])
         image = engine.build(snapshot, dep["dockerfile"], dependency=True)
         # The randomly named local tag lets Docker resolve FROM without a registry lookup.
         # Execution and reports use the immutable image ID returned by Docker.

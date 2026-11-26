@@ -77,23 +77,13 @@ def setup():
     local_manifest(TEMPLATE / "lake-manifest.json", names)
 
 
-def batch(index):
-    # Keep successful compilation in bounded Docker layers. A later failed
-    # build can reuse completed batches instead of discarding an hour of work.
-    # Lake resolves prerequisites; all Mathlib modules remain available.
-    modules = sorted(p.relative_to(SOURCES / "mathlib").with_suffix("").as_posix().replace("/", ".")
-                     for p in (SOURCES / "mathlib/Mathlib").rglob("*.lean"))
-    if len(modules) != 8624 or not 0 <= index < 68:
-        raise ValueError("pinned Mathlib module inventory or batch index changed")
-    selected = modules[index * 128:(index + 1) * 128]
-    print(f"Mathlib batch {index + 1}/68: {len(selected)} roots", flush=True)
-    subprocess.run(["lake", "build", *("+" + name for name in selected)],
-                   cwd=TEMPLATE, check=True)
-
-
 def finish():
-    # Check the complete library and original C facet after all cached batches.
-    subprocess.run(["lake", "build", "Mathlib", "+Mathlib:c"], cwd=TEMPLATE, check=True)
+    # Lake validates the restored cache; never silently replace a cache miss
+    # with a full-library rebuild.
+    cached = SOURCES / "mathlib/.lake/build/lib/lean"
+    if not (cached / "Mathlib.olean").is_file():
+        raise ValueError("Pinned Mathlib cache is missing its root module")
+    subprocess.run(["lake", "--no-build", "build", "Mathlib", "+Mathlib:c"], cwd=TEMPLATE, check=True)
     subprocess.run(["lake", "build", "Consensus", "ConsensusTests", "Consensus.Verifier.Audit"],
                    cwd=TEMPLATE, check=True)
     shutil.copyfile(UPSTREAM / "verifier/Challenge.lean.in", TEMPLATE / "Challenge.lean")
@@ -112,7 +102,5 @@ def finish():
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] in ("setup", "finish"):
         {"setup": setup, "finish": finish}[sys.argv[1]]()
-    elif len(sys.argv) == 3 and sys.argv[1] == "batch":
-        batch(int(sys.argv[2]))
     else:
-        raise SystemExit("usage: prepare_libraries.py setup | batch INDEX | finish")
+        raise SystemExit("usage: prepare_libraries.py setup | finish")

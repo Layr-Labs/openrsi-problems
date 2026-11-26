@@ -1,4 +1,6 @@
 import copy
+import gzip
+import hashlib
 import importlib
 import io
 import json
@@ -107,6 +109,55 @@ class CheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 checker.downloads({"downloads": [item]}, cache, self.root / "third")
         self.assertFalse((self.root / "third/toolchain.tar").exists())
+
+    def test_cache_manifest_and_architecture_filter(self):
+        data = b"official cached artifact"
+        item = {"path": "cache/a.ltar", "url": "https://example.com/a",
+                "sha256": hashlib.sha256(data).hexdigest()}
+        manifest = self.root / "cache.json.gz"
+        manifest.write_bytes(gzip.compress(json.dumps([item]).encode()))
+        other = {"path": "amd64.zip", "url": "https://example.com/amd64",
+                 "sha256": "b" * 64, "architectures": ["amd64"]}
+        recipe = {"downloads": [{"manifest": manifest.name}, other]}
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / item["sha256"]).write_bytes(data)
+        with patch.object(checker.urllib.request, "build_opener") as opener:
+            checker.downloads(recipe, cache, self.root / "prepared", "arm64")
+            opener.return_value.open.assert_not_called()
+        self.assertEqual((self.root / "prepared/cache/a.ltar").read_bytes(), data)
+        self.assertFalse((self.root / "prepared/amd64.zip").exists())
+        manifest.write_bytes(gzip.compress(json.dumps([item, item]).encode()))
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            contract.dependency_downloads(recipe, self.root)
+        manifest.write_bytes(gzip.compress(json.dumps([{**item, "path": "../escape"}]).encode()))
+        with self.assertRaisesRegex(ValueError, "path"):
+            contract.dependency_downloads(recipe, self.root)
+        manifest.write_bytes(gzip.compress(b" " * (8 * contract.MIB + 1)))
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            contract.dependency_downloads(recipe, self.root)
+
+    def test_multi_architecture_selects_daemon_or_explicit_platform(self):
+        info = {"Architecture": "aarch64", "OSType": "linux",
+                "ServerVersion": "test", "MemTotal": 8 * 1024**3, "NCPU": 4}
+        for requested, expected in ((None, "arm64"), ("linux/amd64", "amd64")):
+            env = copy.deepcopy(self.env)
+            env["requirements"]["architecture"] = ["arm64", "amd64"]
+            values = {"DOCKER_HOST": "unix:///test"}
+            if requested:
+                values["DOCKER_DEFAULT_PLATFORM"] = requested
+            with patch.dict(checker.os.environ, values, clear=True), \
+                    patch.object(author, "docker", return_value=json.dumps(info)):
+                runtime = checker.docker_runtime(author, env, self.root)
+            self.assertEqual(runtime["architecture"], expected)
+            self.assertEqual(env["requirements"]["architecture"], expected)
+            self.assertEqual(runtime["execution_mode"], "native" if expected == "arm64" else "emulated")
+        env["requirements"]["architecture"] = ["arm64", "amd64"]
+        with patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test",
+                                           "DOCKER_DEFAULT_PLATFORM": "linux/riscv64"}), \
+                patch.object(author, "docker", return_value=json.dumps(info)), \
+                self.assertRaisesRegex(ValueError, "not among"):
+            checker.docker_runtime(author, env, self.root)
 
     def test_missing_candidate_and_resource_exhaustion_are_invalid(self):
         policy = author.validate(self.source)[0]["evaluator"]

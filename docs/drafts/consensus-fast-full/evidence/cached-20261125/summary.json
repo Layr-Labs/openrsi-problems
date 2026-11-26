@@ -1,0 +1,143 @@
+{
+  "source_sha256": "bd6ac60ca3f99e04c5af7008ea1eb93bd27148a6260e760252cdb866acedf750",
+  "tools_sha256": "01eae7e2cd2b881772e8874fc40cd09b5e545ffec0dfd25ba371f60f406fb97a",
+  "runs": [
+    {
+      "report": "arm64-report.json",
+      "sha256": "23a9fe4632af9fd675f143f79b3a9544c07d438111e61e3315cd809de27c92d3",
+      "command": "python3 -B problems/consensus-fast-full/develop.py run-draft --output local/experiments/consensus-fast-cached-arm64-20261125-3",
+      "runtime": {
+        "architecture": "arm64",
+        "backend": "docker",
+        "capabilities": [
+          "offline-v1",
+          "two-stage-data-v1",
+          "initial-workspace-v1",
+          "isolated-candidate-subprocess-v1"
+        ],
+        "cpus": 14,
+        "daemon_architecture": "arm64",
+        "draft_execution_supported": true,
+        "engine_version": "29.9.3",
+        "evaluator_image": "sha256:6c25945129e1c08076ecaa5e052745533571bf862d3b23f4d66de8f1a8959fe2",
+        "execution_mode": "native",
+        "limits": {
+          "candidate": {
+            "cpus": 1,
+            "memory_mib": 512,
+            "timeout_seconds": 60
+          },
+          "harness": {
+            "cpus": 1,
+            "memory_mib": 512,
+            "timeout_seconds": 60
+          },
+          "scorer": {
+            "cpus": 1,
+            "memory_mib": 2048,
+            "timeout_seconds": 12000
+          }
+        },
+        "local_free_disk_mib": 46138,
+        "memory_mib": 40041,
+        "os": "linux",
+        "scratch_quota_enforced": false
+      },
+      "score": 61459150,
+      "simulations": 33,
+      "elapsed_seconds": 1106.86,
+      "local_images": {
+        "dependencies": "sha256:bcf0480981871782aadc9eddccc84f91778a045338af05a9ab9d974b44183523",
+        "evaluator": "sha256:6c25945129e1c08076ecaa5e052745533571bf862d3b23f4d66de8f1a8959fe2",
+        "reference": "sha256:7a24f25dbf798ff7bd6c1f5e4e34ae11c2d3d792b8ccea1740c3d59e61c33a48"
+      }
+    },
+    {
+      "report": "amd64-report.json",
+      "sha256": "834a145d8b65d6846a7ba1fb793d283d16f498d7adc474e0f9bf7903ab5f1475",
+      "command": "DOCKER_DEFAULT_PLATFORM=linux/amd64 python3 -B problems/consensus-fast-full/develop.py run-draft --output local/experiments/consensus-fast-cached-amd64-20261125-3",
+      "runtime": {
+        "architecture": "amd64",
+        "backend": "docker",
+        "capabilities": [
+          "offline-v1",
+          "two-stage-data-v1",
+          "initial-workspace-v1",
+          "isolated-candidate-subprocess-v1"
+        ],
+        "cpus": 14,
+        "daemon_architecture": "arm64",
+        "draft_execution_supported": true,
+        "engine_version": "29.9.3",
+        "evaluator_image": "sha256:18bdcea1a5eb25ac6789952243b1543d6dc372162c72a3c2001603f3ca82e1ff",
+        "execution_mode": "emulated",
+        "limits": {
+          "candidate": {
+            "cpus": 1,
+            "memory_mib": 512,
+            "timeout_seconds": 60
+          },
+          "harness": {
+            "cpus": 1,
+            "memory_mib": 512,
+            "timeout_seconds": 60
+          },
+          "scorer": {
+            "cpus": 1,
+            "memory_mib": 2048,
+            "timeout_seconds": 12000
+          }
+        },
+        "local_free_disk_mib": 35885,
+        "memory_mib": 40041,
+        "os": "linux",
+        "scratch_quota_enforced": false
+      },
+      "score": 61459150,
+      "simulations": 33,
+      "elapsed_seconds": 1470.21,
+      "local_images": {
+        "dependencies": "sha256:9c52a880016d0da15375e1decbb72527939f1b1aa77fbec18b56251355a886eb",
+        "evaluator": "sha256:18bdcea1a5eb25ac6789952243b1543d6dc372162c72a3c2001603f3ca82e1ff",
+        "reference": "sha256:482e337a9c0a2675ffb7d6bf47d083346ee6ba1ffab47ae12e346f89cc4620b3"
+      }
+    }
+  ],
+  "all_scenario_results_identical": true,
+  "cache_manifest": {
+    "file": "problems/consensus-fast-full/mathlib-cache.json.gz",
+    "sha256": "415fecb09aa1725d7b6eba3dc7d2b78c18983d5e68f77a3b7e5191c318b83c75",
+    "bytes": 499972,
+    "objects": 9031,
+    "download_bytes": 455355304
+  },
+  "regression": {
+    "command": "UV_NO_CONFIG=1 TMPDIR=/private/tmp make check",
+    "tests_run": 70,
+    "skipped": 5,
+    "passed": true
+  },
+  "problem_unit_tests": {
+    "command": "python3 -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v",
+    "tests_run": 38,
+    "skipped": 0,
+    "passed": true
+  },
+  "log_sha256": {
+    "regression.log": "0b9f6e2426b03e56d17edcfca7f801afc346b5a812c30458c9dd7c1fddac61ad",
+    "problem-tests.log": "70cf21c74b11a04b75c5112debf2ce06c8a262ecf422c18a8600ddba01e5d721"
+  },
+  "full_fixture_suite_rerun": false,
+  "native_amd64_hardware_tested": false,
+  "attested": false,
+  "images_uploaded": false,
+  "qualification": "One real reference-harness baseline per target. Full valid/invalid/missing/repeated fixture checks remain outstanding for this recipe. Native ARM64 and emulated AMD64 Docker only; no publication qualification.",
+  "verification_gaps": [
+    "The released Mac attested runtime does not implement protected stages. Passing Docker authoring checks would not establish Mac attested compatibility.",
+    "Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful cached builds or early stages alone do not establish full evaluation success.",
+    "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange, including action lists. This fits individual upstream 1 MiB payloads, but larger action batches may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per run are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
+    "Upstream per-callback 5-second checks run with the native driver inside the protected worker; the broker enforces the outer stage deadline. The per-call checks are not independently trusted against a compromised native worker. Transport time is excluded from simulated cost but consumes the 600-second per-scenario wall deadline. Callback timing and proof-to-executable correspondence need qualification.",
+    "Upstream documents shared compiled-output trust and proof-to-executable assurance gaps. The adapter prevents cross-stage writable overlays but does not independently kernel-replay imported candidate objects or prove extracted-code correspondence. See resources/upstream/docs/THREAT-MODEL.md.",
+    "Redistribution permissions for the private upstream repository and imported formalization/simulator are unresolved. No publication or signing is authorized."
+  ]
+}

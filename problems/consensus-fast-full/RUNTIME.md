@@ -10,12 +10,18 @@ seven scenarios before cancellation at `honest-behaving-n10`, index 0.
 There is **no final score or completed fixture suite**. Cancellation does not
 establish an x86 requirement. See the [evidence summary](../../docs/drafts/consensus-fast-full/README.md).
 
-The dependency recipe pins Lean 4.35.0's Linux ARM64 archive and nine Lake
-packages. `prepare_libraries.py` builds Mathlib in 68 cached batches, then the
-consensus framework and auditor, without building candidate code. Stable
-`dependency-lock.json` inputs are checked against `environment.json` after
-compilation. Prepared layers are reused directly; installed `/opt` is about
-15.3 GiB. Deleted archives persist in earlier layers, so publication size remains
+Subsequent November 25 native ARM64 offline harness evaluation completed all 33
+simulations and measured the baseline at **61,459,150 ns**. The report is retained
+locally at `local/experiments/consensus-fast-baseline-20261125-1/report.json`.
+That run used the former source-built dependencies, not the new official cache.
+
+The dependency recipe now pins both Linux ARM64 and AMD64 Lean 4.35.0 archives,
+nine Lake packages, and 9,031 official Mathlib cache objects. The toolchain is
+selected for the target; cached proof objects and generated C are shared.
+`prepare_libraries.py` verifies Mathlib with `lake --no-build`, then builds only
+the consensus framework and auditor. Native candidate code is compiled in its
+protected stage for the selected architecture. Stable `dependency-lock.json`
+inputs are checked against `environment.json`. Publication size remains
 unqualified. No online package installation or candidate access to dependency
 caches is permitted during evaluation.
 

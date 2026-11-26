@@ -2,7 +2,10 @@
   "version": 1,
   "requirements": {
     "os": "linux",
-    "architecture": "arm64",
+    "architecture": [
+      "arm64",
+      "amd64"
+    ],
     "capabilities": [
       "offline-v1",
       "two-stage-data-v1",
@@ -17,7 +20,18 @@
       {
         "path": "lean-4.35.0-linux_aarch64.zip",
         "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.zip",
-        "sha256": "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05"
+        "sha256": "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05",
+        "architectures": [
+          "arm64"
+        ]
+      },
+      {
+        "path": "lean-4.35.0-linux.zip",
+        "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.zip",
+        "sha256": "c8531faaa4a93d5a4dae0c742cbc1bd42a2993594d02f93a9d629ebf299fb2c8",
+        "architectures": [
+          "amd64"
+        ]
       },
       {
         "path": "mathlib.tar.gz",
@@ -63,10 +77,13 @@
         "path": "Cli.tar.gz",
         "url": "https://codeload.github.com/leanprover/lean4-cli/tar.gz/c24fe6078c630e89b489bffe59b3e20ac30d12c8",
         "sha256": "a40996a648058268e0c50b562729632414d4742b83060a657c520f4475d12e01"
+      },
+      {
+        "manifest": "mathlib-cache.json.gz"
       }
     ],
     "identities": {
-      "lean": "leanprover/lean4:v4.35.0 (Linux ARM64)",
+      "lean": "leanprover/lean4:v4.35.0 (Linux ARM64 and AMD64)",
       "python": "3.12.11",
       "native_build_tools": "python:3.12.11-bookworm@sha256:13c9584604a99ca134c4f41800f74ffc64ee6ac8cf555cf1e704a6087fc84f12",
       "upstream": "3a4f0598f01e6ff42fad140ff07a35d1da3ca60b",
@@ -79,7 +96,8 @@
       "aesop": "4a174c490d8707121c4a9290800489f105d85e07",
       "Qq": "dce0ad79c486cb1fb504af04f953c3466b0c6db8",
       "batteries": "66e469188fe07963e5cf666c7d4433f45b8131c5",
-      "Cli": "c24fe6078c630e89b489bffe59b3e20ac30d12c8"
+      "Cli": "c24fe6078c630e89b489bffe59b3e20ac30d12c8",
+      "mathlib_cache": "9031 official master cache artifacts; per-file SHA-256 in mathlib-cache.json.gz; pinned revision 56a005855ea17e0b0958f73ec801ae140b0a1679"
     }
   },
   "limits": {
@@ -112,7 +130,7 @@
   },
   "verification_gaps": [
     "The released Mac attested runtime does not implement protected stages. Passing Docker authoring checks would not establish Mac attested compatibility.",
-    "Prepared /opt dependencies occupy about 15.3 GiB. Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful image builds or early stages alone do not establish full evaluation success.",
+    "Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful cached builds or early stages alone do not establish full evaluation success.",
     "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange, including action lists. This fits individual upstream 1 MiB payloads, but larger action batches may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per run are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
     "Upstream per-callback 5-second checks run with the native driver inside the protected worker; the broker enforces the outer stage deadline. The per-call checks are not independently trusted against a compromised native worker. Transport time is excluded from simulated cost but consumes the 600-second per-scenario wall deadline. Callback timing and proof-to-executable correspondence need qualification.",
     "Upstream documents shared compiled-output trust and proof-to-executable assurance gaps. The adapter prevents cross-stage writable overlays but does not independently kernel-replay imported candidate objects or prove extracted-code correspondence. See resources/upstream/docs/THREAT-MODEL.md.",

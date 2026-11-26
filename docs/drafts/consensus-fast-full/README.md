@@ -6,9 +6,11 @@ and in [`problems/consensus-fast-full`](../../../problems/consensus-fast-full).
 Update the same PR with source changes, check evidence and remaining work.
 The manager is an optional local view, not a prerequisite for development.
 
-**Current status: incomplete.** No final local baseline score, complete fixture
-suite or repeated end-to-end reference-harness pass has been recorded. This is
-an early source-review PR, not a passing CLI review receipt or a release request.
+**Current status: both cached baseline runs passed.** Native ARM64 and emulated
+AMD64 each measured **61,459,150 ns** across all 33 simulations, with identical
+per-scenario results. The complete valid/invalid/missing/repeated fixture suite
+has not been rerun for this recipe. This remains a development source-review PR,
+not a passing full-check receipt or a release request.
 
 ## Task and evaluation
 
@@ -25,15 +27,51 @@ timestamp plus 10,000 ns. The score is the ceiling of the equal-weight mean of
 scenario means, computed with exact arithmetic. Lower is better; run budgets
 are execution limits, not the score.
 
-The upstream documented baseline is **61,459,150 ns**. This is the fixture's
-expected value, not a locally measured score.
+The upstream documented baseline and both locally measured cached-build
+baselines are **61,459,150 ns**.
 
 The adapter declares five protected stages: proof compilation, certificate
 audit, extraction, native compilation and protocol execution. Only the protected
 worker loads the candidate native library. The separate trusted simulator
 validates callback responses and computes the score.
 
-## Existing evidence
+## Current cached-build evidence
+
+The [summary and hashes](evidence/cached-20261125/summary.json) and unmodified
+[ARM64](evidence/cached-20261125/arm64-report.json) /
+[AMD64](evidence/cached-20261125/amd64-report.json) reports bind source
+`bd6ac60ca3f99e04c5af7008ea1eb93bd27148a6260e760252cdb866acedf750`
+and tools `01eae7e2cd2b881772e8874fc40cd09b5e545ffec0dfd25ba371f60f406fb97a`.
+Each run built the dependencies/evaluator/reference harness, generated the
+baseline, passed the real proof/audit/extraction/native compilation stages and
+completed trusted simulation.
+
+| Docker target | Execution | Simulations | Score (ns) | Total run time |
+| --- | --- | --- | --- | --- |
+| Linux ARM64 | Native | 33 | 61,459,150 | 1,106.86 s |
+| Linux AMD64 | Emulated on ARM64 | 33 | 61,459,150 | 1,470.21 s |
+
+These elapsed times include preparation and grading. No native x86 machine was
+tested. The runs use Docker 29.9.3 on a daemon with 14 CPUs and 40,041 MiB RAM;
+individual stages retain their declared limits. There were no model calls or
+image uploads.
+
+The recipe replaces full Mathlib compilation with 9,031 official cache objects
+(455 MB downloaded), pinned in a 500 KB compressed checksum manifest. It selects
+the matching Lean 4.35.0 archive for each architecture, verifies the restored
+library with `lake --no-build`, and compiles only the Consensus framework,
+auditor and candidate-specific code. Missing cache objects fail explicitly.
+Permission normalization happens in the extraction layer to avoid a second copy
+of the library.
+
+The authoring CLI adds bounded checksum-manifest expansion, concurrent verified
+downloads and explicit selection among declared architectures. Isolation and
+scoring are unchanged. [Repository regressions](evidence/cached-20261125/regression.log)
+passed: 70 tests run, five skipped. All [38 problem unit tests](evidence/cached-20261125/problem-tests.log)
+passed. These logs contain intentional failure cases; they do not substitute for
+the outstanding real invalid/missing/repeat fixture checks.
+
+## Historical evidence
 
 The [unaltered historical report](evidence/20261123-interrupted/report.json) binds
 the source **before the baseline deduplication**, SHA-256:
@@ -139,17 +177,14 @@ on every new check rather than assuming equality with historical tooling.
 
 ## Next work in this PR
 
-- [ ] Inspect the cancelled `honest-behaving-n10` session and current Docker/cache
-      state before restarting the full evaluation.
-- [ ] Complete a real baseline evaluation and compare its measured score to the
-      upstream expectation without changing scoring semantics.
+- [x] Complete real baseline evaluation with official caches on native ARM64 and
+      emulated AMD64; compare all 33 outcomes without changing scoring semantics.
 - [ ] Reject invalid and missing candidates through the actual evaluator.
 - [ ] Complete both reference-harness runs and repeated candidate scoring in
       fresh containers; retain the new source-bound report and diagnostics.
-- [ ] Measure the complete workload against callback, deadline, memory and
-      transfer limits.
-- [ ] Update the same PR's evidence and status, and generate the CLI review only
-      after the complete check passes.
+- [x] Execute all baseline scenarios within the declared protected-stage limits.
+      This does not qualify arbitrary candidates or resolve callback timing gaps.
+- [ ] Generate the CLI review receipt after the complete fixture check passes.
 
 ## Sources and remaining qualification gaps
 
@@ -171,9 +206,10 @@ Internal source review does not grant permission for wider distribution.
 
 The released Mac attested VM lacks protected stages and an unsigned-draft
 execution interface. Docker results do not qualify it. Publication archive size
-is unqualified: installed dependencies occupy about 15.3 GiB and the current
-compressed publication limit is 2 GiB. No release archive, signature, catalog
-entry or verifier approval is created by this PR.
+is unqualified: prepared dependency images occupy about 12 GiB uncompressed
+including layers, while the current compressed publication limit is 2 GiB.
+No fitting release archive has been demonstrated. No release archive, signature,
+catalog entry or verifier approval is created by this PR.
 
 Upstream imported-proof-object trust, compiler/runtime/ABI behavior,
 proof-to-executable correspondence and the worker's per-callback time checks

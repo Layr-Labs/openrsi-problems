@@ -33,7 +33,8 @@ def run(command, cwd, deadline):
         print(tail.decode("utf-8", errors="replace"), file=sys.stderr)
         # A recipe/setup failure must not satisfy an invalid candidate fixture.
         if any(marker in tail for marker in
-               (b"Read-only file system", b"read-only file system", b"No such file or directory")):
+               (b"Read-only file system", b"read-only file system", b"No such file or directory",
+                b"permission denied (error code: 13)")):
             return 125
         return 1
     return 0
