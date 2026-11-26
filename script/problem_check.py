@@ -167,6 +167,8 @@ class DockerChecks:
     def load(self, archive, image):
         ids = delivery.exported_image_load_ids(archive, image)
         expected = ids - {image} if self.containerd_store else {image}
+        if not expected:
+            raise ValueError("Docker export has no acceptable image identity for the containerd image store.")
         loaded = self.author.docker("load", "-i", str(archive), timeout=600)
         reported = [line.removeprefix("Loaded image ID: ") for line in loaded.splitlines()
                     if line.startswith("Loaded image ID:")]
