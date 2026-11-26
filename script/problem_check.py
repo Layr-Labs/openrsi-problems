@@ -283,7 +283,7 @@ def score(author, engine, image, policy, candidate, stage, env):
 
 
 def check(author, folder, output, *, runtime="selected", manager="http://127.0.0.1:8000", config=None, cache=None,
-          prepared=None, local_only=False):
+          prepared=None, local_only=False, target_architecture=None):
     if output.exists():
         raise ValueError("Output directory exists. Choose a new directory to preserve previous evidence.")
     if output.resolve().is_relative_to(folder.resolve()):
@@ -297,6 +297,10 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
     try:
         if local_only and (prepared or runtime != "docker"):
             raise ValueError("Local source checks require --runtime docker and no --prepared package.")
+        if target_architecture is not None and (
+                target_architecture not in ("arm64", "amd64") or not local_only):
+            raise ValueError("A target architecture override requires --runtime docker --local-only "
+                             "and an arm64 or amd64 target.")
         definition, checks, files = author.validate(folder)
         # Record the inspected source before validating optional execution facilities.
         # An unfinished adapter still needs an identifiable, useful failure report.
@@ -310,6 +314,8 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                     isinstance(gap, str) and 0 < len(gap) <= 4096 for gap in gaps):
                 report["verification_gaps"] = gaps
         env = environment(folder, author)
+        if target_architecture:
+            env["requirements"]["architecture"] = target_architecture
         if cache and cache.resolve().is_relative_to(folder.resolve()):
             raise ValueError("Keep the dependency cache outside the problem source.")
         report.update(problem_id=definition["id"], release=definition["release"], source_sha256=author.digest(files),

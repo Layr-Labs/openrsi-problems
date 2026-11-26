@@ -1,0 +1,323 @@
+"""Run the model-free Problems verification loop and retain replay evidence."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+import check_contract
+import problem
+import problem_check
+import problem_delivery
+
+ROOT = problem.ROOT
+ADDITION_CHAIN = ROOT / "examples/addition-chain"
+ECHO = ROOT / "problems/echo.42"
+PROTECTED = ROOT / "examples/protected-stages"
+PYTHON = sys.executable
+ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
+
+
+class VerificationError(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise VerificationError(message)
+
+
+def native_architecture():
+    return ARCH.get(platform.machine())
+
+
+def grade_rows(report):
+    return {case["name"]: case["attempts"] for case in report["checks"]}
+
+
+class Verification:
+    def __init__(self, directory):
+        self.directory = directory
+        self.env = dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
+                        BUILDX_NO_DEFAULT_ATTESTATIONS="1")
+        self.evidence = {"version": 1, "passed": False, "commands": [], "checks": {},
+                         "skips": {}, "faults": {}, "counts": {"fixtures": 0, "grades": 0}}
+
+    def relative(self, path):
+        return str(path.relative_to(ROOT))
+
+    def run(self, name, argv, *, env=None):
+        argv = list(map(str, argv))
+        log = self.directory / f"{name}.log"
+        record = {"argv": argv, "log": self.relative(log)}
+        if env:
+            record["environment"] = {key: str(value) for key, value in env.items()}
+        self.evidence["commands"].append(record)
+        print(f"Running {name}", flush=True)
+        started = time.monotonic()
+        with log.open("wb") as stream:
+            result = subprocess.run(argv, cwd=ROOT, env={**self.env, **record.get("environment", {})},
+                                    stdout=stream, stderr=subprocess.STDOUT)
+        record.update(exit_code=result.returncode, wall_seconds=round(time.monotonic() - started, 3))
+        return result.returncode, log.read_text(errors="replace")
+
+    def must_run(self, name, argv, *, env=None):
+        code, output = self.run(name, argv, env=env)
+        require(code == 0, f"{name} failed (exit {code}). {output[-1800:].strip()}")
+        return output
+
+    def doctor(self, scratch):
+        arch = native_architecture()
+        require((platform.system(), arch) in {("Darwin", "arm64"), ("Linux", "amd64")},
+                "Use Apple Silicon macOS or x86-64 Linux.")
+        cache_image = self.env.get("OPENRSI_VERIFY_BASE_IMAGE")
+        require(cache_image, "Set OPENRSI_VERIFY_BASE_IMAGE to the cached Python image pinned in the fixture Dockerfiles.")
+        for source in (ADDITION_CHAIN, ECHO, PROTECTED):
+            _, spec, _ = problem.validate(source)
+            env = check_contract.environment(source, problem)
+            dependency = env["dependencies"]
+            reference = source / spec["reference"]["path"]
+            harness = problem.json_read(reference / "harness.json")
+            recipes = [source / spec["dockerfile"], reference / harness["execution"]["dockerfile"]]
+            if dependency:
+                recipes.append(source / dependency["dockerfile"])
+                require(not dependency["downloads"], f"{source.name} declares downloads. Seed and verify dependency bytes before running this fixture.")
+            for recipe in recipes:
+                check_contract.check_dockerfile(recipe, dependencies=dependency is not None)
+                for base in re.findall(r"(?im)^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", recipe.read_text()):
+                    require(base in {"scratch", "${OPENRSI_DEPENDENCIES}", cache_image}
+                            and (base != cache_image or "@sha256:" in base),
+                            f"Cache input does not match the pinned base for {recipe.relative_to(ROOT)}.")
+        upstream = problem.json_read(problem_delivery.UPSTREAM / "UPSTREAM.json")
+        for path, digest in upstream["files"].items():
+            require(problem_delivery.file_hash(problem_delivery.UPSTREAM / path) == digest,
+                    f"Pinned Enchantment reader or publisher changed: {path}")
+        env = check_contract.environment(ECHO, problem)
+        env["requirements"]["architecture"] = arch
+        runtime = problem_check.docker_runtime(problem, env, scratch)
+        require(runtime["daemon_architecture"] == arch and runtime["os"] == "linux",
+                "Verification requires a local Linux Docker engine on the host architecture.")
+        self.evidence["pins"] = {
+            "problems_commit": self.must_run("git-head", ["git", "rev-parse", "HEAD"]).strip(),
+            "working_tree": self.must_run("git-status", ["git", "status", "--porcelain"]),
+            "authoring_tools_sha256": problem_delivery.tools_hash(),
+            "uv_lock_sha256": problem_delivery.file_hash(ROOT / "uv.lock"),
+            "enchantment": upstream["commit"], "enchantment_files": upstream["files"],
+            "python": platform.python_version(),
+            "uv": self.must_run("uv-version", ["uv", "--version"]).strip(),
+            "docker": runtime["engine_version"], "base_image": cache_image,
+            "ecdsa_evaluator": "62ae3d00d1e01d7bc640b5163cfea8dabffd8392",
+        }
+        self.evidence["host"] = {"os": platform.system(), "architecture": arch, "docker": runtime}
+        (scratch / "probe").write_text("ok")
+        for target in dict.fromkeys((arch, "arm64")):
+            self.must_run(
+                f"docker-{target}-preflight",
+                ["docker", "run", "--rm", "--pull", "never", "--network", "none",
+                 "--platform", f"linux/{target}", "--mount", f"type=bind,src={scratch},dst=/probe,readonly",
+                 cache_image, "python", "-c",
+                 f"import pathlib, platform; assert platform.machine() in {tuple(k for k in ARCH if ARCH[k] == target)!r}; "
+                 "assert pathlib.Path('/probe/probe').read_text() == 'ok'"],
+            )
+        return arch
+
+    def check(self, name, source, *, target=None, prepared=None, expected_exit=0):
+        output = self.directory / name
+        args = [PYTHON, "script/problem.py", "check", source.relative_to(ROOT), "--runtime", "docker",
+                "--no-register", "--output", output]
+        if target:
+            args += ["--local-only", "--target-architecture", target]
+        if prepared:
+            args += ["--prepared", prepared]
+        code, log = self.run(name, args, env={"TMPDIR": self.scratch})
+        require(code == expected_exit, f"{name}: expected exit {expected_exit}, got {code}. {log[-1800:].strip()}")
+        report = problem.json_read(output / "report.json", 4 * 1024**2)
+        require(report["passed"] == (expected_exit == 0), f"{name} report disagrees with the exit code.")
+        self.evidence["checks"][name] = {
+            "report": self.relative(output / "report.json"), "logs": self.relative(output / "logs"),
+            **{key: report.get(key) for key in ("source_sha256", "tools_sha256", "runtime", "checks",
+                                               "repeatability", "payload_sha256", "files", "failure_kind", "error")},
+        }
+        if expected_exit == 0:
+            intended = target or "arm64"
+            runtime = report["runtime"]
+            mode = "native" if intended == native_architecture() else "emulated"
+            require(runtime["architecture"] == intended and runtime["execution_mode"] == mode,
+                    f"{name} ran on an unexpected Docker architecture.")
+            self.evidence["counts"]["fixtures"] += len(report["checks"])
+            self.evidence["counts"]["grades"] += sum(len(case["attempts"]) for case in report["checks"])
+        return report
+
+    def suite(self, protected):
+        log = self.must_run("make-check", ["make", "check"], env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
+        count = re.search(r"Ran (\d+) tests? in ([\d.]+)s", log)
+        require(count and re.search(r"^OK$", log, re.M), "Expected unittest success with zero skipped tests.")
+        self.evidence["counts"]["unit_tests"] = int(count[1])
+        self.evidence["unit_test_seconds"] = float(count[2])
+
+    def sign_and_read(self, scratch, echo_delivery):
+        store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
+        self.must_run("catalog-init", [PYTHON, "script/publish-problem.py", "init", "--key", key,
+                                       "--source", source, "--url", "http://127.0.0.1/catalog.json"])
+        try:
+            signed = json.loads(self.must_run("catalog-sign", [
+                PYTHON, "script/publish-problem.py", "release-prepared", "--key", key,
+                "--store", store, "--delivery", echo_delivery, "--problem", ECHO]))
+        finally:
+            key.unlink(missing_ok=True)
+        args = [PYTHON, "script/publish-problem.py", "verify", "--source", source]
+        read = json.loads(self.must_run("catalog-verify", [*args, "--store", store]))
+        require(read == {"verified_packages": 1}, "The disposable catalog must contain the checked release.")
+        archive = store / f"{signed['package_sha256']}.tar"
+        require(problem_delivery.file_hash(archive) == problem_delivery.file_hash(echo_delivery / "package.tar")
+                and signed["problem_sha256"] == problem_delivery.file_hash(echo_delivery / "manifest.json"),
+                "The signed manifest or published archive differs from the checked delivery.")
+        for path in (source, store / "catalog.json"):
+            shutil.copyfile(path, self.directory / ("catalog-" + path.name))
+        self.evidence["catalog"] = signed
+        return args, store, archive.name
+
+    def prove(self, scratch, arch, catalog):
+        args, store, archive_name = catalog
+        tampered = scratch / "tampered-catalog"
+        shutil.copytree(store, tampered)
+        with (tampered / archive_name).open("r+b") as stream:
+            first = stream.read(1)
+            stream.seek(0)
+            stream.write(bytes([first[0] ^ 1]))
+        code, log = self.run("fault-tampered-archive", [*args, "--store", tampered])
+        self.proof("tampered-archive", code == 1 and "Problem package digest mismatch." in log,
+                   "Pinned consumer rejected the archive digest.")
+
+        source = scratch / "invalid-acceptance"
+        shutil.copytree(ADDITION_CHAIN, source)
+        scorer = source / "score.py"
+        original = scorer.read_text()
+        write = 'Path("/output/result.json").write_text'
+        scorer.write_text(original.replace(write, 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + write))
+        report = self.check("fault-invalid-acceptance", source, target=arch, expected_exit=1)
+        cases = {case["name"]: case for case in report["checks"]}
+        self.proof("invalid-acceptance", report["failure_kind"] == "expectation_mismatch"
+                   and report["repeatability"]["passed"] and not cases["invalid-chain"]["passed"]
+                   and all(row["status"] == "evaluated" for row in cases["invalid-chain"]["attempts"]),
+                   "An invalid candidate scored in both runs.")
+
+        source = scratch / "grade-drift"
+        shutil.copytree(ECHO, source)
+        scorer = source / "score.py"
+        scorer.write_text(scorer.read_text().replace("1 if correct else 0",
+                          '__import__("time").monotonic_ns() // 1000 if correct else 0'))
+        report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
+        grades = grade_rows(report).get("correct", [])
+        self.proof("grade-drift", report["failure_kind"] == "expectation_mismatch"
+                   and not report["repeatability"]["passed"] and len(grades) == 2
+                   and all(row["status"] == "evaluated" for row in grades)
+                   and grades[0]["score"] != grades[1]["score"],
+                   "Two runs evaluated the same candidate with different scores.")
+
+        source = scratch / "grader-network"
+        shutil.copytree(ECHO, source)
+        scorer = source / "score.py"
+        scorer.write_text("""import errno
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+    try:
+        probe.connect(("192.0.2.1", 9))
+    except OSError as error:
+        if error.errno != errno.ENETUNREACH:
+            raise
+        print("Verification probe: scorer has no network route.")
+        raise SystemExit(23)
+raise SystemExit(24)
+""" + scorer.read_text())
+        report = self.check("fault-grader-network", source, target=arch, expected_exit=1)
+        logs = self.directory / "fault-grader-network/logs"
+        probe_message = "Verification probe: scorer has no network route."
+        self.proof("grader-network", report["error"].startswith("Trusted scorer failed (exit 23)")
+                   and probe_message in report["error"]
+                   and any(probe_message in p.read_text(errors="replace")
+                           for p in logs.glob("*-scorer.log")), "The grader could not open a network route.")
+
+    def proof(self, name, detected, reason):
+        self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
+        require(detected, f"{name} did not turn red for the expected reason.")
+
+    def drive(self, scratch, arch, prove):
+        if arch == "arm64":
+            self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
+            self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
+        self.evidence["skips"]["ecdsa-case-selection"] = (
+            "Known candidate-dependent case selection in the pinned source. "
+            "Run make verify-ecdsa with the local prepared evaluator to capture the Docker witness.")
+        protected = self.directory / "protected-delivery"
+        self.check("protected-delivery", PROTECTED)
+        self.suite(protected)
+        addition = self.check("addition-chain-native", ADDITION_CHAIN, target=arch)
+        echo = self.check("echo.42-native", ECHO, target=arch)
+        if arch == "amd64":
+            arm_addition = self.check("addition-chain-arm64", ADDITION_CHAIN, target="arm64")
+            require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
+        echo_delivery = self.directory / "echo-delivery"
+        prepared = self.check("echo-delivery", ECHO)
+        replayed = self.check("echo-replay", ECHO, prepared=echo_delivery)
+        require(prepared["files"] == replayed["files"] and grade_rows(prepared) == grade_rows(replayed),
+                "Prepared replay changed the delivery bytes or grades.")
+        require(grade_rows(prepared) == grade_rows(echo), "Native and package Echo grades differ.")
+        catalog = self.sign_and_read(scratch, echo_delivery)
+        if prove:
+            self.prove(scratch, arch, catalog)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prove", action="store_true")
+    mode.add_argument("--doctor", action="store_true")
+    options = parser.parse_args()
+    started = time.monotonic()
+    runs = ROOT / ".verify/runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="doctor-" if options.doctor else "run-", dir=runs))
+    verify = Verification(directory)
+    verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
+    try:
+        with tempfile.TemporaryDirectory(prefix="scratch-", dir=directory) as temporary:
+            scratch = Path(temporary)
+            verify.scratch = scratch
+            arch = verify.doctor(scratch)
+            if not options.doctor:
+                verify.drive(scratch, arch, options.prove)
+        verify.evidence["passed"] = True
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        verify.evidence["error"] = str(error)
+        print(f"FAIL {error}", file=sys.stderr)
+    finally:
+        verify.evidence["wall_seconds"] = round(time.monotonic() - started, 3)
+        evidence = directory / "evidence.json"
+        problem.write_json(evidence, verify.evidence)
+        if not options.doctor:
+            with tempfile.NamedTemporaryFile(dir=runs.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+            try:
+                shutil.copyfile(evidence, temporary)
+                temporary.replace(runs.parent / "evidence.json")
+            finally:
+                temporary.unlink(missing_ok=True)
+    if verify.evidence["passed"]:
+        pins = verify.evidence["pins"]
+        print(f"PASS commit={pins['problems_commit']} input={pins['base_image']} reader={pins['enchantment']} "
+              f"python={pins['python']} {pins['uv']} docker={pins['docker']} "
+              f"wall={verify.evidence['wall_seconds']}s evidence={evidence.relative_to(ROOT)}")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
