@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 import check_contract
 import problem
 import problem_check
@@ -40,6 +41,29 @@ def native_architecture():
 
 def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
+
+
+def fixture_base_image(override):
+    bases = set()
+    for source in (ADDITION_CHAIN, ECHO, PROTECTED):
+        _, spec, _ = problem.validate(source)
+        env = check_contract.environment(source, problem)
+        dependency = env["dependencies"]
+        reference = source / spec["reference"]["path"]
+        harness = problem.json_read(reference / "harness.json")
+        recipes = [source / spec["dockerfile"], reference / harness["execution"]["dockerfile"]]
+        if dependency:
+            recipes.append(source / dependency["dockerfile"])
+            require(not dependency["downloads"], f"{source.name} declares downloads. Seed and verify dependency bytes before running this fixture.")
+        for recipe in recipes:
+            check_contract.check_dockerfile(recipe, dependencies=dependency is not None)
+            bases.update(re.findall(r"(?im)^\s*FROM\s+(\S+)", recipe.read_text()))
+    bases.difference_update(("scratch", "${OPENRSI_DEPENDENCIES}", "$OPENRSI_DEPENDENCIES"))
+    require(len(bases) == 1, "Verification fixtures must share one pinned base image.")
+    base, = bases
+    require(check_contract.IMAGE.fullmatch(base), "The verification base image must be pinned by digest.")
+    require(override is None or override == base, "OPENRSI_VERIFY_BASE_IMAGE must match the fixture Dockerfiles.")
+    return base if override is None else override
 
 
 class Verification:
@@ -73,28 +97,15 @@ class Verification:
         require(code == 0, f"{name} failed (exit {code}). {output[-1800:].strip()}")
         return output
 
+    def clean_tree(self, phase):
+        status = self.must_run(f"git-status-{phase}", ["git", "status", "--porcelain", "--untracked-files=all"])
+        require(not status, f"Verification requires a clean checkout ({phase}).\n{status.rstrip()}")
+
     def doctor(self, scratch):
         arch = native_architecture()
         require((platform.system(), arch) in {("Darwin", "arm64"), ("Linux", "amd64")},
                 "Use Apple Silicon macOS or x86-64 Linux.")
-        cache_image = self.env.get("OPENRSI_VERIFY_BASE_IMAGE")
-        require(cache_image, "Set OPENRSI_VERIFY_BASE_IMAGE to the cached Python image pinned in the fixture Dockerfiles.")
-        for source in (ADDITION_CHAIN, ECHO, PROTECTED):
-            _, spec, _ = problem.validate(source)
-            env = check_contract.environment(source, problem)
-            dependency = env["dependencies"]
-            reference = source / spec["reference"]["path"]
-            harness = problem.json_read(reference / "harness.json")
-            recipes = [source / spec["dockerfile"], reference / harness["execution"]["dockerfile"]]
-            if dependency:
-                recipes.append(source / dependency["dockerfile"])
-                require(not dependency["downloads"], f"{source.name} declares downloads. Seed and verify dependency bytes before running this fixture.")
-            for recipe in recipes:
-                check_contract.check_dockerfile(recipe, dependencies=dependency is not None)
-                for base in re.findall(r"(?im)^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)", recipe.read_text()):
-                    require(base in {"scratch", "${OPENRSI_DEPENDENCIES}", cache_image}
-                            and (base != cache_image or "@sha256:" in base),
-                            f"Cache input does not match the pinned base for {recipe.relative_to(ROOT)}.")
+        cache_image = fixture_base_image(self.env.get("OPENRSI_VERIFY_BASE_IMAGE"))
         upstream = problem.json_read(problem_delivery.UPSTREAM / "UPSTREAM.json")
         for path, digest in upstream["files"].items():
             require(problem_delivery.file_hash(problem_delivery.UPSTREAM / path) == digest,
@@ -106,14 +117,13 @@ class Verification:
                 "Verification requires a local Linux Docker engine on the host architecture.")
         self.evidence["pins"] = {
             "problems_commit": self.must_run("git-head", ["git", "rev-parse", "HEAD"]).strip(),
-            "working_tree": self.must_run("git-status", ["git", "status", "--porcelain"]),
+            "working_tree": "",
             "authoring_tools_sha256": problem_delivery.tools_hash(),
             "uv_lock_sha256": problem_delivery.file_hash(ROOT / "uv.lock"),
             "enchantment": upstream["commit"], "enchantment_files": upstream["files"],
             "python": platform.python_version(),
             "uv": self.must_run("uv-version", ["uv", "--version"]).strip(),
             "docker": runtime["engine_version"], "base_image": cache_image,
-            "ecdsa_evaluator": "62ae3d00d1e01d7bc640b5163cfea8dabffd8392",
         }
         self.evidence["host"] = {"os": platform.system(), "architecture": arch, "docker": runtime}
         self.evidence["docker_image_scope"] = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
@@ -144,7 +154,8 @@ class Verification:
         self.evidence["checks"][name] = {
             "report": self.relative(output / "report.json"), "logs": self.relative(output / "logs"),
             **{key: report.get(key) for key in ("source_sha256", "tools_sha256", "runtime", "checks",
-                                               "repeatability", "payload_sha256", "files", "failure_kind", "error")},
+                                               "repeatability", "payload_sha256", "files", "failure_kind", "error",
+                                               "target_architecture")},
         }
         if expected_exit == 0:
             intended = target or "arm64"
@@ -256,8 +267,7 @@ raise SystemExit(24)
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
             self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
         self.evidence["skips"]["ecdsa-case-selection"] = (
-            "Known candidate-dependent case selection in the pinned source. "
-            "Run make verify-ecdsa with the local prepared evaluator to capture the Docker witness.")
+            "The pinned scorer derives test cases from the submission. This loop does not test ECDSA.")
         protected = self.directory / "protected-delivery"
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)
@@ -276,13 +286,30 @@ raise SystemExit(24)
         if prove:
             self.prove(scratch, arch, catalog)
 
+    def discard_archives(self):
+        removed = self.evidence["discarded_archives"] = []
+        for check in self.evidence["checks"].values():
+            directory = (ROOT / check["report"]).parent
+            for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz"):
+                if name in check["files"]:
+                    path = directory / name
+                    path.unlink()
+                    removed.append(self.relative(path))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--prove", action="store_true")
     mode.add_argument("--doctor", action="store_true")
+    mode.add_argument("--base-image", action="store_true", help="Print the pinned image to preload.")
     options = parser.parse_args()
+    if options.base_image:
+        try:
+            print(fixture_base_image(os.environ.get("OPENRSI_VERIFY_BASE_IMAGE")))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"FAIL {error}\n")
+        return 0
     started = time.monotonic()
     runs = ROOT / ".verify/runs"
     runs.mkdir(parents=True, exist_ok=True)
@@ -290,12 +317,16 @@ def main():
     verify = Verification(directory)
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
     try:
+        verify.clean_tree("start")
         with tempfile.TemporaryDirectory(prefix="scratch-", dir=directory) as temporary:
             scratch = Path(temporary)
             verify.scratch = scratch
             arch = verify.doctor(scratch)
             if not options.doctor:
                 verify.drive(scratch, arch, options.prove)
+        verify.clean_tree("end")
+        if not options.doctor:
+            verify.discard_archives()
         verify.evidence["passed"] = True
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         verify.evidence["error"] = str(error)
