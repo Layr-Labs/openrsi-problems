@@ -25,6 +25,7 @@ ECHO = ROOT / "problems/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
+MIN_CONTAINERD_DOCKER = (29, 1)
 
 
 class VerificationError(ValueError):
@@ -127,9 +128,20 @@ class Verification:
             "docker": runtime["engine_version"], "base_image": cache_image,
         }
         self.evidence["host"] = {"os": platform.system(), "architecture": arch, "docker": runtime}
-        self.evidence["host"]["docker_driver_status"] = json.loads(self.must_run(
+        driver_status = json.loads(self.must_run(
             "docker-driver-status", ["docker", "info", "--format", "{{json .DriverStatus}}"]
         ))
+        self.evidence["host"]["docker_driver_status"] = driver_status
+        self.containerd_store = ["driver-type", "io.containerd.snapshotter.v1"] in (driver_status or [])
+        if self.containerd_store:
+            version = runtime["engine_version"]
+            release = re.match(r"(\d+)\.(\d+)(?:[.+-]|$)", version)
+            minimum = ".".join(map(str, MIN_CONTAINERD_DOCKER))
+            require(release and (int(release[1]), int(release[2])) >= MIN_CONTAINERD_DOCKER,
+                    f"The containerd image store requires Docker Engine {minimum} or newer for repeat-build referrers. "
+                    f"Found {version}.")
+        else:
+            self.evidence["skips"]["containerd-referrer"] = "The classic Docker image store does not export referrers."
         self.evidence["docker_image_scope"] = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
         (scratch / "probe").write_text("ok")
         for target in dict.fromkeys((arch, "arm64")):
@@ -312,8 +324,7 @@ raise SystemExit(24)
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
         echo_delivery = self.directory / "echo-delivery"
         prepared = self.check_rebuilt_echo()
-        driver_status = self.evidence["host"]["docker_driver_status"] or []
-        if ["driver-type", "io.containerd.snapshotter.v1"] in driver_status:
+        if self.containerd_store:
             with (tarfile.open(echo_delivery / "package.tar") as package,
                   tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
                 index = json.load(image.extractfile("index.json"))
