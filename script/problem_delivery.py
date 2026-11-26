@@ -80,14 +80,25 @@ def docker_export_metadata(path):
                         seen.add(name)
                         if name in {"oci-layout", "index.json", "manifest.json"} and member.isdir():
                             raise ValueError("Invalid Docker export metadata.")
-                        if name in {"index.json", "manifest.json"} or DOCKER_METADATA_BLOB.fullmatch(name):
+                        is_blob = DOCKER_METADATA_BLOB.fullmatch(name)
+                        if name in {"index.json", "manifest.json"} or is_blob:
                             metadata[name] = None
                             if not member.isdir() and member.size <= MIB:
-                                offset = cache.tell()
-                                if offset + member.size > MAX_DOCKER_METADATA:
-                                    raise ValueError("Docker export metadata exceeds the total size limit.")
                                 with archive.extractfile(member) as content:
-                                    raw = content.read()
+                                    prefix = b""
+                                    if is_blob:
+                                        prefix = content.read(tarfile.BLOCKSIZE)
+                                        # An uncompressed layer's first filename can start with a brace.
+                                        if b"\0" in prefix:
+                                            continue
+                                        if not prefix.lstrip(b" \t\r\n"):
+                                            prefix += content.read()
+                                        if not prefix.lstrip(b" \t\r\n").startswith(b"{"):
+                                            continue
+                                    offset = cache.tell()
+                                    if offset + member.size > MAX_DOCKER_METADATA:
+                                        raise ValueError("Docker export metadata exceeds the total size limit.")
+                                    raw = prefix + content.read()
                                 if len(raw) != member.size:
                                     raise ValueError("Docker export metadata member size does not match its contents.")
                                 metadata[name] = (offset, member.size)

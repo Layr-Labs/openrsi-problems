@@ -56,7 +56,8 @@ class CheckTests(unittest.TestCase):
         return archive, daemon_id
 
     def docker_export(self, *, fake_attestation_platform=None, top_referrer=False, extra_image=False,
-                      depth=1, image_annotations=None, manifest_fields=None, attestation_config=None):
+                      depth=1, image_annotations=None, manifest_fields=None, attestation_config=None,
+                      image_layers=()):
         entries = {}
         config_type = "application/vnd.oci.image.config.v1+json"
         manifest_type = "application/vnd.oci.image.manifest.v1+json"
@@ -74,11 +75,19 @@ class CheckTests(unittest.TestCase):
             config = blob({**target, **(config_fields or {})}, config_type)
             value = {"schemaVersion": 2, "mediaType": manifest_type, "config": config, "layers": []}
             if target == platform:
+                value["layers"] = layers
                 value.update(manifest_fields or {})
             descriptor = blob(value, manifest_type)
             return config["digest"], {**descriptor, "platform": target}
 
-        config, image = manifest(platform)
+        layers = []
+        for raw in image_layers:
+            digest = hashlib.sha256(raw).hexdigest()
+            entries[f"blobs/sha256/{digest}"] = raw
+            layers.append({"mediaType": "application/vnd.oci.image.layer.v1.tar",
+                           "digest": f"sha256:{digest}", "size": len(raw)})
+        rootfs = {"type": "layers", "diff_ids": [layer["digest"] for layer in layers]}
+        config, image = manifest(platform, {"rootfs": rootfs} if layers else None)
         _, attestation = manifest(unknown, attestation_config)
         attestation["annotations"] = {
             "vnd.docker.reference.type": "attestation-manifest",
@@ -106,7 +115,8 @@ class CheckTests(unittest.TestCase):
             descriptors.append(referrer)
         entries["index.json"] = json.dumps({"schemaVersion": 2, "manifests": descriptors}).encode()
         entries["manifest.json"] = json.dumps(
-            [{"Config": "blobs/" + config.replace(":", "/"), "RepoTags": None, "Layers": []}]
+            [{"Config": "blobs/" + config.replace(":", "/"), "RepoTags": None,
+              "Layers": ["blobs/" + layer["digest"].replace(":", "/") for layer in layers]}]
         ).encode()
         return entries, config, ids
 
@@ -157,11 +167,28 @@ class CheckTests(unittest.TestCase):
         entries["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
         self.assert_export_member_rejected(self.image_archive(entries), config, "OCI layout is missing index.json")
 
+    def test_export_ignores_small_layers_over_total_metadata_cap(self):
+        layers = []
+        for i in range(5):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as stream:
+                entry = tarfile.TarInfo(f"{{layer-{i}")
+                entry.size = 900 * 1024
+                stream.addfile(entry, io.BytesIO(bytes(entry.size)))
+            layers.append(raw.getvalue())
+        self.assertTrue(all(len(layer) <= contract.MIB for layer in layers))
+        self.assertGreater(sum(map(len, layers)), 4 * contract.MIB)
+        entries, config, ids = self.docker_export(image_layers=layers)
+        entries["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
+        archive = self.image_archive(entries)
+        self.assertEqual(delivery.exported_image_id(archive), config)
+        self.assertEqual(delivery.exported_image_load_ids(archive, config), ids)
+
     def test_export_caps_total_cached_metadata(self):
         entries, config, _ = self.docker_export()
-        size = 4 * contract.MIB
-        for i in range(size // contract.MIB):
-            entries[f"blobs/sha256/{i:064x}"] = bytes(contract.MIB)
+        for i in range(5):
+            raw = b" " * tarfile.BLOCKSIZE + json.dumps({"data": str(i) * (900 * 1024)}).encode()
+            entries[f"blobs/sha256/{hashlib.sha256(raw).hexdigest()}"] = raw
         self.assert_export_member_rejected(self.image_archive(entries), config, "metadata exceeds")
 
     def test_export_rejects_short_metadata_read(self):
@@ -197,6 +224,18 @@ class CheckTests(unittest.TestCase):
         entries, config, _ = self.docker_export()
         entries["manifest.json"] = b"[null]"
         self.assert_export_member_rejected(self.image_archive(entries), config, "Docker export")
+
+    def test_containerd_rejects_classic_archive_before_docker_load(self):
+        entries, image, _ = self.docker_export()
+        del entries["index.json"]
+        archive = self.image_archive(entries)
+        engine = checker.DockerChecks(author, self.env, self.root)
+        driver = '[["driver-type", "io.containerd.snapshotter.v1"]]'
+        with patch.object(author, "docker", side_effect=[driver, f"Loaded image ID: {image}\n"]) as docker:
+            with self.assertRaises(ValueError) as failure:
+                engine.load(archive, image)
+            self.assertFalse(any(args[0] == "load" for args, _ in docker.call_args_list))
+            self.assertRegex(str(failure.exception), "no acceptable image identity")
 
     def test_load_rejects_an_index_with_too_many_descriptors(self):
         entries, config, _ = self.docker_export(top_referrer=True)
