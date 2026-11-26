@@ -9,10 +9,11 @@ description: Run the Problems source checks, Docker grading, signed package repl
 
 Run from the repository root on Apple Silicon macOS or x86-64 Linux. Use a local Docker daemon. Prepare the Python environment from `uv.lock` with `uv sync --locked`.
 
-Set the base image to the digest used by the fixture Dockerfiles. Preload that image into the local daemon before starting verification. The Linux CI job shows how to populate both architectures from the upstream Python image.
+Start with a clean checkout. Verification reads the pinned base image from the fixture Dockerfiles. Preload it into the local daemon if it is missing. The Linux CI job preloads both architectures.
 
 ```sh
-export OPENRSI_VERIFY_BASE_IMAGE=python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7
+base=$(uv run --offline --locked python verify/problems.py --base-image)
+docker pull "$base"
 make verify-doctor
 make verify
 ```
@@ -28,14 +29,12 @@ make verify
 - Run `make verify` after each change. It checks Addition Chain and Echo 42 on native Docker. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
 - The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
 - Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons.
-- Run `make verify-ecdsa` separately. It requires `OPENRSI_ECDSA_IMAGE` to contain an immutable local Docker image ID. Build the prepared ARM64 evaluator from the source pins and Dockerfiles in `docs/publishing.md`. The diagnostic uses the checked-in starter and a behaviorally equivalent variant. It requires identical repeated control output and compares the first expected point that the scorer actually reports.
-- ECDSA is known failing from the pinned source. The scorer passes submitted operations to `fiat_shamir_seed`, then uses the resulting stream to make the point pairs. The diagnostic reports a counterexample if the first expected point changes. A matching point is inconclusive because the scorer does not expose the remaining cases.
+- The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
 
 ## Evidence
 
 - Read `.verify/evidence.json` for the latest verify or prove run. Read the linked run directory for exact commands, source and tool pins, image IDs, limits, grades, file hashes, skips and logs.
-- A pass prints one provenance line. Read the child log when a check fails. Keep the full run directory with the evidence during review.
-- The ECDSA diagnostic writes its separate evidence under `.verify/ecdsa/`.
+- A pass prints one provenance line. Read the child log when a check fails. Passing runs retain archive hashes, reports and logs, then discard the large archives.
 
 ## Cleanup
 

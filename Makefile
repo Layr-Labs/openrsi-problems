@@ -3,13 +3,10 @@
 check:
 	uv run --locked python -m unittest discover -s tests
 
-.PHONY: verify verify-doctor verify-ecdsa
+.PHONY: verify verify-doctor
 
 verify:
-	uv run --offline --locked python script/verify_problems.py $(if $(filter 1,$(PROVE)),--prove)
+	uv run --offline --locked python verify/problems.py $(if $(filter 1,$(PROVE)),--prove)
 
 verify-doctor:
-	uv run --offline --locked python script/verify_problems.py --doctor
-
-verify-ecdsa:
-	uv run --offline --locked python script/verify_ecdsa.py
+	uv run --offline --locked python verify/problems.py --doctor
