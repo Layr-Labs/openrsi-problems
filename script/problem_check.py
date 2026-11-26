@@ -1,5 +1,6 @@
 """Prepare and test a problem, retaining exact payload bytes and bounded diagnostics."""
 import errno
+from functools import cached_property
 import hashlib
 import json
 import os
@@ -158,12 +159,18 @@ class DockerChecks:
             if name:
                 self.author.docker("rm", "-f", name)
 
+    @cached_property
+    def containerd_store(self):
+        status = json.loads(self.author.docker("info", "--format", "{{json .DriverStatus}}"))
+        return ["driver-type", "io.containerd.snapshotter.v1"] in (status or [])
+
     def load(self, archive, image):
         ids = delivery.exported_image_load_ids(archive, image)
+        expected = ids - {image} if self.containerd_store else {image}
         loaded = self.author.docker("load", "-i", str(archive), timeout=600)
         reported = [line.removeprefix("Loaded image ID: ") for line in loaded.splitlines()
                     if line.startswith("Loaded image ID:")]
-        if len(reported) != 1 or reported[0] not in ids:
+        if len(reported) != 1 or reported[0] not in expected:
             raise ValueError("Docker loaded an unexpected image identity.")
         return reported[0]
 
@@ -248,14 +255,15 @@ def score(author, engine, image, policy, candidate, stage, env):
     if env.get("protected_stages"):
         from protected_stages import Broker
         with Broker(author, engine, image, stage / "protected", sealed, output) as broker:
-            status, _ = engine.run(image, policy["score"], mounts + broker.mounts, "/output",
-                                   broker.environment, user="20001:20001")
+            status, log = engine.run(image, policy["score"], mounts + broker.mounts, "/output",
+                                     broker.environment, user="20001:20001")
         if broker.failure:
             raise ValueError("Protected-stage infrastructure failed: " + broker.failure)
     else:
-        status, _ = engine.run(image, policy["score"], mounts, "/output", user="20001:20001")
+        status, log = engine.run(image, policy["score"], mounts, "/output", user="20001:20001")
     if status:
-        raise ValueError(f"Trusted scorer failed (exit {status}); this is not candidate rejection.")
+        message = f"Trusted scorer failed (exit {status}); this is not candidate rejection."
+        raise ValueError((message + "\n" + log[-4000:]).rstrip())
     result = author.json_read(output / "result.json")
     if not isinstance(result, dict) or result.keys() - {"status", "score", "reason", "metrics"}:
         raise ValueError("Invalid evaluator result schema.")

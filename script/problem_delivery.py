@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zlib
 
 from check_contract import MIB, canonical
 
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "tools/problem-publisher"
 MAX_PACKAGE = 2 * 1024**3
 MAX_IMAGE_EXPORT = 32 * 1024**3
+MAX_DOCKER_METADATA = 4 * MIB
 MAX_INDEX_DESCRIPTORS = 64
 OCI_DOCUMENT_KEYS = {"schemaVersion", "mediaType", "artifactType", "annotations", "subject"}
 OCI_DESCRIPTOR_KEYS = {"mediaType", "digest", "size", "urls", "annotations", "data", "platform", "artifactType"}
@@ -64,37 +66,53 @@ class DockerExportMember(tarfile.TarInfo):
 def docker_export_metadata(path):
     seen = set()
     metadata = {}
-    with tempfile.SpooledTemporaryFile(max_size=MIB) as cache:
-        with gzip.open(path, "rb") as source, tarfile.open(fileobj=source, mode="r|", tarinfo=DockerExportMember) as archive:
-            for member in archive:
-                name = member.name
-                if (name.startswith("/") or name == "." or ".." in name.split("/")
-                        or name != posixpath.normpath(name) or member.size < 0):
-                    raise ValueError("Unsupported Docker export member.")
-                if name in seen:
-                    raise ValueError("Duplicate Docker export member.")
-                seen.add(name)
-                if name in {"oci-layout", "index.json", "manifest.json"} and member.isdir():
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=MIB) as cache:
+            with gzip.open(path, "rb") as source:
+                with tarfile.open(fileobj=source, mode="r|", tarinfo=DockerExportMember) as archive:
+                    for member in archive:
+                        name = member.name
+                        if (name.startswith("/") or name == "." or ".." in name.split("/")
+                                or name != posixpath.normpath(name) or member.size < 0):
+                            raise ValueError("Unsupported Docker export member.")
+                        if name in seen:
+                            raise ValueError("Duplicate Docker export member.")
+                        seen.add(name)
+                        if name in {"oci-layout", "index.json", "manifest.json"} and member.isdir():
+                            raise ValueError("Invalid Docker export metadata.")
+                        if name in {"index.json", "manifest.json"} or DOCKER_METADATA_BLOB.fullmatch(name):
+                            metadata[name] = None
+                            if not member.isdir() and member.size <= MIB:
+                                offset = cache.tell()
+                                if offset + member.size > MAX_DOCKER_METADATA:
+                                    raise ValueError("Docker export metadata exceeds the total size limit.")
+                                with archive.extractfile(member) as content:
+                                    raw = content.read()
+                                if len(raw) != member.size:
+                                    raise ValueError("Docker export metadata member size does not match its contents.")
+                                metadata[name] = (offset, member.size)
+                                cache.write(raw)
+                # Tar ends before gzip validates its trailer.
+                while source.read(MIB):
+                    pass
+            if "oci-layout" in seen and "index.json" not in seen:
+                raise ValueError("Docker export OCI layout is missing index.json.")
+            if "manifest.json" not in seen:
+                raise ValueError("Docker export is missing manifest.json.")
+
+            def read(name):
+                location = metadata[name]
+                if location is None:
                     raise ValueError("Invalid Docker export metadata.")
-                if name in {"index.json", "manifest.json"} or DOCKER_METADATA_BLOB.fullmatch(name):
-                    metadata[name] = None
-                    if not member.isdir() and member.size <= MIB:
-                        with archive.extractfile(member) as content:
-                            raw = content.read()
-                        metadata[name] = (cache.tell(), len(raw))
-                        cache.write(raw)
-        if "oci-layout" in seen and "index.json" not in seen:
-            raise ValueError("Docker export OCI layout is missing index.json.")
+                offset, size = location
+                cache.seek(offset)
+                return cache.read(size)
 
-        def read(name):
-            location = metadata[name]
-            if location is None:
-                raise ValueError("Invalid Docker export metadata.")
-            offset, size = location
-            cache.seek(offset)
-            return cache.read(size)
-
-        yield read
+            yield read
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as error:
+        raise ValueError("Could not read Docker export archive.") from error
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("Invalid Docker export metadata.") from error
 
 
 def exported_image_id(path):
@@ -209,24 +227,19 @@ def exported_image_load_ids(path, config_digest):
                     raise ValueError("Invalid Docker export attestation platform.")
             return ids
 
-        try:
-            manifest = read("manifest.json")
-        except KeyError:
-            pass
-        else:
-            images = strict_json(manifest)
-            if not isinstance(images, list):
-                raise ValueError("Invalid Docker export metadata.")
-            for image in images:
-                check_keys(image, DOCKER_MANIFEST_KEYS, "legacy manifest")
-                if image.get("RepoTags") is not None:
-                    raise ValueError("Docker export must not contain image tags.")
-                sources = image.get("LayerSources")
-                if sources is not None:
-                    if not isinstance(sources, dict):
-                        raise ValueError("Invalid Docker export layer sources.")
-                    for descriptor in sources.values():
-                        check_descriptor(descriptor)
+        images = strict_json(read("manifest.json"))
+        if not isinstance(images, list):
+            raise ValueError("Invalid Docker export metadata.")
+        for image in images:
+            check_keys(image, DOCKER_MANIFEST_KEYS, "legacy manifest")
+            if image.get("RepoTags") is not None:
+                raise ValueError("Docker export must not contain image tags.")
+            sources = image.get("LayerSources")
+            if sources is not None:
+                if not isinstance(sources, dict):
+                    raise ValueError("Invalid Docker export layer sources.")
+                for descriptor in sources.values():
+                    check_descriptor(descriptor)
         try:
             index = read("index.json")
         except KeyError:

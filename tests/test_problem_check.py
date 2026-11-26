@@ -1,4 +1,5 @@
 import copy
+import gzip
 import hashlib
 import importlib
 import io
@@ -10,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "script"))
@@ -50,7 +51,8 @@ class CheckTests(unittest.TestCase):
         digest = hashlib.sha256(blob).hexdigest()
         daemon_id = "sha256:" + digest
         index = {"manifests": [{"digest": daemon_id}]}
-        archive = self.image_archive({"index.json": json.dumps(index).encode(), "blobs/sha256/" + digest: blob})
+        archive = self.image_archive({"index.json": json.dumps(index).encode(), "blobs/sha256/" + digest: blob,
+                                      "manifest.json": b"[{}]"})
         return archive, daemon_id
 
     def docker_export(self, *, fake_attestation_platform=None, top_referrer=False, extra_image=False,
@@ -154,6 +156,47 @@ class CheckTests(unittest.TestCase):
         entries.pop("index.json")
         entries["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
         self.assert_export_member_rejected(self.image_archive(entries), config, "OCI layout is missing index.json")
+
+    def test_export_caps_total_cached_metadata(self):
+        entries, config, _ = self.docker_export()
+        size = 4 * contract.MIB
+        for i in range(size // contract.MIB):
+            entries[f"blobs/sha256/{i:064x}"] = bytes(contract.MIB)
+        self.assert_export_member_rejected(self.image_archive(entries), config, "metadata exceeds")
+
+    def test_export_rejects_short_metadata_read(self):
+        entries, config, _ = self.docker_export()
+        archive = self.image_archive(entries)
+        extract = tarfile.TarFile.extractfile
+
+        def short_read(stream, member):
+            if member.name == "manifest.json":
+                return io.BytesIO(entries[member.name][:-1])
+            return extract(stream, member)
+
+        with patch.object(tarfile.TarFile, "extractfile", short_read):
+            self.assert_export_member_rejected(archive, config, "metadata member size")
+
+    def test_export_rejects_truncated_gzip(self):
+        entries, config, _ = self.docker_export()
+        archive = self.image_archive(entries)
+        archive.write_bytes(archive.read_bytes()[:-1])
+        self.assert_export_member_rejected(archive, config, "Docker export")
+
+    def test_export_rejects_invalid_tar(self):
+        archive = self.root / "image.tar.gz"
+        archive.write_bytes(gzip.compress(b"not a tar"))
+        self.assert_export_member_rejected(archive, "sha256:" + "a" * 64, "Docker export")
+
+    def test_export_requires_manifest(self):
+        entries, config, _ = self.docker_export()
+        del entries["manifest.json"]
+        self.assert_export_member_rejected(self.image_archive(entries), config, "missing manifest.json")
+
+    def test_export_requires_manifest_objects(self):
+        entries, config, _ = self.docker_export()
+        entries["manifest.json"] = b"[null]"
+        self.assert_export_member_rejected(self.image_archive(entries), config, "Docker export")
 
     def test_load_rejects_an_index_with_too_many_descriptors(self):
         entries, config, _ = self.docker_export(top_referrer=True)
@@ -292,11 +335,19 @@ class CheckTests(unittest.TestCase):
                 docker.assert_not_called()
 
     def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
-        guest_id = "sha256:" + "a" * 64
-        archive, daemon_id = self.oci_archive(guest_id)
+        entries, guest_id, ids = self.docker_export()
+        archive = self.image_archive(entries)
+        daemon_ids = sorted(ids - {guest_id})
         engine = checker.DockerChecks(author, self.env, self.root)
-        with patch.object(author, "docker", return_value=f"Loaded image ID: {daemon_id}\n"):
-            self.assertEqual(engine.load(archive, guest_id), daemon_id)
+        driver = '[["driver-type", "io.containerd.snapshotter.v1"]]'
+        info = call("info", "--format", "{{json .DriverStatus}}")
+        replies = [driver, *(f"Loaded image ID: {image}\n" for image in [guest_id, *daemon_ids])]
+        with patch.object(author, "docker", side_effect=replies) as docker:
+            with self.assertRaisesRegex(ValueError, "unexpected image identity"):
+                engine.load(archive, guest_id)
+            for daemon_id in daemon_ids:
+                self.assertEqual(engine.load(archive, guest_id), daemon_id)
+            self.assertEqual(docker.call_args_list.count(info), 1)
 
     def test_load_rejects_oci_index_pointing_to_another_config(self):
         archive, daemon_id = self.oci_archive("sha256:" + "b" * 64)
@@ -308,16 +359,16 @@ class CheckTests(unittest.TestCase):
     def test_load_rejects_malformed_oci_index(self):
         engine = checker.DockerChecks(author, self.env, self.root)
         for raw in (b"[]", b'{"manifests": [{}]}', b'{"manifests": [{"digest": 1}]}'):
-            archive = self.image_archive({"index.json": raw})
+            archive = self.image_archive({"index.json": raw, "manifest.json": b"[{}]"})
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "Docker export"):
                 engine.load(archive, "sha256:" + "a" * 64)
 
     def test_load_classic_archive_requires_one_expected_identity(self):
         image = "sha256:" + "a" * 64
         loaded = f"Loaded image ID: {image}\n"
-        archive = self.image_archive({})
+        archive = self.image_archive({"manifest.json": b"[{}]"})
         engine = checker.DockerChecks(author, self.env, self.root)
-        with patch.object(author, "docker", return_value=loaded):
+        with patch.object(author, "docker", side_effect=['[["Backing Filesystem", "extfs"]]', loaded]):
             self.assertEqual(engine.load(archive, image), image)
         for output in (loaded + loaded, loaded + "Loaded image ID: invalid\n",
                        "Loaded image ID: sha256:" + "b" * 64 + "\n"):
