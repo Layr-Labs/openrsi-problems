@@ -376,17 +376,25 @@ class CheckTests(unittest.TestCase):
     def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
         entries, guest_id, ids = self.docker_export()
         archive = self.image_archive(entries)
-        daemon_ids = sorted(ids - {guest_id})
-        engine = checker.DockerChecks(author, self.env, self.root)
+        first_id, second_id = sorted(ids - {guest_id})
+        with patch.dict("os.environ", {"OPENRSI_VERIFY_IMAGE_SCOPE": "this-run"}):
+            engine = checker.DockerChecks(author, self.env, self.root)
+
+        def inspect(scope):
+            return json.dumps([{"Config": {"Labels": {engine.VERIFY_IMAGE_LABEL: scope}}, "RepoTags": []}])
+
         driver = '[["driver-type", "io.containerd.snapshotter.v1"]]'
         info = call("info", "--format", "{{json .DriverStatus}}")
-        replies = [driver, *(f"Loaded image ID: {image}\n" for image in [guest_id, *daemon_ids])]
+        replies = [driver, f"Loaded image ID: {guest_id}\n", f"Loaded image ID: {first_id}\n", inspect("other-run"),
+                   f"Loaded image ID: {second_id}\n", inspect("this-run")]
         with patch.object(author, "docker", side_effect=replies) as docker:
             with self.assertRaisesRegex(ValueError, "unexpected image identity"):
                 engine.load(archive, guest_id)
-            for daemon_id in daemon_ids:
-                self.assertEqual(engine.load(archive, guest_id), daemon_id)
+            self.assertEqual(engine.load(archive, guest_id), first_id)
+            self.assertEqual(engine.loaded_images, [])
+            self.assertEqual(engine.load(archive, guest_id), second_id)
             self.assertEqual(docker.call_args_list.count(info), 1)
+        self.assertEqual(engine.loaded_images, [second_id])
 
     def test_load_rejects_oci_index_pointing_to_another_config(self):
         archive, daemon_id = self.oci_archive("sha256:" + "b" * 64)

@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -67,10 +68,14 @@ def downloads(recipe, cache, stage):
 
 
 class DockerChecks:
+    VERIFY_IMAGE_LABEL = "org.openrsi.verify.scope"
+
     def __init__(self, author, env, output):
         self.author, self.env, self.output = author, env, output
         self.tags, self.log_count = [], 0
         self.dependencies = None
+        self.loaded_images = []
+        self.verify_scope = os.environ.get("OPENRSI_VERIFY_IMAGE_SCOPE")
         self.seconds = env["limits"]["harness"]["timeout_seconds"]
         self.logs = output / "logs"
         self.logs.mkdir()
@@ -90,6 +95,8 @@ class DockerChecks:
         self.tags.append(tag)
         args = ["docker", "build", "--platform", "linux/" + self.env["requirements"]["architecture"],
                 "--network", "none", "--tag", tag, "--file", str(folder / recipe)]
+        if self.verify_scope:
+            args += ["--label", f"{self.VERIFY_IMAGE_LABEL}={self.verify_scope}"]
         if self.dependencies and not dependency:
             args += ["--build-arg", "OPENRSI_DEPENDENCIES=" + self.dependencies]
         args += [str(folder)]
@@ -156,8 +163,14 @@ class DockerChecks:
                 raise ValueError(f"{stage} container failed to complete; see logs.")
             return state["ExitCode"], log
         finally:
+            primary_error = sys.exception()
             if name:
-                self.author.docker("rm", "-f", name)
+                try:
+                    self.author.docker("rm", "-f", name)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    if primary_error is None:
+                        raise
+                    self.log("cleanup", str(error))
 
     @cached_property
     def containerd_store(self):
@@ -174,7 +187,13 @@ class DockerChecks:
                     if line.startswith("Loaded image ID:")]
         if len(reported) != 1 or reported[0] not in expected:
             raise ValueError("Docker loaded an unexpected image identity.")
-        return reported[0]
+        actual = reported[0]
+        if self.verify_scope:
+            info = json.loads(self.author.docker("image", "inspect", actual))[0]
+            labels = info["Config"].get("Labels") or {}
+            if labels.get(self.VERIFY_IMAGE_LABEL) == self.verify_scope and not info.get("RepoTags"):
+                self.loaded_images.append(actual)
+        return actual
 
     def tag(self, image):
         tag = "openrsi-check-" + uuid.uuid4().hex
@@ -183,8 +202,17 @@ class DockerChecks:
         return tag
 
     def close(self):
-        for tag in self.tags:
-            self.author.run_command(["docker", "image", "rm", tag])
+        errors = []
+        for image in [*self.tags, *self.loaded_images]:
+            try:
+                status, output = self.author.run_command(["docker", "image", "rm", "--no-prune", image])
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
+            else:
+                if status and "No such image" not in output:
+                    errors.append(output.strip())
+        if errors:
+            raise ValueError("Docker image cleanup failed: " + "\n".join(errors))
 
 
 def docker_runtime(author, env, output):
@@ -413,10 +441,14 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                 report["checks"].append({"name": case["name"], "passed": passed, "attempts": attempts})
             report["repeatability"] = {"passed": all(c["attempts"][0] == c["attempts"][1] for c in report["checks"]),
                                        "repetitions": 2, "scope": "fixtures and fresh reference harness"}
-            report["passed"] = all(c["passed"] for c in report["checks"])
-            if not report["passed"]:
+            if not report["repeatability"]["passed"]:
+                report["failure_kind"] = "repeatability_mismatch"
+                report["error"] = "A fixture or reference result changed between repetitions."
+            elif not all(c["passed"] for c in report["checks"]):
                 report["failure_kind"] = "expectation_mismatch"
-                report["error"] = "A fixture or reference result differs from its expectation or repeated result."
+                report["error"] = "A fixture or reference result differs from its expectation."
+            else:
+                report["passed"] = True
             report["qualification"] = "Docker development execution only; the selected Mac VM was not exercised."
             report["publication_ready"] = not local_only and report["passed"] and not report["verification_gaps"]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -428,7 +460,9 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, failure_kind="cleanup_failure", error=str(error))
+                report["cleanup_error"] = str(error)
+                if report["passed"]:
+                    report.update(passed=False, failure_kind="cleanup_failure", error=str(error))
         try:
             if report["source_sha256"] and author.digest(author.source_files(folder)) != report["source_sha256"]:
                 report.update(passed=False, failure_kind="source_changed", error="Source changed during check; rerun.")
