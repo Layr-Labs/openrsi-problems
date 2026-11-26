@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 import check_contract
 import problem
@@ -45,7 +46,7 @@ class Verification:
     def __init__(self, directory):
         self.directory = directory
         self.env = dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
-                        BUILDX_NO_DEFAULT_ATTESTATIONS="1")
+                        OPENRSI_VERIFY_IMAGE_SCOPE=uuid.uuid4().hex)
         self.evidence = {"version": 1, "passed": False, "commands": [], "checks": {},
                          "skips": {}, "faults": {}, "counts": {"fixtures": 0, "grades": 0}}
 
@@ -115,6 +116,7 @@ class Verification:
             "ecdsa_evaluator": "62ae3d00d1e01d7bc640b5163cfea8dabffd8392",
         }
         self.evidence["host"] = {"os": platform.system(), "architecture": arch, "docker": runtime}
+        self.evidence["docker_image_scope"] = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
         (scratch / "probe").write_text("ok")
         for target in dict.fromkeys((arch, "arm64")):
             self.must_run(
@@ -215,7 +217,7 @@ class Verification:
                           '__import__("time").monotonic_ns() // 1000 if correct else 0'))
         report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
         grades = grade_rows(report).get("correct", [])
-        self.proof("grade-drift", report["failure_kind"] == "expectation_mismatch"
+        self.proof("grade-drift", report["failure_kind"] == "repeatability_mismatch"
                    and not report["repeatability"]["passed"] and len(grades) == 2
                    and all(row["status"] == "evaluated" for row in grades)
                    and grades[0]["score"] != grades[1]["score"],

@@ -125,6 +125,17 @@ class LocalSourceTests(unittest.TestCase):
             self.assertEqual(report["runtime"][f"{name}_image"], guest)
             self.assertEqual(report["runtime"][f"loaded_{name}_image"], daemon)
 
+    def test_repeat_score_drift_has_its_own_failure(self):
+        first = {"status": "evaluated", "score": 5}
+        second = {"status": "evaluated", "score": 6}
+        rejected = {"status": "invalid"}
+        scores = [first, second, *([rejected] * 6), first, first]
+        with self.fake_operations(), patch.object(checker, "score", side_effect=scores):
+            report = checker.check(author, self.source, self.output, runtime="docker", local_only=True)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["failure_kind"], "repeatability_mismatch")
+        self.assertEqual([c["name"] for c in report["checks"] if not c["passed"]], ["valid"])
+
     def test_registered_source_runs_before_checks_or_publication(self):
         with self.fake_operations(), patch.object(checker, "score", return_value={"status": "evaluated", "score": 0}):
             report = draft.run(author, self.source, None, self.output,

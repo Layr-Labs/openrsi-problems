@@ -50,10 +50,12 @@ def main():
                     candidate.mkdir()
                     (candidate / "mod.rs").write_text(circuit)
                     result = problem_check.score(problem, engine, image, policy, candidate, scratch / (label + "-run"), env)
-                    log = sorted(engine.logs.glob("*-scorer.log"))[-1].read_text()
+                    logs = sorted(engine.logs.glob("*-scorer.log"))
+                    error = f"{label} did not reach the scorer's first comparison. See {engine.logs}."
+                    require(result.get("reason") == "trusted_evaluator_rejected" and logs, error)
+                    log = logs[-1].read_text()
                     point, shots = FIRST_CASE.search(log), SHOTS.search(log)
-                    require(result.get("reason") == "trusted_evaluator_rejected" and point and shots,
-                            f"{label} did not reach the scorer's first comparison. See {engine.logs}.")
+                    require(point and shots, error)
                     cases.append({"candidate": label, "first_expected_point": point.groups(),
                                   "shots": int(shots[1]), "result": result})
             require(cases[0]["first_expected_point"] == cases[1]["first_expected_point"]
