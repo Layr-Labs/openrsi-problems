@@ -4,9 +4,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -157,6 +159,25 @@ class DockerChecks:
         finally:
             if name:
                 self.author.docker("rm", "-f", name)
+
+    def load(self, archive, image):
+        ids = {image}
+        with tarfile.open(archive, "r:gz") as stream:
+            try:
+                entry = stream.getmember("index.json")
+            except KeyError:
+                pass
+            else:
+                if not entry.isfile() or entry.size > MIB:
+                    raise ValueError("Invalid Docker export index.")
+                index = json.load(stream.extractfile(entry))
+                ids.update(item["digest"] for item in index["manifests"]
+                           if re.fullmatch(r"sha256:[0-9a-f]{64}", item["digest"]))
+        loaded = self.author.docker("load", "-i", str(archive), timeout=600)
+        match = re.search(r"^Loaded image ID: (sha256:[0-9a-f]{64})$", loaded, re.M)
+        if not match or match[1] not in ids:
+            raise ValueError("Docker loaded an unexpected image identity.")
+        return match[1]
 
     def close(self):
         for tag in self.tags:
@@ -347,17 +368,16 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                 # Publication checks still test the exact exported payload.
                 package = stage / "package"
                 manifest = delivery.extract(output, package, author)
-                author.docker("load", "-i", str(package / "evaluator.tar.gz"), timeout=600)
-                author.docker("image", "inspect", manifest["evaluator"]["image"])
-                author.docker("load", "-i", str(output / "reference.tar.gz"), timeout=600)
-                reference_image = delivery.exported_image_id(output / "reference.tar.gz")
+                evaluator = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
+                reference_image = engine.load(output / "reference.tar.gz",
+                                              delivery.exported_image_id(output / "reference.tar.gz"))
                 report["payload_sha256"] = manifest["archive"]["sha256"]
                 shutil.rmtree(snapshot / "content")
                 (snapshot / "content").mkdir()
                 for name in ("problem", "workspace"):
                     if (package / name).is_dir():
                         shutil.copytree(package / name, snapshot / "content" / name)
-            report["runtime"]["evaluator_image"] = manifest["evaluator"]["image"]
+            report["runtime"]["evaluator_image"] = evaluator
             report["runtime"]["reference_image"] = reference_image
             missing = stage / ("absent-" + uuid.uuid4().hex)
             cases = checks["tests"] + [{"name": "missing-candidate", "candidate": missing, "expected": {"status": "invalid"}}]
@@ -376,7 +396,7 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                         candidate, _, _ = author.reference_candidate(ReferenceEngine(), snapshot, definition, reference, trial)
                     else:
                         candidate = snapshot / case["candidate"]
-                    attempts.append(score(author, engine, manifest["evaluator"]["image"], definition["evaluator"],
+                    attempts.append(score(author, engine, evaluator, definition["evaluator"],
                                           candidate, trial / "evaluate", env))
                 passed = attempts[0] == attempts[1] and all(attempts[0].get(k) == v for k, v in case["expected"].items())
                 report["checks"].append({"name": case["name"], "passed": passed, "attempts": attempts})

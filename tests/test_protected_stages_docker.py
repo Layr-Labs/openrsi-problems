@@ -26,8 +26,9 @@ class DockerFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "package"
             manifest = delivery.extract(Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]), package, author)
-            author.docker("load", "-i", str(package / "evaluator.tar.gz"), timeout=600)
-            cls.image = manifest["evaluator"]["image"]
+            engine = checker.DockerChecks(author, contract.environment(ROOT / "examples/protected-stages", author),
+                                          Path(temporary))
+            cls.image = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
