@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {"name": "d11-roots", "candidate": "tests/d11-roots", "expected": {"status": "evaluated", "score": 648}},
+    {"name": "sqrt-two", "candidate": "tests/sqrt-two", "expected": {"status": "evaluated", "score": 865}},
+    {"name": "angle-boundary", "candidate": "tests/angle-boundary", "expected": {"status": "evaluated", "score": 866}},
+    {"name": "rounded-valid", "candidate": "tests/rounded-valid", "expected": {"status": "evaluated", "score": 866}},
+    {"name": "rounded-violation", "candidate": "tests/rounded-violation", "expected": {"status": "invalid"}},
+    {"name": "unequal-norms", "candidate": "tests/unequal-norms", "expected": {"status": "invalid"}},
+    {"name": "zero-vector", "candidate": "tests/zero-vector", "expected": {"status": "invalid"}},
+    {"name": "duplicate-point", "candidate": "tests/duplicate-point", "expected": {"status": "invalid"}},
+    {"name": "wrong-dimension", "candidate": "tests/wrong-dimension", "expected": {"status": "invalid"}},
+    {"name": "too-many-points", "candidate": "tests/too-many-points", "expected": {"status": "invalid"}},
+    {"name": "boolean-coordinate", "candidate": "tests/boolean-coordinate", "expected": {"status": "invalid"}},
+    {"name": "boolean-coefficient", "candidate": "tests/boolean-coefficient", "expected": {"status": "invalid"}},
+    {"name": "float-coordinate", "candidate": "tests/float-coordinate", "expected": {"status": "invalid"}},
+    {"name": "coordinate-over-cap", "candidate": "tests/coordinate-over-cap", "expected": {"status": "invalid"}},
+    {"name": "coefficient-over-cap", "candidate": "tests/coefficient-over-cap", "expected": {"status": "invalid"}},
+    {"name": "string-coordinate", "candidate": "tests/string-coordinate", "expected": {"status": "invalid"}},
+    {"name": "wrong-coefficient-count", "candidate": "tests/wrong-coefficient-count", "expected": {"status": "invalid"}},
+    {"name": "empty-points", "candidate": "tests/empty-points", "expected": {"status": "invalid"}},
+    {"name": "nan-token", "candidate": "tests/nan-token", "expected": {"status": "invalid"}},
+    {"name": "infinity-token", "candidate": "tests/infinity-token", "expected": {"status": "invalid"}},
+    {"name": "negative-infinity-token", "candidate": "tests/negative-infinity-token", "expected": {"status": "invalid"}},
+    {"name": "extra-key", "candidate": "tests/extra-key", "expected": {"status": "invalid"}},
+    {"name": "missing-key", "candidate": "tests/missing-key", "expected": {"status": "invalid"}},
+    {"name": "duplicate-key", "candidate": "tests/duplicate-key", "expected": {"status": "invalid"}},
+    {"name": "malformed-json", "candidate": "tests/malformed-json", "expected": {"status": "invalid"}}
+  ],
+  "reference": {"path": "reference", "expected": {"status": "evaluated", "score": 648}}
+}

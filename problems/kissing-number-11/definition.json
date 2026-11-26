@@ -1,0 +1,17 @@
+{
+  "id": "kissing-number-11",
+  "release": "v1",
+  "title": "Kissing number in 11 dimensions",
+  "description": "Find as many points as possible on a sphere in eleven dimensions, with at least sixty degrees between every pair.",
+  "evaluator": {
+    "candidate_path": "answer",
+    "build": [
+      "python",
+      "/opt/problem/build.py"
+    ],
+    "score": [
+      "python",
+      "/opt/problem/score.py"
+    ]
+  }
+}
