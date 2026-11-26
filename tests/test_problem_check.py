@@ -433,6 +433,7 @@ class CheckTests(unittest.TestCase):
         answer = scratch / "workspace" / "answer"
         answer.mkdir(parents=True)
         (answer / "result").write_text("candidate")
+        answer.parent.chmod(0o555)
         (scratch / "link").symlink_to(self.source, target_is_directory=True)
         lstat = Path.lstat
 
@@ -457,6 +458,7 @@ class CheckTests(unittest.TestCase):
         docker.assert_called_once_with("rm", "reclaim", timeout=15)
         copy.assert_called_once()
         self.assertEqual(copy.call_args.args[0], ["docker", "cp", "-a", "-", "reclaim:/cleanup/workspace"])
+        self.assertEqual(copy.call_args.kwargs["stderr"], subprocess.PIPE)
         with tarfile.open(fileobj=io.BytesIO(copy.call_args.kwargs["input"])) as archive:
             member, = archive.getmembers()
         self.assertEqual((member.name, member.uid, member.gid, member.mode),
@@ -464,6 +466,67 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(member.isdir())
         self.assertFalse(scratch.exists())
         self.assertTrue(self.source.is_dir())
+        self.assertIn("Reclaiming scratch", (engine.logs / "001-scratch-reclaim.log").read_text())
+
+    def test_scratch_reclaim_reports_docker_stderr(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        scratch = self.root / "scratch"
+        child = scratch / "owned-by-container"
+        child.mkdir(parents=True)
+        failure = subprocess.CalledProcessError(1, ["docker", "cp"], stderr=b"daemon rejected copy")
+        info = SimpleNamespace(st_uid=os.getuid() + 1, st_mode=child.stat().st_mode)
+        with (patch.object(Path, "lstat", return_value=info),
+              patch.object(engine, "create", return_value="reclaim"),
+              patch.object(author, "docker", side_effect=ValueError("helper removal failed")),
+              patch.object(checker.subprocess, "run", side_effect=failure)):
+            with self.assertRaisesRegex(ValueError, "daemon rejected copy"):
+                engine.reclaim_scratch(scratch)
+        self.assertIn("helper removal failed", (engine.logs / "002-cleanup.log").read_text())
+
+    def test_scratch_cleanup_keeps_primary_error_when_reclaim_fails(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.scratch_image = "stage-image"
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(engine, "reclaim_scratch", side_effect=ValueError("reclaim failed"))):
+            temporary.return_value.name = str(self.root)
+            temporary.return_value.cleanup.side_effect = PermissionError("container owns answer")
+            with self.assertRaisesRegex(ValueError, "^evaluation failed$"):
+                with checker.docker_scratch("test-", lambda: engine):
+                    raise ValueError("evaluation failed")
+        self.assertIn("reclaim failed", (engine.logs / "001-cleanup.log").read_text())
+
+    def test_verify_keeps_primary_error_when_scratch_cleanup_fails(self):
+        from verify import problems
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", side_effect=problems.VerificationError("check failed")),
+              patch.object(problems.tempfile, "TemporaryDirectory") as temporary):
+            temporary.return_value.name = str(self.root / "scratch")
+            failure = PermissionError("scratch cleanup failed")
+            temporary.return_value.__exit__.side_effect = failure
+            temporary.return_value.cleanup.side_effect = failure
+            self.assertEqual(problems.main(), 1)
+        evidence = json.loads((self.root / ".verify/evidence.json").read_text())
+        self.assertEqual(evidence["error"], "check failed")
+        self.assertEqual(evidence["cleanup_error"], "scratch cleanup failed")
+
+    def test_scratch_reclaim_chmods_host_directories_without_docker(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        scratch = self.root / "scratch"
+        workspace = scratch / "workspace"
+        workspace.mkdir(parents=True)
+        workspace.chmod(0o555)
+        with (patch.object(engine, "create") as create,
+              patch.object(author, "docker") as docker,
+              patch.object(checker.subprocess, "run") as docker_copy):
+            engine.reclaim_scratch(scratch)
+        create.assert_not_called()
+        docker.assert_not_called()
+        docker_copy.assert_not_called()
+        self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
 
     def test_target_architecture_is_for_local_docker_checks_only(self):
         with patch.object(checker, "docker_runtime", side_effect=ValueError("stop")) as runtime:

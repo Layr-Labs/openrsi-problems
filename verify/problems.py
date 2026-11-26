@@ -318,12 +318,22 @@ def main():
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
     try:
         verify.clean_tree("start")
-        with tempfile.TemporaryDirectory(prefix="scratch-", dir=directory) as temporary:
-            scratch = Path(temporary)
+        temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
+        try:
+            scratch = Path(temporary.name)
             verify.scratch = scratch
             arch = verify.doctor(scratch)
             if not options.doctor:
                 verify.drive(scratch, arch, options.prove)
+        finally:
+            primary_error = sys.exception()
+            try:
+                temporary.cleanup()
+            except OSError as error:
+                if primary_error is None:
+                    raise
+                verify.evidence["cleanup_error"] = str(error)
+                print(f"Scratch cleanup failed: {error}", file=sys.stderr)
         verify.clean_tree("end")
         if not options.doctor:
             verify.discard_archives()
