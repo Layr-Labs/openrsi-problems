@@ -36,11 +36,11 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(generic["dependencies"])
         self.assertEqual(generic["limits"]["candidate"]["memory_mib"], 512)
 
-    def image_archive(self, entries):
+    def image_archive(self, entries, *, extra=()):
         archive = self.root / "image.tar.gz"
         with tarfile.open(archive, "w:gz") as stream:
-            for name, raw in entries.items():
-                entry = tarfile.TarInfo(name)
+            for name, raw in [*entries.items(), *extra]:
+                entry = tarfile.TarInfo(name) if isinstance(name, str) else name
                 entry.size = len(raw)
                 stream.addfile(entry, io.BytesIO(raw))
         return archive
@@ -54,7 +54,7 @@ class CheckTests(unittest.TestCase):
         return archive, daemon_id
 
     def docker_export(self, *, fake_attestation_platform=None, top_referrer=False, extra_image=False,
-                      depth=1, image_annotations=None, manifest_fields=None):
+                      depth=1, image_annotations=None, manifest_fields=None, attestation_config=None):
         entries = {}
         config_type = "application/vnd.oci.image.config.v1+json"
         manifest_type = "application/vnd.oci.image.manifest.v1+json"
@@ -68,8 +68,8 @@ class CheckTests(unittest.TestCase):
             entries[f"blobs/sha256/{digest}"] = raw
             return {"mediaType": media_type, "digest": f"sha256:{digest}", "size": len(raw)}
 
-        def manifest(target):
-            config = blob(target, config_type)
+        def manifest(target, config_fields=None):
+            config = blob({**target, **(config_fields or {})}, config_type)
             value = {"schemaVersion": 2, "mediaType": manifest_type, "config": config, "layers": []}
             if target == platform:
                 value.update(manifest_fields or {})
@@ -77,7 +77,7 @@ class CheckTests(unittest.TestCase):
             return config["digest"], {**descriptor, "platform": target}
 
         config, image = manifest(platform)
-        _, attestation = manifest(unknown)
+        _, attestation = manifest(unknown, attestation_config)
         attestation["annotations"] = {
             "vnd.docker.reference.type": "attestation-manifest",
             "vnd.docker.reference.digest": image["digest"],
@@ -107,6 +107,68 @@ class CheckTests(unittest.TestCase):
             [{"Config": "blobs/" + config.replace(":", "/"), "RepoTags": None, "Layers": []}]
         ).encode()
         return entries, config, ids
+
+    def test_canonical_docker_export_reads_metadata_without_member_lookup(self):
+        entries, config, ids = self.docker_export(top_referrer=True)
+        directory = tarfile.TarInfo("blobs/")
+        directory.type = tarfile.DIRTYPE
+        entries["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
+        archive = self.image_archive(entries, extra=[(directory, b"")])
+        with patch.object(tarfile.TarFile, "getmember", side_effect=AssertionError("random access")):
+            self.assertEqual(delivery.exported_image_id(archive), config)
+            self.assertEqual(delivery.exported_image_load_ids(archive, config), ids)
+
+    def assert_export_member_rejected(self, archive, config, message):
+        for reader, args in ((delivery.exported_image_id, (archive,)),
+                             (delivery.exported_image_load_ids, (archive, config))):
+            with self.subTest(reader=reader.__name__), self.assertRaisesRegex(ValueError, message):
+                reader(*args)
+
+    def test_export_rejects_dot_prefixed_oci_members(self):
+        entries, config, _ = self.docker_export()
+        entries["./index.json"] = entries.pop("index.json")
+        entries["./oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
+        self.assert_export_member_rejected(self.image_archive(entries), config, "Unsupported Docker export member")
+
+    def test_export_rejects_duplicate_index(self):
+        entries, config, _ = self.docker_export()
+        archive = self.image_archive(entries, extra=[("index.json", entries["index.json"])])
+        self.assert_export_member_rejected(archive, config, "Duplicate Docker export member")
+
+    def test_export_rejects_unsupported_member_types(self):
+        entries, config, _ = self.docker_export()
+        for member_type in (tarfile.SYMTYPE, tarfile.CONTTYPE, tarfile.XHDTYPE):
+            entry = tarfile.TarInfo("unexpected")
+            entry.type = member_type
+            with self.subTest(member_type=member_type):
+                archive = self.image_archive({}, extra=[(entry, b""), *entries.items()])
+                self.assert_export_member_rejected(archive, config, "Unsupported Docker export member")
+
+    def test_export_rejects_parent_segments(self):
+        entries, config, _ = self.docker_export()
+        entries["blobs/../extra"] = b""
+        self.assert_export_member_rejected(self.image_archive(entries), config, "Unsupported Docker export member")
+
+    def test_export_requires_index_for_oci_layout(self):
+        entries, config, _ = self.docker_export()
+        entries.pop("index.json")
+        entries["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
+        self.assert_export_member_rejected(self.image_archive(entries), config, "OCI layout is missing index.json")
+
+    def test_load_rejects_an_index_with_too_many_descriptors(self):
+        entries, config, _ = self.docker_export(top_referrer=True)
+        index = json.loads(entries["index.json"])
+        image, referrer = index["manifests"]
+        index["manifests"] = [image] + [referrer] * 64
+        entries["index.json"] = json.dumps(index).encode()
+        with self.assertRaisesRegex(ValueError, "Too many descriptors in Docker export index"):
+            delivery.exported_image_load_ids(self.image_archive(entries), config)
+
+    def test_load_rejects_case_variants_in_attestation_config(self):
+        for key in ("OS", "Architecture", "VARIANT"):
+            entries, config, _ = self.docker_export(attestation_config={key: "runnable"})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Invalid Docker export attestation platform"):
+                delivery.exported_image_load_ids(self.image_archive(entries), config)
 
     def test_load_accepts_nested_docker_export_with_attestation(self):
         entries, config, ids = self.docker_export()

@@ -1,11 +1,12 @@
 """Immutable payload preparation and publication; signatures stay outside the payload."""
 import base64
+from contextlib import contextmanager
 import gzip
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
@@ -20,10 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "tools/problem-publisher"
 MAX_PACKAGE = 2 * 1024**3
 MAX_IMAGE_EXPORT = 32 * 1024**3
+MAX_INDEX_DESCRIPTORS = 64
 OCI_DOCUMENT_KEYS = {"schemaVersion", "mediaType", "artifactType", "annotations", "subject"}
 OCI_DESCRIPTOR_KEYS = {"mediaType", "digest", "size", "urls", "annotations", "data", "platform", "artifactType"}
 OCI_PLATFORM_KEYS = {"architecture", "os", "os.version", "os.features", "variant"}
 DOCKER_MANIFEST_KEYS = {"Config", "RepoTags", "Layers", "Parent", "LayerSources"}
+DOCKER_METADATA_BLOB = re.compile(r"(?:blobs/sha256/[0-9a-f]{64}|[0-9a-f]{64}\.json)")
 
 
 def file_hash(path):
@@ -44,25 +47,79 @@ def package_api():
     return problem_package
 
 
+class DockerExportMember(tarfile.TarInfo):
+    @classmethod
+    def fromtarfile(cls, archive):
+        header = archive.fileobj.read(tarfile.BLOCKSIZE)
+        member = cls.frombuf(header, archive.encoding, archive.errors)
+        # Extension headers are hidden by tarfile, and one trailing slash marks a directory.
+        if (member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE)
+                or (member.isdir() and header[:100].split(b"\0", 1)[0].endswith(b"//"))):
+            raise ValueError("Unsupported Docker export member.")
+        member.offset = archive.fileobj.tell() - tarfile.BLOCKSIZE
+        return member._proc_member(archive)
+
+
+@contextmanager
+def docker_export_metadata(path):
+    seen = set()
+    metadata = {}
+    with tempfile.SpooledTemporaryFile(max_size=MIB) as cache:
+        with gzip.open(path, "rb") as source, tarfile.open(fileobj=source, mode="r|", tarinfo=DockerExportMember) as archive:
+            for member in archive:
+                name = member.name
+                if (name.startswith("/") or name == "." or ".." in name.split("/")
+                        or name != posixpath.normpath(name) or member.size < 0):
+                    raise ValueError("Unsupported Docker export member.")
+                if name in seen:
+                    raise ValueError("Duplicate Docker export member.")
+                seen.add(name)
+                if name in {"oci-layout", "index.json", "manifest.json"} and member.isdir():
+                    raise ValueError("Invalid Docker export metadata.")
+                if name in {"index.json", "manifest.json"} or DOCKER_METADATA_BLOB.fullmatch(name):
+                    metadata[name] = None
+                    if not member.isdir() and member.size <= MIB:
+                        with archive.extractfile(member) as content:
+                            raw = content.read()
+                        metadata[name] = (cache.tell(), len(raw))
+                        cache.write(raw)
+        if "oci-layout" in seen and "index.json" not in seen:
+            raise ValueError("Docker export OCI layout is missing index.json.")
+
+        def read(name):
+            location = metadata[name]
+            if location is None:
+                raise ValueError("Invalid Docker export metadata.")
+            offset, size = location
+            cache.seek(offset)
+            return cache.read(size)
+
+        yield read
+
+
 def exported_image_id(path):
-    # This helper handles both Docker classic and containerd image stores.
-    spec = importlib.util.spec_from_file_location("pinned_publisher", UPSTREAM / "publisher/publish.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(UPSTREAM / "shared"))
-    spec.loader.exec_module(module)
-    return module.exported_image_id(path)
+    """Use the saved config digest for both Docker image stores."""
+    package = package_api()
+    with docker_export_metadata(path) as read:
+        manifests = package.strict_json(read("manifest.json"))
+        if not isinstance(manifests, list) or len(manifests) != 1:
+            raise ValueError("Export exactly one Linux arm64 evaluator image.")
+        name = manifests[0]["Config"]
+        package.safe_name(name)
+        raw = read(name)
+        digest = hashlib.sha256(raw).hexdigest()
+        if name not in (digest + ".json", "blobs/sha256/" + digest):
+            raise ValueError("Docker config name does not match its digest.")
+        config = package.strict_json(raw)
+        if config.get("os") != "linux" or config.get("architecture") != "arm64":
+            raise ValueError("Exported evaluator must be a Linux arm64 image.")
+        return "sha256:" + digest
 
 
 def exported_image_load_ids(path, config_digest):
     """Resolve the single runnable OCI image without trusting Docker's output."""
     strict_json = package_api().strict_json
-    with tarfile.open(path, "r:gz") as archive:
-        def read(entry):
-            if not entry.isfile() or entry.size > MIB:
-                raise ValueError("Invalid Docker export metadata.")
-            with archive.extractfile(entry) as source:
-                return source.read()
-
+    with docker_export_metadata(path) as read:
         def object_value(raw):
             value = strict_json(raw)
             if not isinstance(value, dict):
@@ -102,7 +159,7 @@ def exported_image_load_ids(path, config_digest):
         def blob(digest):
             if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise ValueError("Invalid Docker export descriptor digest.")
-            raw = read(archive.getmember("blobs/sha256/" + digest.removeprefix("sha256:")))
+            raw = read("blobs/sha256/" + digest.removeprefix("sha256:"))
             if "sha256:" + hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError("Docker export descriptor does not match its digest.")
             return object_value(raw)
@@ -112,6 +169,8 @@ def exported_image_load_ids(path, config_digest):
             manifests = index.get("manifests")
             if depth >= 8 or not isinstance(manifests, list):
                 raise ValueError("Invalid Docker export index.")
+            if len(manifests) > MAX_INDEX_DESCRIPTORS:
+                raise ValueError("Too many descriptors in Docker export index.")
             images, attestations = [], []
             for descriptor in manifests:
                 check_descriptor(descriptor)
@@ -144,16 +203,18 @@ def exported_image_load_ids(path, config_digest):
                 if not isinstance(subject, str) or subject not in ids or not isinstance(config, dict):
                     raise ValueError("Invalid Docker export attestation.")
                 metadata = blob(config.get("digest"))
-                if (metadata.get("os"), metadata.get("architecture")) != ("unknown", "unknown"):
+                if ((metadata.get("os"), metadata.get("architecture")) != ("unknown", "unknown")
+                        or any(key.casefold() in {"os", "architecture", "variant"} and key != key.casefold()
+                               for key in metadata)):
                     raise ValueError("Invalid Docker export attestation platform.")
             return ids
 
         try:
-            manifest = archive.getmember("manifest.json")
+            manifest = read("manifest.json")
         except KeyError:
             pass
         else:
-            images = strict_json(read(manifest))
+            images = strict_json(manifest)
             if not isinstance(images, list):
                 raise ValueError("Invalid Docker export metadata.")
             for image in images:
@@ -167,11 +228,11 @@ def exported_image_load_ids(path, config_digest):
                     for descriptor in sources.values():
                         check_descriptor(descriptor)
         try:
-            index = archive.getmember("index.json")
+            index = read("index.json")
         except KeyError:
             return {config_digest}
         try:
-            return resolve(object_value(read(index)))
+            return resolve(object_value(index))
         except KeyError as error:
             raise ValueError("Docker export index refers to a missing blob.") from error
 
