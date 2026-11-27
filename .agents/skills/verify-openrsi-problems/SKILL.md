@@ -26,10 +26,19 @@ make verify
 
 ## Drive
 
-- Run `make verify` after each change. It checks Addition Chain and Echo 42 on native Docker. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
-- The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
-- Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons.
+- Run `make verify` after each change. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
+- Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to catch each seeded fault for its specified reason.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
+
+## Feature map
+
+| Feature | Path through the loop | Expected result |
+| --- | --- | --- |
+| Protected Stages | Prepared Docker delivery and unit suite | The tests exercise the broker using the prepared evaluator. |
+| Addition Chain | Native Docker, plus ARM64 replay on x86-64 Linux | Complete grades agree across runs. Prove mode catches a scored invalid chain. |
+| Echo 42 | Native Docker, rebuilt ARM64 delivery, and replay of the same package | Files and complete grades agree. Evidence records both architectures and any x86-64 comparison skip. Prove mode catches score drift and a grader network call. |
+| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, replay of the same package, and one-CPU native timing | Complete grades agree. Docker checks fixture status and evaluated scores under the shared `checks.json` contract. The problem's unit tests check invalid reasons and measure the fixed-point dot error. The catalog matches the environment and the displayed value matches the native metric. The near-cap record, late violation, dense radical-contact and exact 60-degree contact workloads pass the timing gate. Prove mode catches rounding in both mixed-sign branches, a half-width error band through the dot error test and an invalid fixture, and an evaluation slowed past the same timing gate. |
+| Signed catalog | Sign both checked releases with a disposable key and verify them with the pinned Enchantment reader | The manifest and archive hashes match the checked deliveries. Prove mode catches an edited archive. |
 
 ## Evidence
 
@@ -43,7 +52,10 @@ make verify
 
 ## Gotchas
 
-- The Mac runs ARM64 natively. The Linux job runs AMD64 natively and uses QEMU for the separate ARM64 replay.
+- The Mac runs ARM64 natively and records the x86-64 comparison as skipped. The Linux job compares native x86-64 grades against ARM64 replay under QEMU.
+- The kissing timer records five samples per workload on one native CPU. It requires equal harness and scorer memory limits. The workload builder records comparisons through the first duplicate, and a separate untimed pass records exact checks when the scorer exposes them. Each median must be finite, positive, and under one second. The harness timeout covers all five samples. The scorer timeout applies to each scoring command.
+- The Python 3.11 CI job skips the kissing grader tests. The Python 3.12 CI job and this loop run them.
+- The 868-point timing submissions contain repeated directions. The timer measures native speed only.
 - The catalog replay uses local files and the vendored Enchantment reader. Live HTTPS delivery, installed Mac app behavior and official verifier admission need separate checks.
 - The fixtures qualify the checked problem paths and sampled limits. They do not qualify every problem, prove grader correctness, measure peak host memory or run live App Attest.
 - All inputs are local fixtures. The commands do not use models, production services or operator signing credentials.

@@ -1,5 +1,7 @@
 """Run the model-free Problems verification loop and retain replay evidence."""
 import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -13,11 +15,13 @@ import tempfile
 import time
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / path) for path in ("script", ".")]
 import check_contract
+import display_metadata
 import problem
 import problem_check
 import problem_delivery
+from verify import kissing
 
 ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
@@ -26,6 +30,20 @@ PROTECTED = ROOT / "examples/protected-stages"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
+
+
+@dataclass(frozen=True)
+class ReleaseLeg:
+    source: Path
+    name: str
+    rebuild: bool = False
+    display_required: bool = False
+
+
+RELEASES = (
+    ReleaseLeg(ECHO, "echo", rebuild=True),
+    ReleaseLeg(kissing.SOURCE, kissing.SOURCE.name, display_required=True),
+)
 
 
 class VerificationError(ValueError):
@@ -45,9 +63,21 @@ def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
 
 
+def release_entries():
+    entries = display_metadata.load_catalog(ROOT / "catalog/display-metadata.json")
+    by_source = {}
+    for leg in RELEASES:
+        definition = problem.json_read(leg.source / "definition.json")
+        key = definition["id"], definition["release"]
+        entry = entries.get(key)
+        require(entry is not None or not leg.display_required, f"{key[0]} release is missing its display metadata.")
+        by_source[leg.source] = entry
+    return by_source
+
+
 def fixture_base_image(override):
     bases = set()
-    for source in (ADDITION_CHAIN, ECHO, PROTECTED):
+    for source in (ADDITION_CHAIN, PROTECTED, *(leg.source for leg in RELEASES)):
         _, spec, _ = problem.validate(source)
         env = check_contract.environment(source, problem)
         dependency = env["dependencies"]
@@ -190,27 +220,41 @@ class Verification:
         self.evidence["counts"]["unit_tests"] = int(count[1])
         self.evidence["unit_test_seconds"] = float(count[2])
 
-    def sign_and_read(self, scratch, echo_delivery):
+    def sign_and_read(self, scratch, deliveries):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
         self.must_run("catalog-init", [PYTHON, "script/publish-problem.py", "init", "--key", key,
                                        "--source", source, "--url", "http://127.0.0.1/catalog.json"])
+        releases = {}
         try:
-            signed = json.loads(self.must_run("catalog-sign", [
-                PYTHON, "script/publish-problem.py", "release-prepared", "--key", key,
-                "--store", store, "--delivery", echo_delivery, "--problem", ECHO]))
+            for folder, delivery in deliveries.items():
+                signed = json.loads(self.must_run(f"catalog-sign-{folder.name}", [
+                    PYTHON, "script/publish-problem.py", "release-prepared", "--key", key,
+                    "--store", store, "--delivery", delivery, "--problem", folder]))
+                archive = store / f"{signed['package_sha256']}.tar"
+                require(problem_delivery.file_hash(archive) == problem_delivery.file_hash(delivery / "package.tar")
+                        and signed["problem_sha256"] == problem_delivery.file_hash(delivery / "manifest.json"),
+                        f"{folder.name}: the signed manifest or archive differs from the checked delivery.")
+                releases[folder.name] = signed
         finally:
             key.unlink(missing_ok=True)
         args = [PYTHON, "script/publish-problem.py", "verify", "--source", source]
         read = json.loads(self.must_run("catalog-verify", [*args, "--store", store]))
-        require(read == {"verified_packages": 1}, "The disposable catalog must contain the checked release.")
-        archive = store / f"{signed['package_sha256']}.tar"
-        require(problem_delivery.file_hash(archive) == problem_delivery.file_hash(echo_delivery / "package.tar")
-                and signed["problem_sha256"] == problem_delivery.file_hash(echo_delivery / "manifest.json"),
-                "The signed manifest or published archive differs from the checked delivery.")
+        require(read == {"verified_packages": len(deliveries)}, "The disposable catalog must contain the checked releases.")
         for path in (source, store / "catalog.json"):
             shutil.copyfile(path, self.directory / ("catalog-" + path.name))
-        self.evidence["catalog"] = signed
-        return args, store, archive.name
+        self.evidence["catalog"] = releases
+        first = next(iter(releases.values()))
+        return args, store, f"{first['package_sha256']}.tar"
+
+    def fault_scorer(self, name, source, mutation):
+        folder = self.scratch / name
+        shutil.copytree(source, folder)
+        scorer = folder / "score.py"
+        scorer.rename(folder / "original_score.py")
+        with (folder / "Dockerfile").open("a") as recipe:
+            recipe.write("\nCOPY original_score.py /opt/problem/\n")
+        scorer.write_text(mutation)
+        return folder
 
     def prove(self, scratch, arch, catalog):
         args, store, archive_name = catalog
@@ -224,12 +268,15 @@ class Verification:
         self.proof("tampered-archive", code == 1 and "Problem package digest mismatch." in log,
                    "Pinned consumer rejected the archive digest.")
 
-        source = scratch / "invalid-acceptance"
-        shutil.copytree(ADDITION_CHAIN, source)
-        scorer = source / "score.py"
-        original = scorer.read_text()
-        write = 'Path("/output/result.json").write_text'
-        scorer.write_text(original.replace(write, 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + write))
+        source = self.fault_scorer("invalid-acceptance", ADDITION_CHAIN, """import json
+from pathlib import Path
+from runpy import run_path
+
+run_path("/opt/problem/original_score.py")
+result = Path("/output/result.json")
+if json.loads(result.read_bytes())["status"] == "invalid":
+    result.write_text(json.dumps({"status": "evaluated", "score": 5}))
+""")
         report = self.check("fault-invalid-acceptance", source, target=arch, expected_exit=1)
         cases = {case["name"]: case for case in report["checks"]}
         self.proof("invalid-acceptance", report["failure_kind"] == "expectation_mismatch"
@@ -237,11 +284,18 @@ class Verification:
                    and all(row["status"] == "evaluated" for row in cases["invalid-chain"]["attempts"]),
                    "An invalid candidate scored in both runs.")
 
-        source = scratch / "grade-drift"
-        shutil.copytree(ECHO, source)
-        scorer = source / "score.py"
-        scorer.write_text(scorer.read_text().replace("1 if correct else 0",
-                          '__import__("time").monotonic_ns() // 1000 if correct else 0'))
+        source = self.fault_scorer("grade-drift", ECHO, """import json
+from pathlib import Path
+from runpy import run_path
+from time import monotonic_ns
+
+run_path("/opt/problem/original_score.py")
+result = Path("/output/result.json")
+grade = json.loads(result.read_bytes())
+if grade["score"] == 1:
+    grade["score"] = monotonic_ns() // 1000
+    result.write_text(json.dumps(grade))
+""")
         report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
         grades = grade_rows(report).get("correct", [])
         self.proof("grade-drift", report["failure_kind"] == "repeatability_mismatch"
@@ -252,8 +306,7 @@ class Verification:
 
         source = scratch / "grader-network"
         shutil.copytree(ECHO, source)
-        scorer = source / "score.py"
-        scorer.write_text("""import errno
+        (source / "score.py").write_text("""import errno
 import socket
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -265,7 +318,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         print("Verification probe: scorer has no network route.")
         raise SystemExit(23)
 raise SystemExit(24)
-""" + scorer.read_text())
+""")
         report = self.check("fault-grader-network", source, target=arch, expected_exit=1)
         logs = self.directory / "fault-grader-network/logs"
         probe_message = "Verification probe: scorer has no network route."
@@ -278,26 +331,64 @@ raise SystemExit(24)
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
 
-    def check_rebuilt_echo(self):
-        _, checks, files = problem.validate(ECHO)
-        source = self.scratch / "echo-first-source"
+    def check_rebuilt(self, leg, delivery):
+        _, checks, files = problem.validate(leg.source)
+        source = self.scratch / f"{leg.name}-first-source"
         problem.copy_files(files, source)
-        output = self.directory / "echo-first-build"
-        output.mkdir()
-        engine = problem_check.DockerChecks(problem, check_contract.environment(ECHO, problem), output)
-        engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
-        build = self.evidence["echo_first_build"] = {"logs": self.relative(engine.logs)}
-        print("Running echo-first-build", flush=True)
-        try:
+        build = self.evidence[f"{leg.name}_first_build"] = {}
+        with self.evaluator_engine(f"{leg.name}-first-build", leg.source, build) as engine:
             evaluator = engine.build(source, checks["dockerfile"])
-            archive = self.scratch / "echo-first-image.tar.gz"
+            archive = self.scratch / f"{leg.name}-first-image.tar.gz"
             config = problem_delivery.export_image(evaluator, archive)
-            # Loading registers the attestation, and the build tag keeps it alive for the second export.
             build.update(evaluator_image=config, loaded_evaluator_image=engine.load(archive, config))
-            prepared = self.check("echo-delivery", ECHO)
+            prepared = self.check(delivery.name, leg.source)
             require(config == prepared["runtime"]["evaluator_image"],
-                    "Repeated Echo builds produced different evaluator images.")
-            return prepared
+                    f"Repeated {leg.name} builds produced different evaluator images.")
+        if self.containerd_store:
+            with (tarfile.open(delivery / "package.tar") as package,
+                  tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
+                index = json.load(image.extractfile("index.json"))
+            self.evidence[f"{leg.name}_rebuild_index"] = index
+            require(any("io.containerd.manifest.subject" in descriptor.get("annotations", {})
+                        for descriptor in index["manifests"]),
+                    f"The rebuilt {leg.name} delivery lacks a top-level containerd referrer.")
+        return prepared
+
+    def check_release(self, leg, arch, entry):
+        native = self.check(f"{leg.source.name}-native", leg.source, target=arch)
+        delivery = self.directory / f"{leg.name}-delivery"
+        prepared = self.check_rebuilt(leg, delivery) if leg.rebuild else self.check(delivery.name, leg.source)
+        replay = self.check(f"{leg.name}-replay", leg.source, prepared=delivery)
+        require(prepared["files"] == replay["files"] and grade_rows(prepared) == grade_rows(replay),
+                f"{leg.name} package replay changed the delivery bytes or complete grades.")
+        require(grade_rows(native) == grade_rows(prepared),
+                f"{leg.name} native and package grades differ.")
+
+        if entry is not None:
+            for attempts in grade_rows(prepared).values():
+                for grade in attempts:
+                    display_metadata.check_grade(entry, grade)
+        self.evidence.setdefault("release_architectures", {})[leg.name] = {
+            "native": arch, "delivery": "arm64", "complete_results_equal": True,
+        }
+        if arch != "amd64":
+            self.evidence["skips"][f"{leg.name}-x86-64-comparison"] = (
+                "The native and delivery runs are both ARM64. The x86-64 comparison requires a native Linux x86-64 runner.")
+        return delivery
+
+    @contextmanager
+    def evaluator_engine(self, name, source, evidence, arch=None):
+        output = self.directory / name
+        output.mkdir()
+        env = check_contract.environment(source, problem)
+        if arch:
+            env["requirements"]["architecture"] = arch
+        engine = problem_check.DockerChecks(problem, env, output)
+        engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
+        evidence["logs"] = self.relative(engine.logs)
+        print(f"Running {name}", flush=True)
+        try:
+            yield engine
         finally:
             primary_error = sys.exception()
             try:
@@ -305,10 +396,10 @@ raise SystemExit(24)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 if primary_error is None:
                     raise
-                build["cleanup_error"] = str(error)
-                print(f"Echo build cleanup failed: {error}", file=sys.stderr)
+                evidence["cleanup_error"] = str(error)
+                print(f"{name} cleanup failed: {error}", file=sys.stderr)
 
-    def drive(self, scratch, arch, prove):
+    def drive(self, scratch, arch, prove, entries):
         if arch == "arm64":
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
             self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
@@ -318,27 +409,16 @@ raise SystemExit(24)
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)
         addition = self.check("addition-chain-native", ADDITION_CHAIN, target=arch)
-        echo = self.check("echo.42-native", ECHO, target=arch)
         if arch == "amd64":
             arm_addition = self.check("addition-chain-arm64", ADDITION_CHAIN, target="arm64")
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
-        echo_delivery = self.directory / "echo-delivery"
-        prepared = self.check_rebuilt_echo()
-        if self.containerd_store:
-            with (tarfile.open(echo_delivery / "package.tar") as package,
-                  tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
-                index = json.load(image.extractfile("index.json"))
-            self.evidence["echo_rebuild_index"] = index
-            require(any("io.containerd.manifest.subject" in descriptor.get("annotations", {})
-                        for descriptor in index["manifests"]),
-                    "The rebuilt Echo delivery lacks a top-level containerd referrer.")
-        replayed = self.check("echo-replay", ECHO, prepared=echo_delivery)
-        require(prepared["files"] == replayed["files"] and grade_rows(prepared) == grade_rows(replayed),
-                "Prepared replay changed the delivery bytes or grades.")
-        require(grade_rows(prepared) == grade_rows(echo), "Native and package Echo grades differ.")
-        catalog = self.sign_and_read(scratch, echo_delivery)
+        deliveries = {leg.source: self.check_release(leg, arch, entries[leg.source]) for leg in RELEASES}
+        entry = entries[kissing.SOURCE]
+        kissing.time_grader(self, arch, {machine for machine, target in ARCH.items() if target == arch}, entry, prove)
+        catalog = self.sign_and_read(scratch, deliveries)
         if prove:
             self.prove(scratch, arch, catalog)
+            kissing.prove(self, arch, entry)
 
     def discard_archives(self):
         removed = self.evidence["discarded_archives"] = []
@@ -372,13 +452,14 @@ def main():
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
     try:
         verify.clean_tree("start")
+        entries = release_entries()
         temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
         try:
             scratch = Path(temporary.name)
             verify.scratch = scratch
             arch = verify.doctor(scratch)
             if not options.doctor:
-                verify.drive(scratch, arch, options.prove)
+                verify.drive(scratch, arch, options.prove, entries)
         finally:
             primary_error = sys.exception()
             try:

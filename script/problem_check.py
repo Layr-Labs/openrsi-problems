@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import urllib.request
 import uuid
 
-from check_contract import CAPABILITIES, MIB, canonical, check_dockerfile, compatibility, digest, environment, selected_runtime
+from check_contract import CAPABILITIES, MAX_EXACT_INTEGER, MIB, canonical, check_dockerfile, compatibility, digest, environment, selected_runtime
 import problem_delivery as delivery
 import local_execution
 
@@ -380,7 +380,7 @@ def score(author, engine, image, policy, candidate, stage, env):
         raise ValueError("Invalid evaluator result schema.")
     author.expectation({k: v for k, v in result.items() if k in ("status", "score")})
     if result["status"] == "evaluated":
-        if result["score"] > 2**53 - 1:
+        if result["score"] > MAX_EXACT_INTEGER:
             raise ValueError("Score exceeds the exact integer range supported by the current consumer (2^53-1).")
         if env["score"]["kind"] == "integer" and type(result["score"]) is not int:
             raise ValueError("Evaluator must return an integer score, without float conversion.")

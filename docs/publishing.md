@@ -79,6 +79,32 @@ catalog. Its provenance contains full Git revisions only. Duplicate id/release
 pairs are rejected; change the release identifier for an update. Different bytes
 produce different archive and manifest hashes, which official challenges bind.
 
+## Release display metadata
+
+The source catalog describes how to display the native value for each listed
+release and sets the target used to calculate hit rate. The evaluator
+calculates the stored score, and payouts use that score. Both operate
+independently of display metadata.
+The catalog is a strict JSON object with exactly two keys.
+`schema_version` is the integer 1. `packages` is an array of release entries.
+Duplicate object keys, nonfinite numbers and duplicate pairs of problem and release
+identifiers are rejected. [Display metadata](../catalog/display-metadata.json)
+
+Each release entry has the fields below. Only `target_score` is optional.
+
+- `id` identifies an existing problem directory.
+- `release` matches the release in that directory's definition.
+- `native_value` names the metrics key holding the raw native value.
+- `unit` matches the environment score unit. Use up to 32 characters from ASCII letters, digits, spaces and basic punctuation.
+- `native_direction` is `maximize` for `offset_minus_score`.
+- `decimals` sets the number of decimal places to display, from 0 to 12.
+- `display_rule` contains `operation` and the constants that operation requires. For `offset_minus_score`, subtract the stored score from `offset` to get the native value.
+- `target_score` sets the hit threshold on the stored, lower-is-better score. A stored score at or below the target counts as a hit. Apply the display rule to the target to get its nonnegative native value.
+
+Both `offset` and `target_score` are integers from 0 to 2⁵³ − 1.
+
+The proposed target for the eleven-dimensional kissing problem is 439 points (stored score 429). It is the first count above the 438 contacts of the [Lambda11 lattice](https://www.math.rwth-aachen.de/~Gabriele.Nebe/LATTICES/LAMBDA11.html). The problem owner approves the target with the release.
+
 ## Static delivery and app handoff
 
 Serve only `source.json`, `catalog.json`, and `<64-hex-sha256>.tar` over HTTPS:
