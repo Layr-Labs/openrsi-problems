@@ -292,7 +292,26 @@ raise SystemExit(24)
                    and [case["name"] for case in failures] == ["rounded-violation"]
                    and all(row["status"] == "evaluated" and row["metrics"]["kissing_number"] == 2
                            for row in failures[0]["attempts"]),
-                   "Rounding the angular comparison accepted the near-boundary violation twice.")
+                   "Rounding the distance comparison accepted the near-boundary violation twice.")
+
+        source = scratch / "kissing-per-pair-maximum"
+        shutil.copytree(KISSING, source)
+        scorer = source / "score.py"
+        marker = "        a, b = dot(x, y)\n"
+        original = scorer.read_text()
+        require(original.count(marker) == 1, "The kissing per-pair fault could not locate the distance calculation.")
+        scorer.write_text(original.replace(marker, marker + """        if positive(x_a - y_a, x_b - y_b):
+            max_a, max_b = x_a, x_b
+        else:
+            max_a, max_b = y_a, y_b
+"""))
+        report = self.check("fault-kissing-per-pair-maximum", source, target=arch, expected_exit=1)
+        failures = [case for case in report["checks"] if not case["passed"]]
+        self.proof("kissing-per-pair-maximum", report["failure_kind"] == "expectation_mismatch"
+                   and report["repeatability"]["passed"]
+                   and [case["name"] for case in failures] == ["global-distance"]
+                   and all(row["status"] == "evaluated" for row in failures[0]["attempts"]),
+                   "Using only the two endpoints' norms accepted the global distance violation twice.")
 
     def proof(self, name, detected, reason):
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}

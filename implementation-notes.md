@@ -11,3 +11,6 @@
 - The rounded violation adds the same tiny coordinate to two points already at the angle limit. The excess is its positive square, which float64 loses. The companion valid fixture flips that coordinate's sign in one point.
 - A published 604-point packing is far smaller than the 868-point input limit. The timed workload forces every comparison on 868 dense, equal-norm points at the cap. The scoring code normally stops at the first angular violation.
 - The signed catalog holds the exact Echo and kissing deliveries. The release-specific display rule lives in the source catalog.
+- The unpublished kissing release now checks every distance against the global maximum squared norm. The per-pair regression fixture has a third point with an irrational squared norm and a larger magnitude than either endpoint.
+- The coefficient cap of 2⁷⁹ covers both AlphaEvolve witnesses and lets all 868 rows of maximal signed integer pairs fit in 512 KiB as compact JSON. The full scan uses dense unequal-norm points near that cap.
+- The newer 594-point fixture contains the coordinates under the notebook's CC BY 4.0 terms and retains the source attribution. The 593-point notebook is a separate release and was checked in memory.
