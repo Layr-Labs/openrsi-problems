@@ -320,6 +320,9 @@ class KissingNumberTests(unittest.TestCase):
         pairs = [[
             [1856134, 1689529, 1204902, 1239379, 1356961, 1053124, 1888963, 1090310, 1847598, 1765361, 1864861],
             [1776356, 1811415, 1005255, 1671604, 1614478, 1170037, 1698215, 1263988, 1544760, 1229033, 1413500],
+        ], [
+            [2, 1, 3, 2, 3, 2, 2, 3, 1, 2, 2],
+            [1, 3, 1, 2, 2, 2, 2, 2, 3, 2, 3],
         ]]
         for name in ("angle-boundary", "half-band-violation", "root-scale-violation"):
             pairs.append(json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"])
