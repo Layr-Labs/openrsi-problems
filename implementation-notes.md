@@ -10,8 +10,10 @@
 - Kissing number v1 caps each integer coefficient at 2⁷⁹ and the file at 512 KiB. The stored score is 868 minus the number of points.
 - The grader checks the exact angle limit on every pair of nonzero points. Dividing a point by the positive greatest common divisor of its coefficients preserves its direction and shrinks the products.
 - Near-boundary fixtures cover both mixed-sign branches of the exact comparison. Floating-point rounding reverses an acceptance and a rejection in each branch.
-- The bundled 594-point AlphaEvolve record retains its source attribution. The separately published 593-point result was checked in memory during authoring.
-- The timer drives candidate preparation and scoring through the evaluator commands. It scales the 594-point record near the coefficient cap and extends it to 868 points with different positive multiples of the last direction. In pair order the final original direction meets its first repeat only after all earlier points have been compared.
+- The bundled 594-point AlphaEvolve record retains its source attribution.
+- The timer multiplies primitive integer points by positive radical scalars with consecutive coefficients. The multipliers preserve directions and leave near-cap coefficients after greatest common divisor normalization.
+- The 868-point workloads repeat the direction with the most exact contacts. One keeps the full record before the repeats to exercise a late rejection. The other keeps the contact neighbours to concentrate exact radical-pair tests.
+- The Python 3.11 CI job skips the kissing grader tests. The Python 3.12 CI job and the Docker verification loop run them.
 - The signed catalog holds the exact Echo and kissing deliveries. The display rule stays in the source catalog. The loop checks the displayed count against each evaluated delivery grade, including the reference.
 
 ## Kissing grader timing
@@ -19,4 +21,5 @@
 - The grader scales each nonzero point to a fixed-point unit vector using integer arithmetic. Pairs whose dot products reach the error band use the existing exact angle check.
 - Let `C` be the coefficient cap, `S` the unit scale, and `E` the dimension times `C`. A nonzero coordinate has magnitude greater than `1/(3C)` because its product with its conjugate is a nonzero integer. The scaled coordinate approximation has vector error at most `E`. The root scale therefore makes the floor norm greater than `(2E + 1)S`. The triangle inequality bounds normalization error by `(2E + 1)` divided by the floor norm. Flooring adds at most the square root of the dimension divided by `S`.
 - Each fixed-point unit vector differs from its exact scaled unit vector by at most `UNIT_ERROR` in Euclidean norm. By Cauchy–Schwarz, the integer dot product differs from the exact scaled dot product by at most `2 * UNIT_SCALE * UNIT_ERROR + UNIT_ERROR**2`. The grader decides directly only when the entire interval lies on one side of the angle limit.
-- The verification gate uses five samples on one native CPU and a median under one second. The 0.35-second ARM64 target applies to this optimization run.
+- The verification gate uses five samples on one native CPU and a median under one second. The timer applies the scorer timeout to each scoring command and uses the harness timeout for the full batch.
+- The quarter-band fault must accept the narrow-band violation and reject the 594-point record on both attempts. The odd-parity Pell fixture catches a root approximation that reverses a tiny positive coordinate.

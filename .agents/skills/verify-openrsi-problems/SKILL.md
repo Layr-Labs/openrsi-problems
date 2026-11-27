@@ -37,7 +37,7 @@ make verify
 | Protected Stages | Prepared Docker delivery and unit suite | The tests exercise the broker using the prepared evaluator. |
 | Addition Chain | Native Docker, plus ARM64 replay on x86-64 Linux | Complete grades agree across runs. Prove mode catches a scored invalid chain. |
 | Echo 42 | Native Docker, rebuilt ARM64 delivery, and replay of the same package | Files and complete grades agree. Prove mode catches score drift and a grader network call. |
-| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, replay of the same package, and one-CPU native timing | Complete grades agree. The exact angle check accepts the 594-point AlphaEvolve fixture, invalid inputs fail for the expected reasons, and delivery metrics match the display rule. The scaled record and the late violation pass the timing gate. Prove mode catches rounding in both mixed-sign branches, a missing fixed-point error band, and an evaluator slowed past the gate. |
+| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, replay of the same package, and one-CPU native timing | Complete grades agree. The exact angle check accepts the 594-point AlphaEvolve fixture, invalid inputs fail for the expected reasons, and delivery metrics match the catalog's native value and display rule. The near-cap record, late violation and dense radical-contact workloads pass the timing gate. Prove mode catches rounding in both mixed-sign branches, a quarter-width error band and an evaluation slowed past the gate. |
 | Signed catalog | Sign both checked releases with a disposable key and verify them with the pinned Enchantment reader | The manifest and archive hashes match the checked deliveries. Prove mode catches an edited archive. |
 
 ## Evidence
@@ -53,7 +53,9 @@ make verify
 ## Gotchas
 
 - The Mac runs ARM64 natively and records the x86-64 comparison as skipped. The Linux job compares native x86-64 grades against ARM64 replay under QEMU.
-- The kissing timer records five runs of evaluation per workload on one native CPU. It runs the real preparation and scoring commands on the 594-point record scaled near the cap and on 868 points with a late repeated direction. Each median must stay under one second. These runs do not establish an 868-point packing or measure emulated speed.
+- The kissing timer records five samples per workload on one native CPU. It runs the preparation and scoring commands, checks that normalization retains near-cap radical coefficients, and counts exact radical-pair tests in a separate untimed pass. Each median must stay under one second. The harness timeout covers all five samples. The scorer timeout applies to each scoring command.
+- The Python 3.11 CI job skips the kissing grader tests. The Python 3.12 CI job and this loop run them.
+- The 868-point timing submissions contain repeated directions. The timer measures native speed only.
 - The catalog replay uses local files and the vendored Enchantment reader. Live HTTPS delivery, installed Mac app behavior and official verifier admission need separate checks.
 - The fixtures qualify the checked problem paths and sampled limits. They do not qualify every problem, prove grader correctness, measure peak host memory or run live App Attest.
 - All inputs are local fixtures. The commands do not use models, production services or operator signing credentials.
