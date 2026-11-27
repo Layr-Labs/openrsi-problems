@@ -1,4 +1,5 @@
 from copy import deepcopy
+from itertools import combinations
 import json
 import math
 from pathlib import Path
@@ -6,6 +7,7 @@ import random
 import runpy
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -22,7 +24,8 @@ import problem
 INVALID_REASONS = {
     "angle_below_minimum": {"angle-invalid-unequal", "duplicate-point", "negative-real-violation",
                             "rounded-violation", "narrow-band-violation", "odd-pell-duplicate",
-                            "radical-first-violation", "integer-first-violation"},
+                            "radical-first-violation", "integer-first-violation", "common-factor-violation",
+                            "nonconsecutive-violation"},
     "invalid_json": {"deep-nesting", "duplicate-key", "exponent-coordinate", "float-coordinate",
                      "infinity-token", "invalid-utf8", "malformed-json", "nan-token",
                      "negative-infinity-token", "overlong-integer"},
@@ -41,6 +44,27 @@ def sign_oracle(a, b):
     if b > 0:
         return a + floor >= 0
     return a > floor
+
+
+def exact_product(x, y):
+    a, b = x
+    c, d = y
+    return a * c + 2 * b * d, a * d + b * c
+
+
+def exact_inner(x, y):
+    products = (exact_product(u, v) for u, v in zip(x, y))
+    return tuple(map(sum, zip(*products)))
+
+
+def exact_pair_passes(x, y):
+    x, y = ([(c, 0) if type(c) is int else tuple(c) for c in point] for point in (x, y))
+    dot = exact_inner(x, y)
+    if not sign_oracle(*dot):
+        return True
+    left = exact_product((4, 0), exact_product(dot, dot))
+    right = exact_product(exact_inner(x, x), exact_inner(y, y))
+    return not sign_oracle(*(a - b for a, b in zip(left, right)))
 
 
 class DisplayMetadataTests(unittest.TestCase):
@@ -67,7 +91,9 @@ class DisplayMetadataTests(unittest.TestCase):
             for key, value in (
                 ("extra", 1), ("decimals", True), ("decimals", 1.0), ("decimals", -1), ("decimals", 13),
                 ("native_direction", "increase"), ("native_direction", "minimize"),
-                ("unit", ""), ("unit", "points\n"), ("unit", "po\u202eints"),
+                ("unit", ""), ("unit", " "), ("unit", None), ("unit", "x" * 33),
+                ("unit", "points\n"), ("unit", "po\u202eints"), ("unit", "<points>"), ("unit", "**points**"),
+                ("unit", "widgets"), ("id", "INVALID"), ("release", True), ("native_value", "bad key"),
                 ("id", "missing-problem"), ("release", "missing-release"), ("target_score", True),
                 ("target_score", -1), ("target_score", original["packages"][0]["display_rule"]["offset"] + 1),
                 ("display_rule", {"operation": "unknown", "offset": 868}),
@@ -110,10 +136,42 @@ class DisplayMetadataTests(unittest.TestCase):
             for raw in (
                 '{"schema_version":1,"schema_version":1,"packages":[]}',
                 '{"schema_version":1,"packages":[],"extra":NaN}',
+                "[" * 12_000,
             ):
                 path.write_text(raw)
-                with self.subTest(raw=raw), self.assertRaises(problem.CheckError):
+                with self.subTest(raw=raw[:60]), self.assertRaises(problem.CheckError):
                     display_metadata.load_catalog(path)
+
+    def test_entry_requires_integer_environment_score(self):
+        entry = problem.json_read(CATALOG)["packages"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            problems = Path(directory)
+            folder = problems / entry["id"]
+            folder.mkdir()
+            definition = folder / "definition.json"
+            definition.write_text("[]")
+            with self.assertRaisesRegex(problem.CheckError, "Unknown display metadata release"):
+                display_metadata.validate_entry(entry, problems)
+            definition.write_bytes((SOURCE / "definition.json").read_bytes())
+            path = folder / "environment.json"
+            env = problem.json_read(SOURCE / "environment.json")
+            for kind in ("number", "float"):
+                env["score"]["kind"] = kind
+                path.write_text(json.dumps(env))
+                with self.subTest(kind=kind), self.assertRaisesRegex(problem.CheckError, "integer"):
+                    display_metadata.validate_entry(entry, problems)
+            env["score"].update(kind="integer", unit="Points (10 units) / unit + 2.50%")
+            self.assertEqual(len(env["score"]["unit"]), 32)
+            path.write_text(json.dumps(env))
+            self.assertEqual(display_metadata.validate_entry({**entry, "unit": env["score"]["unit"]}, problems),
+                             (entry["id"], entry["release"]))
+            path.write_text("{")
+            with self.assertRaises(problem.CheckError):
+                display_metadata.validate_entry(entry, problems)
+            with self.assertRaises(problem.CheckError):
+                display_metadata.validate_entry({}, problems)
+            with self.assertRaises(problem.CheckError):
+                display_metadata.load_catalog(problems / "missing.json", problems)
 
     def test_display_requires_matching_integer_metric(self):
         definition = problem.json_read(SOURCE / "definition.json")
@@ -123,9 +181,38 @@ class DisplayMetadataTests(unittest.TestCase):
         native = display_metadata.display_value(entry["display_rule"], score)
         display_metadata.check_grade(entry, {"status": "evaluated", "score": score,
                                              "metrics": {entry["native_value"]: native}})
-        for metrics in ({}, {entry["native_value"]: native + 1}, {entry["native_value"]: float(native)}):
+        display_metadata.check_grade(entry, {"status": "invalid"})
+        for metrics in (None, {}, {entry["native_value"]: native + 1},
+                        {entry["native_value"]: float(native)}, {entry["native_value"]: -1}):
             with self.subTest(metrics=metrics), self.assertRaises(problem.CheckError):
                 display_metadata.check_grade(entry, {"status": "evaluated", "score": score, "metrics": metrics})
+        offset = entry["display_rule"]["offset"]
+        with self.assertRaisesRegex(problem.CheckError, "nonnegative"):
+            display_metadata.check_grade(entry, {"status": "evaluated", "score": offset + 1,
+                                                 "metrics": {entry["native_value"]: -1}})
+        for invalid_score in (True, float(score), None):
+            with self.subTest(score=invalid_score), self.assertRaisesRegex(problem.CheckError, "integer score"):
+                display_metadata.display_value(entry["display_rule"], invalid_score)
+        with self.assertRaisesRegex(problem.CheckError, "Unknown display rule operation"):
+            display_metadata.display_value({"operation": "invalid"}, score)
+
+
+class KissingTimingTests(unittest.TestCase):
+    def test_gate_rejects_the_boundary_and_slower_medians(self):
+        from verify.kissing import TimingGateError, check_timing
+
+        check_timing("workload", 0.5)
+        for seconds in (0, 1.0, 1.25, math.nan):
+            with self.subTest(seconds=seconds), self.assertRaises(TimingGateError):
+                check_timing("workload", seconds)
+
+    def test_timing_rejects_memory_mismatch_before_docker(self):
+        from verify.kissing import measure
+
+        engine = SimpleNamespace(env={"limits": {"harness": {"cpus": 1, "memory_mib": 512},
+                                                "scorer": {"cpus": 1, "memory_mib": 64}}})
+        with self.assertRaisesRegex(ValueError, "equal harness and scorer memory limits"):
+            measure(engine, None, None, "radical_record", {}, {}, {"arm64"})
 
 
 @unittest.skipUnless(hasattr(math, "sumprod"), "The problem evaluator uses Python 3.12+.")
@@ -159,7 +246,8 @@ class KissingNumberTests(unittest.TestCase):
                             self.build(candidate, destination)
                         self.assertEqual(failure.exception.code, 1)
                         continue
-                    raw = candidate.read_bytes()
+                    self.build(candidate, destination)
+                    raw = destination.read_bytes()
                     result = self.scorer["grade"](raw)
                     self.assertEqual({key: result.get(key) for key in case["expected"]}, case["expected"])
                     if name in reasons:
@@ -168,6 +256,24 @@ class KissingNumberTests(unittest.TestCase):
                         display_metadata.check_grade(self.entry, result)
                         self.assertEqual(display_metadata.display_value(rule, result["score"]),
                                          len(json.loads(raw)["points"]))
+
+    def test_deep_nesting_reaches_the_recursion_guard(self):
+        raw = (SOURCE / "tests/deep-nesting/points.json").read_bytes()
+        with self.assertRaises(RecursionError):
+            json.loads(raw)
+        self.assertEqual(self.scorer["grade"](raw), {"status": "invalid", "reason": "invalid_json"})
+
+    def test_oracle_decides_regression_fixtures(self):
+        for name, expected in (
+            ("rational-dot-valid", []),
+            ("common-factor-violation", [(0, 1)]),
+            ("nonconsecutive-violation", [(0, 2)]),
+        ):
+            with self.subTest(fixture=name):
+                points = json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"]
+                violations = [(i, j) for i, j in combinations(range(len(points)), 2)
+                              if not exact_pair_passes(points[i], points[j])]
+                self.assertEqual(violations, expected)
 
     def test_overlong_integer_without_interpreter_limit(self):
         candidate = SOURCE / "tests/overlong-integer/points.json"
@@ -225,12 +331,11 @@ class KissingNumberTests(unittest.TestCase):
 
         vector = self.scorer["vector"]
         dot = self.scorer["dot"]
-        exact = self.scorer["angle_violation"]
         grade = self.scorer["grade"]
         for x, y in pairs:
             left, right = vector(x), vector(y)
             self.assertEqual(dot(left, right), dot(right, left), (x, y))
-            expected = "invalid" if exact(left, right, dot(left, left), dot(right, right)) else "evaluated"
+            expected = "evaluated" if exact_pair_passes(x, y) else "invalid"
             for order in ([x, y], [y, x]):
                 with self.subTest(points=order):
                     self.assertEqual(grade(json.dumps({"points": order}).encode())["status"], expected)

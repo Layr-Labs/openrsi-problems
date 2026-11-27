@@ -95,13 +95,15 @@ Each release entry has the fields below. Only `target_score` is optional.
 - `id` identifies an existing problem directory.
 - `release` matches the release in that directory's definition.
 - `native_value` names the metrics key holding the raw native value.
-- `unit` gives the display unit as printable text.
+- `unit` matches the environment score unit. Use up to 32 characters from ASCII letters, digits, spaces and basic punctuation.
 - `native_direction` is `maximize` for `offset_minus_score`.
 - `decimals` sets the number of decimal places to display, from 0 to 12.
 - `display_rule` contains `operation` and the constants that operation requires. For `offset_minus_score`, subtract the stored score from `offset` to get the native value.
 - `target_score` sets the hit threshold on the stored, lower-is-better score. A stored score at or below the target counts as a hit. Apply the display rule to the target to get its nonnegative native value.
 
 Both `offset` and `target_score` are integers from 0 to 2⁵³ − 1.
+
+The proposed target for the eleven-dimensional kissing problem is 439 points (stored score 429). It is the first count above the 438 contacts of the [Lambda11 lattice](https://www.math.rwth-aachen.de/~Gabriele.Nebe/LATTICES/LAMBDA11.html). The problem owner approves the target with the release.
 
 ## Static delivery and app handoff
 

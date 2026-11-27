@@ -11,6 +11,7 @@ IMAGE = re.compile(r"[a-zA-Z0-9./_:-]+@sha256:[0-9a-f]{64}\Z")
 BASE_CAPABILITIES = ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"]
 CAPABILITIES = [*BASE_CAPABILITIES, "isolated-candidate-subprocess-v1"]
 MIB = 1024**2
+MAX_EXACT_INTEGER = 2**53 - 1
 
 
 def canonical(value):

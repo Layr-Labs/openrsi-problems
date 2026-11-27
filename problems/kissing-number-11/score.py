@@ -143,7 +143,11 @@ def grade(raw):
             "metrics": {"kissing_number": len(points)}}
 
 
-if __name__ == "__main__":
+def main():
     with Path("/input/submission").open("rb") as submission:
         result = grade(submission.read(MAX_SUBMISSION_BYTES + 1))
     Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

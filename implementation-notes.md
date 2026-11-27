@@ -12,7 +12,7 @@
 - Near-boundary fixtures cover both mixed-sign branches of the exact comparison. Floating-point rounding reverses an acceptance and a rejection in each branch.
 - The bundled 594-point AlphaEvolve record retains its source attribution.
 - The timer multiplies primitive integer points by positive radical scalars with consecutive coefficients. The multipliers preserve directions and leave near-cap coefficients after greatest common divisor normalization.
-- The 868-point workloads repeat the direction with the most exact contacts. One keeps the full record before the repeats to exercise a late rejection. The other keeps the contact neighbours to concentrate exact radical-pair tests.
+- The 594-point record has no pairs at exactly 60 degrees. The 868-point workloads repeat a direction chosen for its near contacts. One keeps the rest of the record before the repeats to exercise a late rejection. The other keeps the near neighbours to concentrate exact radical-pair tests.
 - The Python 3.11 CI job skips the kissing grader tests. The Python 3.12 CI job and the Docker verification loop run them.
 - The signed catalog holds the exact Echo and kissing deliveries. The display rule stays in the source catalog. The loop checks the displayed count against each evaluated delivery grade, including the reference.
 
@@ -23,3 +23,6 @@
 - Each fixed-point unit vector differs from its exact scaled unit vector by at most `UNIT_ERROR` in Euclidean norm. By Cauchy–Schwarz, the integer dot product differs from the exact scaled dot product by at most `2 * UNIT_SCALE * UNIT_ERROR + UNIT_ERROR**2`. The grader decides directly only when the entire interval lies on one side of the angle limit.
 - The verification gate uses five samples on one native CPU and a median under one second. The timer applies the scorer timeout to each scoring command and uses the harness timeout for the full batch.
 - The quarter-band fault must accept the narrow-band violation and reject the 594-point record on both attempts. The odd-parity Pell fixture catches a root approximation that reverses a tiny positive coordinate.
+- The timing workload uses integer geometry on the record to count comparisons and near contacts. The untimed pass profiles exact-angle calls and requires at least as many calls as near contacts. The scorer runs with the same CPU and memory limits as the timing harness.
+- The slowdown adds a fixed delay to the scorer. Prove mode requires the normal timing gate to reject both the slowed measurement and a median of one second.
+- The build step copies the input bytes. The scorer classifies malformed UTF-8 as invalid JSON. The fixture test drives both steps.

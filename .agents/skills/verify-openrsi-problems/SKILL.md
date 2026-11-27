@@ -36,8 +36,8 @@ make verify
 | --- | --- | --- |
 | Protected Stages | Prepared Docker delivery and unit suite | The tests exercise the broker using the prepared evaluator. |
 | Addition Chain | Native Docker, plus ARM64 replay on x86-64 Linux | Complete grades agree across runs. Prove mode catches a scored invalid chain. |
-| Echo 42 | Native Docker, rebuilt ARM64 delivery, and replay of the same package | Files and complete grades agree. Prove mode catches score drift and a grader network call. |
-| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, replay of the same package, and one-CPU native timing | Complete grades agree. The exact angle check accepts the 594-point AlphaEvolve fixture, invalid inputs fail for the expected reasons, and delivery metrics match the catalog's native value and display rule. The near-cap record, late violation and dense radical-contact workloads pass the timing gate. Prove mode catches rounding in both mixed-sign branches, a quarter-width error band and an evaluation slowed past the gate. |
+| Echo 42 | Native Docker, rebuilt ARM64 delivery, and replay of the same package | Files and complete grades agree. Evidence records both architectures and any x86-64 comparison skip. Prove mode catches score drift and a grader network call. |
+| Kissing number in 11 dimensions | Native Docker, ARM64 delivery, replay of the same package, and one-CPU native timing | Complete grades agree. Docker checks fixture status and evaluated scores under the shared `checks.json` contract. The problem's unit tests check invalid reasons. The catalog matches the environment and the displayed value matches the native metric. The near-cap record, late violation and dense radical-contact workloads pass the timing gate. Prove mode catches rounding in both mixed-sign branches, a quarter-width error band and an evaluation slowed past the same timing gate. |
 | Signed catalog | Sign both checked releases with a disposable key and verify them with the pinned Enchantment reader | The manifest and archive hashes match the checked deliveries. Prove mode catches an edited archive. |
 
 ## Evidence
@@ -53,7 +53,7 @@ make verify
 ## Gotchas
 
 - The Mac runs ARM64 natively and records the x86-64 comparison as skipped. The Linux job compares native x86-64 grades against ARM64 replay under QEMU.
-- The kissing timer records five samples per workload on one native CPU. It runs the preparation and scoring commands, checks that normalization retains near-cap radical coefficients, and counts exact radical-pair tests in a separate untimed pass. Each median must stay under one second. The harness timeout covers all five samples. The scorer timeout applies to each scoring command.
+- The kissing timer records five samples per workload on one native CPU. It requires equal harness and scorer memory limits. The workload builder counts comparisons and near contacts independently. A separate untimed pass counts exact tests and checks that they cover the near-contact count. Each median must stay under one second. The harness timeout covers all five samples. The scorer timeout applies to each scoring command.
 - The Python 3.11 CI job skips the kissing grader tests. The Python 3.12 CI job and this loop run them.
 - The 868-point timing submissions contain repeated directions. The timer measures native speed only.
 - The catalog replay uses local files and the vendored Enchantment reader. Live HTTPS delivery, installed Mac app behavior and official verifier admission need separate checks.

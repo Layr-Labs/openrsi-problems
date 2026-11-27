@@ -18,4 +18,4 @@ Every point must be nonzero. For each pair of points, a nonpositive dot product 
 
 ## Scoring
 
-More points are better. The stored score subtracts the number of points from 868, the upper bound listed in [Cohn and Li, Table 1.1](https://arxiv.org/html/2411.04916v1#S1.T1).
+More points are better. The stored score subtracts the number of points from 868. [Cohn and Li, Table 1.1 (version 3)](https://arxiv.org/html/2411.04916v3#S1.T1) lists bounds of 604 and 868 for eleven dimensions.

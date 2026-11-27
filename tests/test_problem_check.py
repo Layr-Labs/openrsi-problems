@@ -521,6 +521,7 @@ class CheckTests(unittest.TestCase):
               patch.object(sys, "argv", ["verify/problems.py"]),
               patch.object(sys, "stderr", io.StringIO()),
               patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems, "release_entries"),
               patch.object(problems.Verification, "doctor", side_effect=problems.VerificationError("check failed")),
               patch.object(problems.tempfile, "TemporaryDirectory") as temporary):
             temporary.return_value.name = str(self.root / "scratch")
@@ -531,6 +532,33 @@ class CheckTests(unittest.TestCase):
         evidence = json.loads((self.root / ".verify/evidence.json").read_text())
         self.assertEqual(evidence["error"], "check failed")
         self.assertEqual(evidence["cleanup_error"], "scratch cleanup failed")
+
+    def test_verify_rejects_missing_display_metadata_before_docker(self):
+        from verify import problems
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.display_metadata, "load_catalog", return_value={}),
+              patch.object(problems.Verification, "doctor") as doctor):
+            self.assertEqual(problems.main(), 1)
+        doctor.assert_not_called()
+        evidence = json.loads((self.root / ".verify/evidence.json").read_text())
+        self.assertIn("release is missing its display metadata", evidence["error"])
+
+    def test_verify_records_echo_architectures_without_display_metadata(self):
+        from verify import problems
+
+        report = {"files": {}, "checks": []}
+        for arch in ("arm64", "amd64"):
+            verify = problems.Verification(self.root)
+            with (self.subTest(arch=arch), patch.object(verify, "check", return_value=report),
+                  patch.object(verify, "check_rebuilt", return_value=report)):
+                verify.check_release(problems.RELEASES[0], arch, None)
+                self.assertEqual(verify.evidence["release_architectures"]["echo"],
+                                 {"native": arch, "delivery": "arm64", "complete_results_equal": True})
+                self.assertEqual("echo-x86-64-comparison" in verify.evidence["skips"], arch == "arm64")
 
     def test_verify_doctor_requires_referrer_support_on_containerd(self):
         from verify import problems

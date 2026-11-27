@@ -16,6 +16,8 @@ OUTPUT = Path("/output/result.json")
 EVIDENCE = Path("/output/timing.json")
 REPETITIONS = 5
 WORKLOADS = ("radical_record", "late_violation", "dense_radical_contacts")
+COORDINATE_CAP = 2**79
+NEAR_CONTACT_SCALE = 55_000
 
 
 def radical_multiple(point, cap, step=0):
@@ -25,65 +27,92 @@ def radical_multiple(point, cap, step=0):
     return [[value * factor, value * (factor - 1)] for value in point]
 
 
-def workload(name, record, scorer, native_value):
+def near_contacts(record):
+    norms = [math.sumprod(point, point) for point in record]
+    neighbours = [set() for _ in record]
+    for i, j in combinations(range(len(record)), 2):
+        dot = math.sumprod(record[i], record[j])
+        if dot <= 0:
+            continue
+        twice_dot_squared = (2 * dot)**2
+        norm_product = norms[i] * norms[j]
+        if twice_dot_squared > norm_product:
+            raise ValueError("The timing record violates the angle limit.")
+        if twice_dot_squared * NEAR_CONTACT_SCALE**2 >= norm_product * (NEAR_CONTACT_SCALE - 1)**2:
+            neighbours[i].add(j)
+            neighbours[j].add(i)
+    return neighbours
+
+
+def workload(name, record, point_limit, native_value):
     if name not in WORKLOADS:
         raise ValueError(f"Unknown timing workload: {name}.")
-    vector = scorer["vector"]
-    normalized = [vector(point) for point in record]
-    if any(q for _, q, _ in normalized):
-        raise ValueError("The timing record must contain integer points.")
-    cap, limit = scorer["COORDINATE_CAP"], scorer["UPPER_BOUND"]
-    points = [radical_multiple(p, cap) for p, _, _ in normalized]
+    if any(not any(point) or any(type(value) is not int for value in point) for point in record):
+        raise ValueError("The timing record must contain nonzero integer points.")
+    primitive = []
+    for point in record:
+        divisor = math.gcd(*point)
+        primitive.append(tuple(value // divisor for value in point))
+    contacts = near_contacts(primitive)
+    directions = list(range(len(record)))
+    expected = {"status": "invalid", "reason": "angle_below_minimum"}
     if name == "radical_record":
-        expected = {"status": "evaluated", "score": limit - len(points),
-                    "metrics": {native_value: len(points)}}
-        return points, expected, math.comb(len(points), 2), 1
+        expected = {"status": "evaluated", "score": point_limit - len(directions),
+                    "metrics": {native_value: len(directions)}}
+        points = [radical_multiple(point, COORDINATE_CAP) for point in primitive]
+    else:
+        busiest = max(directions, key=lambda i: len(contacts[i]))
+        prefix = [i for i in directions if i != busiest and
+                  (name != "dense_radical_contacts" or i in contacts[busiest])]
+        tail = point_limit - len(prefix)
+        if not contacts[busiest] or tail < 2:
+            raise ValueError("The timing workload needs near contacts and room for a duplicate direction.")
+        directions = prefix + [busiest] * tail
+        points = [radical_multiple(primitive[i], COORDINATE_CAP) for i in prefix]
+        points += [radical_multiple(primitive[busiest], COORDINATE_CAP, step) for step in range(tail)]
 
-    units = [scorer["fixed_point_unit"](vector(point)) for point in points]
-    contacts = [[] for _ in points]
-    lower, upper = (scorer["DOT_LIMIT"] - scorer["DOT_ERROR"],
-                    scorer["DOT_LIMIT"] + scorer["DOT_ERROR"])
-    for (i, left), (j, right) in combinations(enumerate(units), 2):
-        if lower <= math.sumprod(left, right) <= upper:
-            contacts[i].append(j)
-            contacts[j].append(i)
-    most_contacts = max(range(len(points)), key=lambda i: len(contacts[i]))
-    neighbours = contacts[most_contacts]
-    prefix = neighbours if name == "dense_radical_contacts" else [
-        i for i in range(len(points)) if i != most_contacts
-    ]
-    tail = limit - len(prefix)
-    if not neighbours or tail < 2:
-        raise ValueError("The timing workload needs contacts and room for a duplicate direction.")
-    p, _, _ = normalized[most_contacts]
-    points = [points[i] for i in prefix] + [radical_multiple(p, cap, step) for step in range(tail)]
-    comparisons = math.comb(len(prefix), 2) + len(prefix) * tail + 1
-    return points, {"status": "invalid", "reason": "angle_below_minimum"}, comparisons, len(neighbours) * tail
+    comparisons = minimum_exact = 0
+    for i, j in combinations(directions, 2):
+        comparisons += 1
+        if i == j:
+            break
+        minimum_exact += j in contacts[i]
+    return points, expected, comparisons, minimum_exact
 
 
-def check_workload(raw, points, expected, minimum_exact, scorer):
-    cap = scorer["COORDINATE_CAP"]
-    vectors = [scorer["vector"](point) for point in points]
-    minimum_peak = min(max(map(abs, p + q)) for p, q, _ in vectors)
-    if not all(q for _, q, _ in vectors) or minimum_peak <= cap // 2:
-        raise ValueError("Each timing point must retain near-cap radical coefficients after normalization.")
+def check_workload(raw, points, expected, minimum_exact):
+    minimum_peak = COORDINATE_CAP
+    for point in points:
+        real, radical = zip(*point)
+        coefficients = real + radical
+        peak = max(map(abs, coefficients)) // math.gcd(*coefficients)
+        if not any(radical) or peak <= COORDINATE_CAP // 2:
+            raise ValueError("Each timing point must retain near-cap radical coefficients after normalization.")
+        minimum_peak = min(minimum_peak, peak)
+    if minimum_exact <= 0:
+        raise ValueError("The timing workload must contain near contacts.")
 
-    grade = scorer["grade"]
-    exact = scorer["angle_violation"]
-    calls = 0
-
-    def count(*args):
-        nonlocal calls
-        calls += 1
-        return exact(*args)
-
-    grade.__globals__["angle_violation"] = count
+    sys.path.insert(0, "/opt/problem")
     try:
-        if grade(raw) != expected or calls < minimum_exact:
-            raise ValueError(f"The timing workload did not produce its grade and exact tests ({calls}).")
+        grade = runpy.run_path("/opt/problem/score.py")["grade"]
     finally:
-        grade.__globals__["angle_violation"] = exact
-    return minimum_peak, calls
+        sys.path.pop(0)
+    exact_tests = 0
+
+    def count(frame, event, _):
+        nonlocal exact_tests
+        if event == "call" and frame.f_code.co_name == "angle_violation":
+            exact_tests += 1
+
+    sys.setprofile(count)
+    try:
+        actual = grade(raw)
+    finally:
+        sys.setprofile(None)
+    if actual != expected or exact_tests < minimum_exact:
+        raise ValueError(f"The timing workload did not produce its grade and minimum exact tests "
+                         f"({exact_tests} of {minimum_exact}).")
+    return minimum_peak, exact_tests
 
 
 def measure(policy, limits, expected):
@@ -101,17 +130,17 @@ def measure(policy, limits, expected):
     return {"seconds": times, "median_seconds": median(times), "result": expected}
 
 
-def main(name, policy, limits, native_value):
-    scorer = runpy.run_path("/opt/problem/score.py")
+def main(name, policy, limits, native_value, point_limit):
     record = json.loads(Path("/record.json").read_bytes())["points"]
-    points, expected, comparisons, minimum_exact = workload(name, record, scorer, native_value)
+    points, expected, comparisons, minimum_exact = workload(name, record, point_limit, native_value)
     raw = json.dumps({"points": points}, separators=(",", ":")).encode()
-    minimum_peak, exact_tests = check_workload(raw, points, expected, minimum_exact, scorer)
+    minimum_peak, exact_tests = check_workload(raw, points, expected, minimum_exact)
     CANDIDATE.write_bytes(raw)
 
     cgroup = Path("/sys/fs/cgroup")
     if (cgroup / "cpu.max").exists():
-        quota, period = map(int, (cgroup / "cpu.max").read_text().split())
+        quota_text, period = (cgroup / "cpu.max").read_text().split()
+        quota, period = (0 if quota_text == "max" else int(quota_text)), int(period)
     else:
         cpu = cgroup / "cpu"
         quota, period = (int((cpu / name).read_text())
@@ -119,10 +148,10 @@ def main(name, policy, limits, native_value):
     if quota != period or quota <= 0:
         raise ValueError("The timer requires a one-CPU cgroup quota.")
     EVIDENCE.write_text(json.dumps({
-        "architecture": platform.machine(), "coordinate_cap": scorer["COORDINATE_CAP"],
+        "architecture": platform.machine(), "coordinate_cap": COORDINATE_CAP,
         "cpu_quota_us": quota, "cpu_period_us": period, "points": len(points), "bytes": len(raw),
         "minimum_normalized_peak_coefficient": minimum_peak, "comparisons": comparisons,
-        "exact_tests": exact_tests, "radical_radical_exact_tests": exact_tests,
+        "exact_tests": exact_tests, "minimum_exact_tests": minimum_exact,
         **measure(policy, limits, expected),
     }, allow_nan=False))
 
