@@ -1,6 +1,6 @@
 from itertools import combinations
 import json
-from math import gcd, sumprod
+from math import gcd, isqrt, sumprod
 from operator import add
 from pathlib import Path
 
@@ -10,6 +10,15 @@ UPPER_BOUND = 868
 COORDINATE_CAP = 2**79
 COEFFICIENT_DIGITS = len(str(COORDINATE_CAP))
 MAX_SUBMISSION_BYTES = 512 * 1024
+
+UNIT_SCALE = 1 << 20
+COORDINATE_ERROR = DIMENSION * COORDINATE_CAP
+# A nonzero coordinate has magnitude > 1/(3*cap), by multiplying by its conjugate.
+ROOT_SCALE = 3 * COORDINATE_CAP * ((2 * COORDINATE_ERROR + 1) * UNIT_SCALE + COORDINATE_ERROR + 1)
+SCALED_ROOT = isqrt(2 * ROOT_SCALE**2)
+UNIT_ERROR = isqrt(DIMENSION) + 2
+DOT_ERROR = UNIT_ERROR * (2 * UNIT_SCALE + UNIT_ERROR)
+DOT_LIMIT = UNIT_SCALE**2 // 2
 
 
 def invalid(reason):
@@ -90,6 +99,18 @@ def angle_violation(x, y, x_norm, y_norm):
     return positive(real - 2 * x_b * y_b, radical)
 
 
+def fixed_point_unit(point):
+    p, q, _ = point
+    if q:
+        coordinates = tuple(a * ROOT_SCALE + b * SCALED_ROOT for a, b in zip(p, q))
+    else:
+        coordinates = tuple(a * ROOT_SCALE for a in p)
+    length = isqrt(sumprod(coordinates, coordinates))
+    # The floor norm is > (2*COORDINATE_ERROR+1)*UNIT_SCALE. Normalizing costs
+    # < 1/UNIT_SCALE in L2, plus sqrt(DIMENSION)/UNIT_SCALE for flooring.
+    return tuple(value * UNIT_SCALE // length for value in coordinates)
+
+
 def grade(raw):
     if len(raw) > MAX_SUBMISSION_BYTES:
         return invalid("submission_too_large")
@@ -110,8 +131,13 @@ def grade(raw):
     norms = [dot(point, point) for point in points]
     if (0, 0) in norms:
         return invalid("zero_norm")
-    for (x, x_norm), (y, y_norm) in combinations(zip(points, norms), 2):
-        if angle_violation(x, y, x_norm, y_norm):
+    prepared = zip(points, norms, map(fixed_point_unit, points))
+    lower, upper = DOT_LIMIT - DOT_ERROR, DOT_LIMIT + DOT_ERROR
+    for (x, x_norm, x_unit), (y, y_norm, y_unit) in combinations(prepared, 2):
+        alignment = sumprod(x_unit, y_unit)
+        if alignment < lower:
+            continue
+        if alignment > upper or angle_violation(x, y, x_norm, y_norm):
             return invalid("angle_below_minimum")
     return {"status": "evaluated", "score": UPPER_BOUND - len(points),
             "metrics": {"kissing_number": len(points)}}
