@@ -7,6 +7,7 @@ import runpy
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,9 +21,10 @@ import problem
 
 INVALID_REASONS = {
     "angle_below_minimum": {"angle-invalid-unequal", "duplicate-point", "negative-real-violation",
-                            "rounded-violation"},
+                            "rounded-violation", "narrow-band-violation", "odd-pell-duplicate",
+                            "radical-first-violation", "integer-first-violation"},
     "invalid_json": {"deep-nesting", "duplicate-key", "exponent-coordinate", "float-coordinate",
-                     "infinity-token", "integral-float-coordinate", "malformed-json", "nan-token",
+                     "infinity-token", "invalid-utf8", "malformed-json", "nan-token",
                      "negative-infinity-token", "overlong-integer"},
     "invalid_object": {"extra-key", "missing-key"},
     "invalid_point": {"boolean-coefficient", "boolean-coordinate", "coefficient-over-cap", "coordinate-over-cap",
@@ -63,8 +65,10 @@ class DisplayMetadataTests(unittest.TestCase):
                     display_metadata.load_catalog(path)
 
             for key, value in (
-                ("extra", 1), ("decimals", True), ("decimals", 1.0), ("decimals", -1),
-                ("native_direction", "increase"), ("unit", ""), ("target_score", True),
+                ("extra", 1), ("decimals", True), ("decimals", 1.0), ("decimals", -1), ("decimals", 13),
+                ("native_direction", "increase"), ("native_direction", "minimize"),
+                ("unit", ""), ("unit", "points\n"), ("unit", "po\u202eints"),
+                ("id", "missing-problem"), ("release", "missing-release"), ("target_score", True),
                 ("target_score", -1), ("target_score", original["packages"][0]["display_rule"]["offset"] + 1),
                 ("display_rule", {"operation": "unknown", "offset": 868}),
                 ("display_rule", {"operation": display_metadata.OFFSET_MINUS_SCORE}),
@@ -78,10 +82,27 @@ class DisplayMetadataTests(unittest.TestCase):
                     display_metadata.load_catalog(path)
 
             document = deepcopy(original)
-            del document["packages"][0]["target_score"]
+            entry = document["packages"][0]
+            entry.update(decimals=12, target_score=(1 << 53) - 1)
+            entry["display_rule"]["offset"] = (1 << 53) - 1
             path.write_text(json.dumps(document))
             self.assertTrue(display_metadata.load_catalog(path))
-            del document["packages"][0]["decimals"]
+
+            entry["target_score"] = 1 << 53
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(problem.CheckError, "target_score"):
+                display_metadata.load_catalog(path)
+
+            del entry["target_score"]
+            for offset in (-1, 1 << 53):
+                entry["display_rule"]["offset"] = offset
+                path.write_text(json.dumps(document))
+                with self.subTest(offset=offset), self.assertRaisesRegex(problem.CheckError, "offset"):
+                    display_metadata.load_catalog(path)
+            entry["display_rule"]["offset"] = 0
+            path.write_text(json.dumps(document))
+            self.assertTrue(display_metadata.load_catalog(path))
+            del entry["decimals"]
             path.write_text(json.dumps(document))
             with self.assertRaises(problem.CheckError):
                 display_metadata.load_catalog(path)
@@ -97,6 +118,7 @@ class DisplayMetadataTests(unittest.TestCase):
     def test_display_requires_matching_integer_metric(self):
         definition = problem.json_read(SOURCE / "definition.json")
         entry = display_metadata.load_catalog(CATALOG)[definition["id"], definition["release"]]
+        entry = {**entry, "native_value": "count"}
         score = entry["target_score"]
         native = display_metadata.display_value(entry["display_rule"], score)
         display_metadata.check_grade(entry, {"status": "evaluated", "score": score,
@@ -157,6 +179,24 @@ class KissingNumberTests(unittest.TestCase):
         finally:
             sys.set_int_max_str_digits(limit)
 
+    def test_scorer_entry_point_rejects_a_valid_submission_with_an_extra_byte(self):
+        with tempfile.TemporaryDirectory() as directory:
+            submission = Path(directory) / "submission"
+            result = Path(directory) / "result.json"
+            fixture = SOURCE / "tests/angle-boundary/points.json"
+            raw = fixture.read_bytes()
+            padded = raw.ljust(self.scorer["MAX_SUBMISSION_BYTES"])
+            for padding, expected in (
+                (b"", self.scorer["grade"](raw)),
+                (b" ", {"status": "invalid", "reason": "submission_too_large"}),
+            ):
+                with self.subTest(extra_bytes=len(padding)):
+                    submission.write_bytes(padded + padding)
+                    paths = {"/input/submission": submission, "/output/result.json": result}
+                    with patch("pathlib.Path", paths.__getitem__):
+                        runpy.run_path(str(SOURCE / "score.py"), run_name="__main__")
+                    self.assertEqual(json.loads(result.read_bytes()), expected)
+
     def test_fixed_point_filter_matches_exact_angles(self):
         cap = self.scorer["COORDINATE_CAP"]
         dimension = self.scorer["DIMENSION"]
@@ -165,15 +205,23 @@ class KissingNumberTests(unittest.TestCase):
                   for _ in range(12)]
         points += [[[random_source.choice((-cap, cap)), random_source.randrange(-cap, cap + 1)]
                     for _ in range(dimension)] for _ in range(24)]
-        a, b = 1, 0
-        while max(abs(a - 2 * b), abs(b - a)) <= cap:
-            a, b = a - 2 * b, b - a
-        points.extend(([[a, b], 0] + [0] * (dimension - 2),
-                       [[a, b], [a, b]] + [0] * (dimension - 2)))
         pairs = [(x, y) for index, x in enumerate(points) for y in points[index:]]
         for name in ("angle-boundary", "positive-real-valid", "negative-real-valid",
-                     "rounded-valid", "rounded-violation", "negative-real-violation", "angle-valid-unequal"):
+                     "rounded-valid", "rounded-violation", "negative-real-violation", "angle-valid-unequal",
+                     "narrow-band-violation", "radical-first-violation"):
             pairs.append(json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"])
+
+        a, b = 1, 0
+        pell_by_parity = {}
+        while max(abs(a), abs(b)) <= cap:
+            pell_by_parity[a < 0] = [a, b]
+            a, b = 2 * b - a, a - b
+        self.assertEqual(pell_by_parity.keys(), {False, True})
+        for unit in pell_by_parity.values():
+            pairs.extend((
+                ([unit] + [0] * (dimension - 1), [1] + [0] * (dimension - 1)),
+                ([unit, unit, 0] + [0] * (dimension - 3), [unit, 0, unit] + [0] * (dimension - 3)),
+            ))
 
         vector = self.scorer["vector"]
         dot = self.scorer["dot"]
@@ -181,9 +229,11 @@ class KissingNumberTests(unittest.TestCase):
         grade = self.scorer["grade"]
         for x, y in pairs:
             left, right = vector(x), vector(y)
+            self.assertEqual(dot(left, right), dot(right, left), (x, y))
             expected = "invalid" if exact(left, right, dot(left, left), dot(right, right)) else "evaluated"
-            with self.subTest(x=x, y=y):
-                self.assertEqual(grade(json.dumps({"points": [x, y]}).encode())["status"], expected)
+            for order in ([x, y], [y, x]):
+                with self.subTest(points=order):
+                    self.assertEqual(grade(json.dumps({"points": order}).encode())["status"], expected)
 
     def test_exact_sign_against_integer_square_root_oracle(self):
         random_source = random.Random(8327)

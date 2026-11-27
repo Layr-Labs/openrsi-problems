@@ -15,22 +15,21 @@ import tempfile
 import time
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / path) for path in ("script", ".")]
 import check_contract
 import display_metadata
 import problem
 import problem_check
 import problem_delivery
+from verify import kissing
 
 ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "problems/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
-KISSING = ROOT / "problems/kissing-number-11"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
-TIMING_GATE = 1.0
 
 
 @dataclass(frozen=True)
@@ -38,12 +37,11 @@ class ReleaseLeg:
     source: Path
     name: str
     rebuild: bool = False
-    display: bool = False
 
 
 RELEASES = (
     ReleaseLeg(ECHO, "echo", rebuild=True),
-    ReleaseLeg(KISSING, KISSING.name, display=True),
+    ReleaseLeg(kissing.SOURCE, kissing.SOURCE.name),
 )
 
 
@@ -316,59 +314,6 @@ raise SystemExit(24)
                    and any(probe_message in p.read_text(errors="replace")
                            for p in logs.glob("*-scorer.log")), "The grader could not open a network route.")
 
-        for name, branch, wrongly_accepted, wrongly_rejected in (
-            ("kissing-rounded-boundary", "a >= 0 > b", "rounded-violation", "positive-real-valid"),
-            ("kissing-sign-branch", "a < 0 < b", "negative-real-violation", "negative-real-valid"),
-        ):
-            source = self.fault_scorer(name, KISSING, f"""import json
-from pathlib import Path
-from runpy import run_path
-
-scorer = run_path("/opt/problem/original_score.py")
-grade = scorer["grade"]
-positive = scorer["positive"]
-
-def rounded(a, b):
-    if {branch}:
-        return a + b * 2.0**0.5 > 0
-    return positive(a, b)
-
-grade.__globals__["positive"] = rounded
-with Path("/input/submission").open("rb") as submission:
-    result = grade(submission.read(scorer["MAX_SUBMISSION_BYTES"] + 1))
-Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
-""")
-            report = self.check(f"fault-{name}", source, target=arch, expected_exit=1)
-            failures = {case["name"]: case["attempts"] for case in report["checks"] if not case["passed"]}
-            self.proof(name, report["failure_kind"] == "expectation_mismatch"
-                       and report["repeatability"]["passed"]
-                       and failures.keys() == {wrongly_accepted, wrongly_rejected}
-                       and all(row["status"] == "evaluated" and row.get("metrics", {}).get("kissing_number") == 2
-                               for row in failures[wrongly_accepted])
-                       and all(row["status"] == "invalid" and row.get("reason") == "angle_below_minimum"
-                               for row in failures[wrongly_rejected]),
-                       "Floating-point rounding reversed both near-boundary fixture outcomes.")
-
-        name = "kissing-fixed-point-band"
-        source = self.fault_scorer(name, KISSING, """import json
-from pathlib import Path
-from runpy import run_path
-
-scorer = run_path("/opt/problem/original_score.py")
-grade = scorer["grade"]
-grade.__globals__["DOT_ERROR"] = 0
-with Path("/input/submission").open("rb") as submission:
-    result = grade(submission.read(scorer["MAX_SUBMISSION_BYTES"] + 1))
-Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
-""")
-        report = self.check(f"fault-{name}", source, target=arch, expected_exit=1)
-        failures = {case["name"]: case["attempts"] for case in report["checks"] if not case["passed"]}
-        self.proof(name, report["failure_kind"] == "expectation_mismatch"
-                   and report["repeatability"]["passed"]
-                   and all(fixture in failures and all(row["status"] == "evaluated" for row in failures[fixture])
-                           for fixture in ("rounded-violation", "negative-real-violation")),
-                   "Removing the error band wrongly accepted both near-boundary violations.")
-
     def proof(self, name, detected, reason):
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
@@ -406,20 +351,19 @@ Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
         require(grade_rows(native) == grade_rows(prepared),
                 f"{leg.name} native and package grades differ.")
 
-        if leg.display:
-            definition = problem.json_read(leg.source / "definition.json")
-            entry = entries.get((definition["id"], definition["release"]))
-            require(entry is not None, f"{leg.name} release is missing its display metadata.")
+        definition = problem.json_read(leg.source / "definition.json")
+        entry = entries.get((definition["id"], definition["release"]))
+        if entry is not None:
             for report in (prepared, replay):
                 for attempts in grade_rows(report).values():
                     for grade in attempts:
                         display_metadata.check_grade(entry, grade)
             if arch == "amd64":
-                self.evidence["kissing_number_architectures"] = {
+                self.evidence.setdefault("release_architectures", {})[leg.name] = {
                     "native": arch, "delivery": "arm64", "complete_results_equal": True,
                 }
             else:
-                self.evidence["skips"]["kissing-number-x86-64-comparison"] = (
+                self.evidence["skips"][f"{leg.name}-x86-64-comparison"] = (
                     "The native and delivery runs are both ARM64. The x86-64 comparison requires a native Linux x86-64 runner.")
         return delivery
 
@@ -446,54 +390,6 @@ Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
                 evidence["cleanup_error"] = str(error)
                 print(f"{name} cleanup failed: {error}", file=sys.stderr)
 
-    def time_kissing(self, arch, prove):
-        definition, checks, files = problem.validate(KISSING)
-        policy = definition["evaluator"]
-        source = self.scratch / "kissing-timing-source"
-        problem.copy_files(files, source)
-        candidate = problem.writable(self.scratch / "kissing-timing-candidate")
-        working = problem.writable(self.scratch / "kissing-timing-work")
-        output = problem.writable(self.scratch / "kissing-timing-output")
-        script = ROOT / "verify/kissing_timing.py"
-        record = source / "tests/alphaevolve-594/points.json"
-        mounts = [(script, "/measure.py", False), (record, "/record.json", False),
-                  (candidate, "/candidate", True), (working, "/work", True),
-                  (working, "/input", False), (output, "/output", True)]
-        timing = self.evidence["kissing_number_timing"] = {"gate_seconds": TIMING_GATE, "workloads": {}}
-        with self.evaluator_engine("kissing-timing", KISSING, timing, arch) as engine:
-            evaluator = engine.build(source, checks["dockerfile"])
-            cpus = engine.env["limits"]["scorer"]["cpus"]
-            timing.update(cpus=cpus, evaluator_image=evaluator)
-
-            def measure(name, commands):
-                status, log = engine.run(evaluator, ["python", "/measure.py", name, json.dumps(commands)],
-                                         mounts, "/output", user="20001:20001")
-                require(status == 0, f"Kissing timing failed (exit {status}). {log[-1800:].strip()}")
-                result = json.loads(log)
-                require(ARCH[result["architecture"]] == arch and cpus == 1,
-                        "The kissing timer must run natively on one CPU.")
-                return result
-
-            for name in ("scaled_record", "late_violation"):
-                result = timing["workloads"][name] = measure(name, policy)
-                self.check_kissing_time(name, result)
-
-            if prove:
-                delay = ["python", "-c", "import runpy, sys, time; time.sleep(float(sys.argv[1])); "
-                         "runpy.run_path(sys.argv[2], run_name='__main__')",
-                         str(TIMING_GATE), policy["score"][1]]
-                result = timing["seeded_slowdown"] = measure("scaled_record", {**policy, "score": delay})
-                try:
-                    self.check_kissing_time("scaled_record", result)
-                except VerificationError as error:
-                    self.proof("kissing-timing", True, str(error))
-                else:
-                    self.proof("kissing-timing", False, "The slow grader should exceed the timing gate.")
-
-    def check_kissing_time(self, name, result):
-        seconds = result["median_seconds"]
-        require(0 < seconds < TIMING_GATE, f"Kissing {name} median {seconds:.3f}s exceeds the {TIMING_GATE:g}s gate.")
-
     def drive(self, scratch, arch, prove):
         if arch == "arm64":
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
@@ -509,10 +405,14 @@ Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
         entries = display_metadata.load_catalog(ROOT / "catalog/display-metadata.json")
         deliveries = {leg.source: self.check_release(leg, arch, entries) for leg in RELEASES}
-        self.time_kissing(arch, prove)
+        definition = problem.json_read(kissing.SOURCE / "definition.json")
+        entry = entries.get((definition["id"], definition["release"]))
+        require(entry is not None, f"{definition['id']} release is missing its display metadata.")
+        kissing.time_grader(self, arch, {machine for machine, target in ARCH.items() if target == arch}, entry, prove)
         catalog = self.sign_and_read(scratch, deliveries)
         if prove:
             self.prove(scratch, arch, catalog)
+            kissing.prove(self, arch, entry)
 
     def discard_archives(self):
         removed = self.evidence["discarded_archives"] = []
