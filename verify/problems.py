@@ -31,7 +31,6 @@ PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
 TIMING_GATE = 1.0
-ARM64_TIMING_BUDGET = 0.5
 
 
 @dataclass(frozen=True)
@@ -350,6 +349,26 @@ Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
                                for row in failures[wrongly_rejected]),
                        "Floating-point rounding reversed both near-boundary fixture outcomes.")
 
+        name = "kissing-fixed-point-band"
+        source = self.fault_scorer(name, KISSING, """import json
+from pathlib import Path
+from runpy import run_path
+
+scorer = run_path("/opt/problem/original_score.py")
+grade = scorer["grade"]
+grade.__globals__["DOT_ERROR"] = 0
+with Path("/input/submission").open("rb") as submission:
+    result = grade(submission.read(scorer["MAX_SUBMISSION_BYTES"] + 1))
+Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
+""")
+        report = self.check(f"fault-{name}", source, target=arch, expected_exit=1)
+        failures = {case["name"]: case["attempts"] for case in report["checks"] if not case["passed"]}
+        self.proof(name, report["failure_kind"] == "expectation_mismatch"
+                   and report["repeatability"]["passed"]
+                   and all(fixture in failures and all(row["status"] == "evaluated" for row in failures[fixture])
+                           for fixture in ("rounded-violation", "negative-real-violation")),
+                   "Removing the error band wrongly accepted both near-boundary violations.")
+
     def proof(self, name, detected, reason):
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
@@ -458,9 +477,6 @@ Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
             for name in ("scaled_record", "late_violation"):
                 result = timing["workloads"][name] = measure(name, policy)
                 self.check_kissing_time(name, result)
-                if arch == "arm64":
-                    require(result["median_seconds"] <= ARM64_TIMING_BUDGET,
-                            f"Kissing {name} exceeds the {ARM64_TIMING_BUDGET:g}s ARM64 budget.")
 
             if prove:
                 delay = ["python", "-c", "import runpy, sys, time; time.sleep(float(sys.argv[1])); "

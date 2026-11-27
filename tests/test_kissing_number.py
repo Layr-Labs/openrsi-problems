@@ -157,6 +157,34 @@ class KissingNumberTests(unittest.TestCase):
         finally:
             sys.set_int_max_str_digits(limit)
 
+    def test_fixed_point_filter_matches_exact_angles(self):
+        cap = self.scorer["COORDINATE_CAP"]
+        dimension = self.scorer["DIMENSION"]
+        random_source = random.Random(5018)
+        points = [[random_source.randrange(-cap, cap + 1) for _ in range(dimension)]
+                  for _ in range(12)]
+        points += [[[random_source.choice((-cap, cap)), random_source.randrange(-cap, cap + 1)]
+                    for _ in range(dimension)] for _ in range(24)]
+        a, b = 1, 0
+        while max(abs(a - 2 * b), abs(b - a)) <= cap:
+            a, b = a - 2 * b, b - a
+        points.extend(([[a, b], 0] + [0] * (dimension - 2),
+                       [[a, b], [a, b]] + [0] * (dimension - 2)))
+        pairs = [(x, y) for index, x in enumerate(points) for y in points[index:]]
+        for name in ("angle-boundary", "positive-real-valid", "negative-real-valid",
+                     "rounded-valid", "rounded-violation", "negative-real-violation", "angle-valid-unequal"):
+            pairs.append(json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"])
+
+        vector = self.scorer["vector"]
+        dot = self.scorer["dot"]
+        exact = self.scorer["angle_violation"]
+        grade = self.scorer["grade"]
+        for x, y in pairs:
+            left, right = vector(x), vector(y)
+            expected = "invalid" if exact(left, right, dot(left, left), dot(right, right)) else "evaluated"
+            with self.subTest(x=x, y=y):
+                self.assertEqual(grade(json.dumps({"points": [x, y]}).encode())["status"], expected)
+
     def test_exact_sign_against_integer_square_root_oracle(self):
         random_source = random.Random(8327)
         pairs = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)]
