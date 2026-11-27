@@ -81,11 +81,17 @@ produce different archive and manifest hashes, which official challenges bind.
 
 ## Release display metadata
 
-The source catalog in [`catalog/display-metadata.json`](../catalog/display-metadata.json)
-describes the native value and its display rule for each listed release.
-An optional `target_score` is a nonnegative integer in the stored, lower-is-better
-score. A score at or below the target counts as a hit. Use the release's display
-rule to show the target as a native value.
+The source catalog describes how to display the native value for each listed
+release. [Display metadata](../catalog/display-metadata.json)
+
+- `id` identifies the problem.
+- `release` identifies the release of that problem.
+- `native_value` names the metrics key holding the raw native value.
+- `unit` gives the display unit for the native value.
+- `native_direction` says whether to minimize or maximize the native value.
+- `decimals` is a required nonnegative integer giving the number of decimal places to show for the native value. Consumers must use it and never infer precision.
+- `display_rule` declares the formula and its named constants so consumers can convert the stored score to the native value without running problem code.
+- `target_score` is an optional nonnegative integer in the stored, lower-is-better score. A stored score at or below the target counts as a hit. Display the target using the same rule as any stored score.
 
 The proposed target for Kissing number in 11 dimensions is 429, displayed as
 439 points, one above the Lambda11 lattice's 438. Bowen approves the target with

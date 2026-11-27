@@ -23,10 +23,16 @@ class KissingNumberTests(unittest.TestCase):
     def test_catalog_display_recovers_each_evaluated_fixture(self):
         catalog = read_json(ROOT / "catalog/display-metadata.json")
         self.assertEqual(catalog["schema_version"], 1)
+        for package in catalog["packages"]:
+            with self.subTest(problem=package["id"], release=package["release"]):
+                self.assertIn("decimals", package)
+                self.assertIs(type(package["decimals"]), int)
+                self.assertGreaterEqual(package["decimals"], 0)
         definition = read_json(SOURCE / "definition.json")
         entry, = (package for package in catalog["packages"]
                   if (package["id"], package["release"]) == (definition["id"], definition["release"]))
         self.assertEqual((entry["unit"], entry["native_direction"]), ("points", "maximize"))
+        self.assertEqual(entry["decimals"], 0)
         self.assertEqual(entry["display_rule"]["operation"], "offset_minus_score")
         offset = entry["display_rule"]["offset"]
         self.assertEqual(offset, self.scorer.UPPER_BOUND)
