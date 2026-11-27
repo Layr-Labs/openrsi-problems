@@ -1,4 +1,5 @@
 from copy import deepcopy
+from decimal import Decimal, localcontext
 from itertools import combinations
 import json
 import math
@@ -25,7 +26,7 @@ INVALID_REASONS = {
     "angle_below_minimum": {"angle-invalid-unequal", "duplicate-point", "negative-real-violation",
                             "rounded-violation", "narrow-band-violation", "odd-pell-duplicate",
                             "radical-first-violation", "integer-first-violation", "common-factor-violation",
-                            "nonconsecutive-violation"},
+                            "nonconsecutive-violation", "half-band-violation", "root-scale-violation"},
     "invalid_json": {"deep-nesting", "duplicate-key", "exponent-coordinate", "float-coordinate",
                      "infinity-token", "invalid-utf8", "malformed-json", "nan-token",
                      "negative-infinity-token", "overlong-integer"},
@@ -202,8 +203,11 @@ class KissingTimingTests(unittest.TestCase):
         from verify.kissing import TimingGateError, check_timing
 
         check_timing("workload", 0.5)
-        for seconds in (0, 1.0, 1.25, math.nan):
+        for seconds in (1.0, 1.25):
             with self.subTest(seconds=seconds), self.assertRaises(TimingGateError):
+                check_timing("workload", seconds)
+        for seconds in (0, -0.5, math.nan, math.inf, -math.inf):
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "finite and positive"):
                 check_timing("workload", seconds)
 
     def test_timing_rejects_memory_mismatch_before_docker(self):
@@ -268,6 +272,8 @@ class KissingNumberTests(unittest.TestCase):
             ("rational-dot-valid", []),
             ("common-factor-violation", [(0, 1)]),
             ("nonconsecutive-violation", [(0, 2)]),
+            ("half-band-violation", [(0, 1)]),
+            ("root-scale-violation", [(0, 1)]),
         ):
             with self.subTest(fixture=name):
                 points = json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"]
@@ -302,6 +308,42 @@ class KissingNumberTests(unittest.TestCase):
                     with patch("pathlib.Path", paths.__getitem__):
                         runpy.run_path(str(SOURCE / "score.py"), run_name="__main__")
                     self.assertEqual(json.loads(result.read_bytes()), expected)
+
+    def test_point_cap_allows_angle_validation(self):
+        dimension = self.scorer["DIMENSION"]
+        point_cap = self.entry["display_rule"]["offset"]
+        point = [1] + [0] * (dimension - 1)
+        raw = json.dumps({"points": [point] * point_cap}).encode()
+        self.assertEqual(self.scorer["grade"](raw), {"status": "invalid", "reason": "angle_below_minimum"})
+
+    def test_fixed_point_dot_error_stays_inside_band(self):
+        pairs = [[
+            [1856134, 1689529, 1204902, 1239379, 1356961, 1053124, 1888963, 1090310, 1847598, 1765361, 1864861],
+            [1776356, 1811415, 1005255, 1671604, 1614478, 1170037, 1698215, 1263988, 1544760, 1229033, 1413500],
+        ]]
+        for name in ("angle-boundary", "half-band-violation", "root-scale-violation"):
+            pairs.append(json.loads((SOURCE / "tests" / name / "points.json").read_bytes())["points"])
+
+        scale = self.scorer["UNIT_SCALE"]
+        fixed_point_unit = self.scorer["fixed_point_unit"]
+        vector = self.scorer["vector"]
+        with localcontext() as context:
+            context.prec = 100
+            root = Decimal(2).sqrt()
+
+            def coordinates(point):
+                return [Decimal(value) if type(value) is int else value[0] + value[1] * root for value in point]
+
+            errors = []
+            for x, y in pairs:
+                left, right = coordinates(x), coordinates(y)
+                norm_product = (math.sumprod(left, left) * math.sumprod(right, right)).sqrt()
+                exact_dot = math.sumprod(left, right) / norm_product
+                fixed_dot = math.sumprod(fixed_point_unit(vector(x)), fixed_point_unit(vector(y)))
+                errors.append(abs(fixed_dot - exact_dot * scale**2) / scale)
+            band = Decimal(self.scorer["DOT_ERROR"]) / scale
+            self.assertLess(max(errors) + Decimal("0.25"), band,
+                            "The maximum fixed-point dot error needs a margin of 0.25 fixed-point units.")
 
     def test_fixed_point_filter_matches_exact_angles(self):
         cap = self.scorer["COORDINATE_CAP"]
