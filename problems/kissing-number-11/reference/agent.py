@@ -14,6 +14,7 @@ points = []
 for i, j in combinations(range(DIMENSION), 2):
     for a, b in product((-1, 1), repeat=2):
         point = [0] * DIMENSION
-        point[i], point[j] = a, b
+        scale = i + j + 1
+        point[i], point[j] = scale * a, scale * b
         points.append(point)
 (answer / "points.json").write_text(json.dumps({"points": points}), encoding="utf-8")

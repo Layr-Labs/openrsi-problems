@@ -1,7 +1,13 @@
 from pathlib import Path
 from shutil import copyfile
 
-try:
-    copyfile(Path("/candidate/points.json"), Path("/work/submission"))
-except FileNotFoundError:
-    raise SystemExit(1)
+
+def build(candidate, submission):
+    try:
+        copyfile(candidate, submission)
+    except (FileNotFoundError, IsADirectoryError):
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    build(Path("/candidate/points.json"), Path("/work/submission"))

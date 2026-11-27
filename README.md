@@ -9,6 +9,7 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 | --- | --- | --- |
 | ECDSA Fail | [problems/ecdsa.fail](problems/ecdsa.fail) | Research elliptic-curve point-addition circuits |
 | Echo 42 | [problems/echo.42](problems/echo.42) | Exercise execution and attestation without model calls |
+| Kissing number in 11 dimensions | [problems/kissing-number-11](problems/kissing-number-11) | Find directions separated by at least 60 degrees |
 
 Each problem owns its statement, resources, evaluator source, package definition,
 and examples. The manager downloads signed releases from the configured catalog;

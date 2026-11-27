@@ -1,5 +1,7 @@
 """Run the model-free Problems verification loop and retain replay evidence."""
 import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 import check_contract
+import display_metadata
 import problem
 import problem_check
 import problem_delivery
@@ -27,6 +30,22 @@ KISSING = ROOT / "problems/kissing-number-11"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
+TIMING_GATE = 1.0
+ARM64_TIMING_BUDGET = 0.5
+
+
+@dataclass(frozen=True)
+class ReleaseLeg:
+    source: Path
+    name: str
+    rebuild: bool = False
+    display: bool = False
+
+
+RELEASES = (
+    ReleaseLeg(ECHO, "echo", rebuild=True),
+    ReleaseLeg(KISSING, KISSING.name, display=True),
+)
 
 
 class VerificationError(ValueError):
@@ -48,7 +67,7 @@ def grade_rows(report):
 
 def fixture_base_image(override):
     bases = set()
-    for source in (ADDITION_CHAIN, ECHO, PROTECTED, KISSING):
+    for source in (ADDITION_CHAIN, PROTECTED, *(leg.source for leg in RELEASES)):
         _, spec, _ = problem.validate(source)
         env = check_contract.environment(source, problem)
         dependency = env["dependencies"]
@@ -214,7 +233,18 @@ class Verification:
         for path in (source, store / "catalog.json"):
             shutil.copyfile(path, self.directory / ("catalog-" + path.name))
         self.evidence["catalog"] = releases
-        return args, store, f"{releases[ECHO.name]['package_sha256']}.tar"
+        first = next(iter(releases.values()))
+        return args, store, f"{first['package_sha256']}.tar"
+
+    def fault_scorer(self, name, source, mutation):
+        folder = self.scratch / name
+        shutil.copytree(source, folder)
+        scorer = folder / "score.py"
+        scorer.rename(folder / "original_score.py")
+        with (folder / "Dockerfile").open("a") as recipe:
+            recipe.write("\nCOPY original_score.py /opt/problem/\n")
+        scorer.write_text(mutation)
+        return folder
 
     def prove(self, scratch, arch, catalog):
         args, store, archive_name = catalog
@@ -228,12 +258,15 @@ class Verification:
         self.proof("tampered-archive", code == 1 and "Problem package digest mismatch." in log,
                    "Pinned consumer rejected the archive digest.")
 
-        source = scratch / "invalid-acceptance"
-        shutil.copytree(ADDITION_CHAIN, source)
-        scorer = source / "score.py"
-        original = scorer.read_text()
-        write = 'Path("/output/result.json").write_text'
-        scorer.write_text(original.replace(write, 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + write))
+        source = self.fault_scorer("invalid-acceptance", ADDITION_CHAIN, """import json
+from pathlib import Path
+from runpy import run_path
+
+run_path("/opt/problem/original_score.py")
+result = Path("/output/result.json")
+if json.loads(result.read_bytes())["status"] == "invalid":
+    result.write_text(json.dumps({"status": "evaluated", "score": 5}))
+""")
         report = self.check("fault-invalid-acceptance", source, target=arch, expected_exit=1)
         cases = {case["name"]: case for case in report["checks"]}
         self.proof("invalid-acceptance", report["failure_kind"] == "expectation_mismatch"
@@ -241,11 +274,18 @@ class Verification:
                    and all(row["status"] == "evaluated" for row in cases["invalid-chain"]["attempts"]),
                    "An invalid candidate scored in both runs.")
 
-        source = scratch / "grade-drift"
-        shutil.copytree(ECHO, source)
-        scorer = source / "score.py"
-        scorer.write_text(scorer.read_text().replace("1 if correct else 0",
-                          '__import__("time").monotonic_ns() // 1000 if correct else 0'))
+        source = self.fault_scorer("grade-drift", ECHO, """import json
+from pathlib import Path
+from runpy import run_path
+from time import monotonic_ns
+
+run_path("/opt/problem/original_score.py")
+result = Path("/output/result.json")
+grade = json.loads(result.read_bytes())
+if grade["score"] == 1:
+    grade["score"] = monotonic_ns() // 1000
+    result.write_text(json.dumps(grade))
+""")
         report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
         grades = grade_rows(report).get("correct", [])
         self.proof("grade-drift", report["failure_kind"] == "repeatability_mismatch"
@@ -256,8 +296,7 @@ class Verification:
 
         source = scratch / "grader-network"
         shutil.copytree(ECHO, source)
-        scorer = source / "score.py"
-        scorer.write_text("""import errno
+        (source / "score.py").write_text("""import errno
 import socket
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -269,7 +308,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         print("Verification probe: scorer has no network route.")
         raise SystemExit(23)
 raise SystemExit(24)
-""" + scorer.read_text())
+""")
         report = self.check("fault-grader-network", source, target=arch, expected_exit=1)
         logs = self.directory / "fault-grader-network/logs"
         probe_message = "Verification probe: scorer has no network route."
@@ -278,117 +317,106 @@ raise SystemExit(24)
                    and any(probe_message in p.read_text(errors="replace")
                            for p in logs.glob("*-scorer.log")), "The grader could not open a network route.")
 
-        source = scratch / "kissing-rounded-boundary"
-        shutil.copytree(KISSING, source)
-        scorer = source / "score.py"
-        exact = "return a * a > 2 * b * b"
-        original = scorer.read_text()
-        require(original.count(exact) == 1, "The kissing boundary fault could not locate the exact comparison.")
-        scorer.write_text(original.replace(exact, "return a + b * 2.0**0.5 > 0"))
-        report = self.check("fault-kissing-rounded-boundary", source, target=arch, expected_exit=1)
-        failures = [case for case in report["checks"] if not case["passed"]]
-        self.proof("kissing-rounded-boundary", report["failure_kind"] == "expectation_mismatch"
-                   and report["repeatability"]["passed"]
-                   and [case["name"] for case in failures] == ["rounded-violation"]
-                   and all(row["status"] == "evaluated" and row["metrics"]["kissing_number"] == 2
-                           for row in failures[0]["attempts"]),
-                   "Rounding the distance comparison accepted the near-boundary violation twice.")
+        for name, branch, wrongly_accepted, wrongly_rejected in (
+            ("kissing-rounded-boundary", "a >= 0 > b", "rounded-violation", "positive-real-valid"),
+            ("kissing-sign-branch", "a < 0 < b", "negative-real-violation", "negative-real-valid"),
+        ):
+            source = self.fault_scorer(name, KISSING, f"""import json
+from pathlib import Path
+from runpy import run_path
 
-        source = scratch / "kissing-per-pair-maximum"
-        shutil.copytree(KISSING, source)
-        scorer = source / "score.py"
-        marker = "        a, b = dot(x, y)\n"
-        original = scorer.read_text()
-        require(original.count(marker) == 1, "The kissing per-pair fault could not locate the distance calculation.")
-        scorer.write_text(original.replace(marker, marker + """        if positive(x_a - y_a, x_b - y_b):
-            max_a, max_b = x_a, x_b
-        else:
-            max_a, max_b = y_a, y_b
-"""))
-        report = self.check("fault-kissing-per-pair-maximum", source, target=arch, expected_exit=1)
-        failures = [case for case in report["checks"] if not case["passed"]]
-        self.proof("kissing-per-pair-maximum", report["failure_kind"] == "expectation_mismatch"
-                   and report["repeatability"]["passed"]
-                   and [case["name"] for case in failures] == ["global-distance"]
-                   and all(row["status"] == "evaluated" for row in failures[0]["attempts"]),
-                   "Using only the two endpoints' norms accepted the global distance violation twice.")
+scorer = run_path("/opt/problem/original_score.py")
+grade = scorer["grade"]
+positive = scorer["positive"]
+
+def rounded(a, b):
+    if {branch}:
+        return a + b * 2.0**0.5 > 0
+    return positive(a, b)
+
+grade.__globals__["positive"] = rounded
+with Path("/input/submission").open("rb") as submission:
+    result = grade(submission.read(scorer["MAX_SUBMISSION_BYTES"] + 1))
+Path("/output/result.json").write_text(json.dumps(result), encoding="utf-8")
+""")
+            report = self.check(f"fault-{name}", source, target=arch, expected_exit=1)
+            failures = {case["name"]: case["attempts"] for case in report["checks"] if not case["passed"]}
+            self.proof(name, report["failure_kind"] == "expectation_mismatch"
+                       and report["repeatability"]["passed"]
+                       and failures.keys() == {wrongly_accepted, wrongly_rejected}
+                       and all(row["status"] == "evaluated" and row.get("metrics", {}).get("kissing_number") == 2
+                               for row in failures[wrongly_accepted])
+                       and all(row["status"] == "invalid" and row.get("reason") == "angle_below_minimum"
+                               for row in failures[wrongly_rejected]),
+                       "Floating-point rounding reversed both near-boundary fixture outcomes.")
 
     def proof(self, name, detected, reason):
         self.evidence["faults"][name] = {"turned_red": detected, "evidence": reason if detected else None}
         require(detected, f"{name} did not turn red for the expected reason.")
 
-    def check_rebuilt_echo(self):
-        _, checks, files = problem.validate(ECHO)
-        source = self.scratch / "echo-first-source"
+    def check_rebuilt(self, leg, delivery):
+        _, checks, files = problem.validate(leg.source)
+        source = self.scratch / f"{leg.name}-first-source"
         problem.copy_files(files, source)
-        output = self.directory / "echo-first-build"
-        output.mkdir()
-        engine = problem_check.DockerChecks(problem, check_contract.environment(ECHO, problem), output)
-        engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
-        build = self.evidence["echo_first_build"] = {"logs": self.relative(engine.logs)}
-        print("Running echo-first-build", flush=True)
-        try:
+        build = self.evidence[f"{leg.name}_first_build"] = {}
+        with self.evaluator_engine(f"{leg.name}-first-build", leg.source, build) as engine:
             evaluator = engine.build(source, checks["dockerfile"])
-            archive = self.scratch / "echo-first-image.tar.gz"
+            archive = self.scratch / f"{leg.name}-first-image.tar.gz"
             config = problem_delivery.export_image(evaluator, archive)
-            # Loading registers the attestation, and the build tag keeps it alive for the second export.
             build.update(evaluator_image=config, loaded_evaluator_image=engine.load(archive, config))
-            prepared = self.check("echo-delivery", ECHO)
+            prepared = self.check(delivery.name, leg.source)
             require(config == prepared["runtime"]["evaluator_image"],
-                    "Repeated Echo builds produced different evaluator images.")
-            return prepared
-        finally:
-            primary_error = sys.exception()
-            try:
-                engine.close()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                if primary_error is None:
-                    raise
-                build["cleanup_error"] = str(error)
-                print(f"Echo build cleanup failed: {error}", file=sys.stderr)
+                    f"Repeated {leg.name} builds produced different evaluator images.")
+        if self.containerd_store:
+            with (tarfile.open(delivery / "package.tar") as package,
+                  tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
+                index = json.load(image.extractfile("index.json"))
+            self.evidence[f"{leg.name}_rebuild_index"] = index
+            require(any("io.containerd.manifest.subject" in descriptor.get("annotations", {})
+                        for descriptor in index["manifests"]),
+                    f"The rebuilt {leg.name} delivery lacks a top-level containerd referrer.")
+        return prepared
 
-    def check_kissing(self, arch):
-        name = KISSING.name
-        native = self.check(f"{name}-native", KISSING, target=arch)
-        delivery = self.directory / f"{name}-delivery"
-        prepared = self.check(delivery.name, KISSING)
-        replay = self.check(f"{name}-replay", KISSING, prepared=delivery)
+    def check_release(self, leg, arch, entries):
+        native = self.check(f"{leg.source.name}-native", leg.source, target=arch)
+        delivery = self.directory / f"{leg.name}-delivery"
+        prepared = self.check_rebuilt(leg, delivery) if leg.rebuild else self.check(delivery.name, leg.source)
+        replay = self.check(f"{leg.name}-replay", leg.source, prepared=delivery)
         require(prepared["files"] == replay["files"] and grade_rows(prepared) == grade_rows(replay),
-                "Kissing package replay changed the delivery bytes or complete grades.")
+                f"{leg.name} package replay changed the delivery bytes or complete grades.")
         require(grade_rows(native) == grade_rows(prepared),
-                "Native and ARM64 kissing grades differ across complete per-case results.")
-        self.evidence["kissing_number_architectures"] = {
-            "native": arch, "delivery": "arm64", "complete_results_equal": True,
-        }
-        self.time_kissing(arch)
+                f"{leg.name} native and package grades differ.")
+
+        if leg.display:
+            definition = problem.json_read(leg.source / "definition.json")
+            entry = entries.get((definition["id"], definition["release"]))
+            require(entry is not None, f"{leg.name} release is missing its display metadata.")
+            for report in (prepared, replay):
+                for attempts in grade_rows(report).values():
+                    for grade in attempts:
+                        display_metadata.check_grade(entry, grade)
+            if arch == "amd64":
+                self.evidence["kissing_number_architectures"] = {
+                    "native": arch, "delivery": "arm64", "complete_results_equal": True,
+                }
+            else:
+                self.evidence["skips"]["kissing-number-x86-64-comparison"] = (
+                    "The native and delivery runs are both ARM64. The x86-64 comparison requires a native Linux x86-64 runner.")
         return delivery
 
-    def time_kissing(self, arch):
-        _, checks, files = problem.validate(KISSING)
-        source = self.scratch / "kissing-timing-source"
-        problem.copy_files(files, source)
-        output = self.directory / "kissing-timing"
+    @contextmanager
+    def evaluator_engine(self, name, source, evidence, arch=None):
+        output = self.directory / name
         output.mkdir()
-        env = check_contract.environment(KISSING, problem)
-        env["requirements"]["architecture"] = arch
+        env = check_contract.environment(source, problem)
+        if arch:
+            env["requirements"]["architecture"] = arch
         engine = problem_check.DockerChecks(problem, env, output)
         engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
-        working = problem.writable(self.scratch / "kissing-timing-output")
-        script = ROOT / "verify/kissing_timing.py"
-        timing = self.evidence["kissing_number_timing"] = {
-            "logs": self.relative(engine.logs), "cpus": env["limits"]["scorer"]["cpus"],
-        }
-        print("Running kissing-number-timing", flush=True)
+        evidence["logs"] = self.relative(engine.logs)
+        print(f"Running {name}", flush=True)
         try:
-            evaluator = engine.build(source, checks["dockerfile"])
-            status, log = engine.run(evaluator, ["python", "/measure.py"],
-                                     [(script, "/measure.py", False), (working, "/output", True)],
-                                     "/output", user="20001:20001")
-            require(status == 0, f"Kissing timing failed (exit {status}). {log[-1800:].strip()}")
-            timing.update(json.loads(log), evaluator_image=evaluator)
-            require(ARCH[timing["architecture"]] == arch and timing["cpus"] == 1,
-                    "The kissing timer must run natively on one CPU.")
-            require(0 < timing["seconds"] < 1, f"Kissing full scan took {timing['seconds']:.3f}s.")
+            yield engine
         finally:
             primary_error = sys.exception()
             try:
@@ -396,8 +424,59 @@ raise SystemExit(24)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 if primary_error is None:
                     raise
-                timing["cleanup_error"] = str(error)
-                print(f"Kissing timing cleanup failed: {error}", file=sys.stderr)
+                evidence["cleanup_error"] = str(error)
+                print(f"{name} cleanup failed: {error}", file=sys.stderr)
+
+    def time_kissing(self, arch, prove):
+        definition, checks, files = problem.validate(KISSING)
+        policy = definition["evaluator"]
+        source = self.scratch / "kissing-timing-source"
+        problem.copy_files(files, source)
+        candidate = problem.writable(self.scratch / "kissing-timing-candidate")
+        working = problem.writable(self.scratch / "kissing-timing-work")
+        output = problem.writable(self.scratch / "kissing-timing-output")
+        script = ROOT / "verify/kissing_timing.py"
+        record = source / "tests/alphaevolve-594/points.json"
+        mounts = [(script, "/measure.py", False), (record, "/record.json", False),
+                  (candidate, "/candidate", True), (working, "/work", True),
+                  (working, "/input", False), (output, "/output", True)]
+        timing = self.evidence["kissing_number_timing"] = {"gate_seconds": TIMING_GATE, "workloads": {}}
+        with self.evaluator_engine("kissing-timing", KISSING, timing, arch) as engine:
+            evaluator = engine.build(source, checks["dockerfile"])
+            cpus = engine.env["limits"]["scorer"]["cpus"]
+            timing.update(cpus=cpus, evaluator_image=evaluator)
+
+            def measure(name, commands):
+                status, log = engine.run(evaluator, ["python", "/measure.py", name, json.dumps(commands)],
+                                         mounts, "/output", user="20001:20001")
+                require(status == 0, f"Kissing timing failed (exit {status}). {log[-1800:].strip()}")
+                result = json.loads(log)
+                require(ARCH[result["architecture"]] == arch and cpus == 1,
+                        "The kissing timer must run natively on one CPU.")
+                return result
+
+            for name in ("scaled_record", "late_violation"):
+                result = timing["workloads"][name] = measure(name, policy)
+                self.check_kissing_time(name, result)
+                if arch == "arm64":
+                    require(result["median_seconds"] <= ARM64_TIMING_BUDGET,
+                            f"Kissing {name} exceeds the {ARM64_TIMING_BUDGET:g}s ARM64 budget.")
+
+            if prove:
+                delay = ["python", "-c", "import runpy, sys, time; time.sleep(float(sys.argv[1])); "
+                         "runpy.run_path(sys.argv[2], run_name='__main__')",
+                         str(TIMING_GATE), policy["score"][1]]
+                result = timing["seeded_slowdown"] = measure("scaled_record", {**policy, "score": delay})
+                try:
+                    self.check_kissing_time("scaled_record", result)
+                except VerificationError as error:
+                    self.proof("kissing-timing", True, str(error))
+                else:
+                    self.proof("kissing-timing", False, "The slow grader should exceed the timing gate.")
+
+    def check_kissing_time(self, name, result):
+        seconds = result["median_seconds"]
+        require(0 < seconds < TIMING_GATE, f"Kissing {name} median {seconds:.3f}s exceeds the {TIMING_GATE:g}s gate.")
 
     def drive(self, scratch, arch, prove):
         if arch == "arm64":
@@ -409,26 +488,13 @@ raise SystemExit(24)
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)
         addition = self.check("addition-chain-native", ADDITION_CHAIN, target=arch)
-        echo = self.check("echo.42-native", ECHO, target=arch)
         if arch == "amd64":
             arm_addition = self.check("addition-chain-arm64", ADDITION_CHAIN, target="arm64")
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
-        echo_delivery = self.directory / "echo-delivery"
-        prepared = self.check_rebuilt_echo()
-        if self.containerd_store:
-            with (tarfile.open(echo_delivery / "package.tar") as package,
-                  tarfile.open(fileobj=package.extractfile("evaluator.tar.gz"), mode="r:gz") as image):
-                index = json.load(image.extractfile("index.json"))
-            self.evidence["echo_rebuild_index"] = index
-            require(any("io.containerd.manifest.subject" in descriptor.get("annotations", {})
-                        for descriptor in index["manifests"]),
-                    "The rebuilt Echo delivery lacks a top-level containerd referrer.")
-        replayed = self.check("echo-replay", ECHO, prepared=echo_delivery)
-        require(prepared["files"] == replayed["files"] and grade_rows(prepared) == grade_rows(replayed),
-                "Prepared replay changed the delivery bytes or grades.")
-        require(grade_rows(prepared) == grade_rows(echo), "Native and package Echo grades differ.")
-        kissing_delivery = self.check_kissing(arch)
-        catalog = self.sign_and_read(scratch, {ECHO: echo_delivery, KISSING: kissing_delivery})
+        entries = display_metadata.load_catalog(ROOT / "catalog/display-metadata.json")
+        deliveries = {leg.source: self.check_release(leg, arch, entries) for leg in RELEASES}
+        self.time_kissing(arch, prove)
+        catalog = self.sign_and_read(scratch, deliveries)
         if prove:
             self.prove(scratch, arch, catalog)
 

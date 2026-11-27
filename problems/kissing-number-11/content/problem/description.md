@@ -12,7 +12,9 @@ This example contains one point whose first coordinate is the square root of two
 {"points": [[[0, 1], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]}
 ```
 
-Find the largest squared distance from any submitted point to the origin. The squared distance between every pair of submitted points must be at least that large. Equality is allowed. Repeated points violate this rule. This distance test guarantees the minimum angle and is checked with exact integer arithmetic.
+The grader rejects missing files, directories in place of the answer file, invalid UTF-8 or JSON, duplicate keys, extra keys, empty lists and points of the wrong dimension. It also rejects strings, booleans, decimal or exponent notation (including `1.0` and `1e3`), nonfinite values and coefficient pairs of the wrong length.
+
+Every point must be nonzero. For each pair of points, a nonpositive dot product passes. For a positive dot product, four times its square must be at most the product of the two squared lengths. Equality is allowed. This checks the 60-degree limit exactly and rejects repeated directions even when the points have different lengths.
 
 ## Scoring
 
