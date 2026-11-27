@@ -23,28 +23,43 @@ class KissingNumberTests(unittest.TestCase):
     def test_catalog_display_recovers_each_evaluated_fixture(self):
         catalog = read_json(ROOT / "catalog/display-metadata.json")
         self.assertEqual(catalog["schema_version"], 1)
-        entry, = catalog["packages"]
-        definition = read_json(ROOT / "problems" / entry["id"] / "definition.json")
-        self.assertEqual((entry["id"], entry["release"]), (definition["id"], definition["release"]))
+        definition = read_json(SOURCE / "definition.json")
+        entry, = (package for package in catalog["packages"]
+                  if (package["id"], package["release"]) == (definition["id"], definition["release"]))
         self.assertEqual((entry["unit"], entry["native_direction"]), ("points", "maximize"))
         self.assertEqual(entry["display_rule"]["operation"], "offset_minus_score")
-        self.assertEqual(entry["display_rule"]["offset"], self.scorer.UPPER_BOUND)
+        offset = entry["display_rule"]["offset"]
+        self.assertEqual(offset, self.scorer.UPPER_BOUND)
+        target = entry["target_score"]
+        self.assertIs(type(target), int)
+        self.assertGreaterEqual(target, 0)
+        self.assertLess(target, offset)
+        self.assertEqual(offset - target, 439)
         for case in self.checks["tests"]:
             with self.subTest(fixture=case["name"]):
                 candidate = SOURCE / case["candidate"] / "points.json"
                 result = self.scorer.grade(candidate.read_bytes())
                 self.assertEqual({key: result[key] for key in case["expected"]}, case["expected"])
                 if result["status"] == "evaluated":
-                    native = entry["display_rule"]["offset"] - result["score"]
+                    native = offset - result["score"]
                     self.assertEqual(native, result["metrics"][entry["native_value"]])
                     self.assertEqual(native, len(read_json(candidate)["points"]))
 
-    def test_rounded_angular_violation_is_rejected(self):
+    def test_grader_uses_the_global_maximum_norm(self):
+        candidate = SOURCE / "tests/global-distance/points.json"
+        self.assertEqual(self.scorer.grade(candidate.read_bytes()),
+                         {"status": "invalid", "reason": "distance_below_minimum"})
+        accepted = SOURCE / "tests/unequal-norms/points.json"
+        self.assertEqual(self.scorer.grade(accepted.read_bytes()),
+                         {"status": "evaluated", "score": 866, "metrics": {"kissing_number": 2}})
+
+    def test_rounded_distance_violation_is_rejected(self):
         cases = {case["name"]: case for case in self.checks["tests"]}
         candidate = SOURCE / cases["rounded-violation"]["candidate"] / "points.json"
         points = read_json(candidate)["points"]
         x, y = [[float(c[0]) + c[1] * 2.0**0.5 if isinstance(c, list) else float(c)
                  for c in point] for point in points]
-        self.assertEqual(2 * sum(a * b for a, b in zip(x, y)), sum(a * a for a in x))
+        self.assertEqual(sum((a - b)**2 for a, b in zip(x, y)),
+                         max(sum(c*c for c in point) for point in (x, y)))
         self.assertEqual(self.scorer.grade(candidate.read_bytes()),
-                         {"status": "invalid", "reason": "angle_below_minimum"})
+                         {"status": "invalid", "reason": "distance_below_minimum"})

@@ -79,6 +79,18 @@ catalog. Its provenance contains full Git revisions only. Duplicate id/release
 pairs are rejected; change the release identifier for an update. Different bytes
 produce different archive and manifest hashes, which official challenges bind.
 
+## Release display metadata
+
+The source catalog in [`catalog/display-metadata.json`](../catalog/display-metadata.json)
+describes the native value and its display rule for each listed release.
+An optional `target_score` is a nonnegative integer in the stored, lower-is-better
+score. A score at or below the target counts as a hit. Use the release's display
+rule to show the target as a native value.
+
+The proposed target for Kissing number in 11 dimensions is 429, displayed as
+439 points, one above the Lambda11 lattice's 438. Bowen approves the target with
+the release.
+
 ## Static delivery and app handoff
 
 Serve only `source.json`, `catalog.json`, and `<64-hex-sha256>.tar` over HTTPS:

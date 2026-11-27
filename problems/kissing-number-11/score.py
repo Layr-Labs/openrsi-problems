@@ -12,7 +12,7 @@ except ImportError:
 
 DIMENSION = 11
 UPPER_BOUND = 868
-COORDINATE_CAP = 10**13
+COORDINATE_CAP = 2**79
 COEFFICIENT_DIGITS = len(str(COORDINATE_CAP))
 MAX_SUBMISSION_BYTES = 512 * 1024
 
@@ -72,11 +72,11 @@ def dot(x, y):
     return pp + 2 * qq, mixed
 
 
-def angular_violations(points, norm):
-    norm_a, norm_b = norm
-    for x, y in combinations(points, 2):
+def distance_violations(points, norms, maximum):
+    max_a, max_b = maximum
+    for (x, (x_a, x_b)), (y, (y_a, y_b)) in combinations(zip(points, norms), 2):
         a, b = dot(x, y)
-        yield positive(2 * a - norm_a, 2 * b - norm_b)
+        yield positive(max_a + 2 * a - x_a - y_a, max_b + 2 * b - x_b - y_b)
 
 
 def grade(raw, *, scan_pairs=any):
@@ -96,13 +96,15 @@ def grade(raw, *, scan_pairs=any):
         points = list(map(vector, points))
     except ValueError:
         return invalid("invalid_point")
-    norm = dot(points[0], points[0])
-    if norm == (0, 0):
-        return invalid("zero_norm")
-    if any(dot(point, point) != norm for point in points[1:]):
-        return invalid("unequal_norms")
-    if scan_pairs(angular_violations(points, norm)):
-        return invalid("angle_below_minimum")
+    norms = [dot(point, point) for point in points]
+    maximum = (0, 0)
+    for a, b in norms:
+        if (a, b) == (0, 0):
+            return invalid("zero_norm")
+        if positive(a - maximum[0], b - maximum[1]):
+            maximum = (a, b)
+    if scan_pairs(distance_violations(points, norms, maximum)):
+        return invalid("distance_below_minimum")
     return {"status": "evaluated", "score": UPPER_BOUND - len(points),
             "metrics": {"kissing_number": len(points)}}
 

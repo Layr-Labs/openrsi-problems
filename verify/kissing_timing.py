@@ -14,9 +14,11 @@ def measure():
     points = []
     for mask in range(UPPER_BOUND):
         signs = [-1 if mask & (1 << index) else 1 for index in range(DIMENSION)]
-        points.append([[sign * p, sign * q] for sign, (p, q) in zip(signs, coefficients)])
+        point = [[sign * p, sign * q] for sign, (p, q) in zip(signs, coefficients)]
+        point[0][1] += signs[0] * mask
+        points.append(point)
     submission = Path("/output/points.json")
-    submission.write_text(json.dumps({"points": points}), encoding="utf-8")
+    submission.write_text(json.dumps({"points": points}, separators=(",", ":")), encoding="utf-8")
     comparisons = 0
 
     def scan_all(violations):
@@ -29,8 +31,8 @@ def measure():
     started = perf_counter()
     result = grade(submission.read_bytes(), scan_pairs=scan_all)
     elapsed = perf_counter() - started
-    if comparisons != comb(UPPER_BOUND, 2) or result != {"status": "invalid", "reason": "angle_below_minimum"}:
-        raise ValueError("The timing workload did not reach every angular comparison.")
+    if comparisons != comb(UPPER_BOUND, 2) or result != {"status": "invalid", "reason": "distance_below_minimum"}:
+        raise ValueError("The timing workload did not reach every distance comparison.")
     return {"architecture": platform.machine(), "points": len(points), "comparisons": comparisons,
             "coordinate_cap": COORDINATE_CAP, "seconds": elapsed, "result": result}
 

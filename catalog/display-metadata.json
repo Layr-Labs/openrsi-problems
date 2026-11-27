@@ -7,6 +7,7 @@
       "native_value": "kissing_number",
       "unit": "points",
       "native_direction": "maximize",
+      "target_score": 429,
       "display_rule": {
         "operation": "offset_minus_score",
         "offset": 868
