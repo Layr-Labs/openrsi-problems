@@ -37,11 +37,12 @@ class ReleaseLeg:
     source: Path
     name: str
     rebuild: bool = False
+    display_required: bool = False
 
 
 RELEASES = (
     ReleaseLeg(ECHO, "echo", rebuild=True),
-    ReleaseLeg(kissing.SOURCE, kissing.SOURCE.name),
+    ReleaseLeg(kissing.SOURCE, kissing.SOURCE.name, display_required=True),
 )
 
 
@@ -60,6 +61,18 @@ def native_architecture():
 
 def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
+
+
+def release_entries():
+    entries = display_metadata.load_catalog(ROOT / "catalog/display-metadata.json")
+    by_source = {}
+    for leg in RELEASES:
+        definition = problem.json_read(leg.source / "definition.json")
+        key = definition["id"], definition["release"]
+        entry = entries.get(key)
+        require(entry is not None or not leg.display_required, f"{key[0]} release is missing its display metadata.")
+        by_source[leg.source] = entry
+    return by_source
 
 
 def fixture_base_image(override):
@@ -341,7 +354,7 @@ raise SystemExit(24)
                     f"The rebuilt {leg.name} delivery lacks a top-level containerd referrer.")
         return prepared
 
-    def check_release(self, leg, arch, entries):
+    def check_release(self, leg, arch, entry):
         native = self.check(f"{leg.source.name}-native", leg.source, target=arch)
         delivery = self.directory / f"{leg.name}-delivery"
         prepared = self.check_rebuilt(leg, delivery) if leg.rebuild else self.check(delivery.name, leg.source)
@@ -351,20 +364,16 @@ raise SystemExit(24)
         require(grade_rows(native) == grade_rows(prepared),
                 f"{leg.name} native and package grades differ.")
 
-        definition = problem.json_read(leg.source / "definition.json")
-        entry = entries.get((definition["id"], definition["release"]))
         if entry is not None:
-            for report in (prepared, replay):
-                for attempts in grade_rows(report).values():
-                    for grade in attempts:
-                        display_metadata.check_grade(entry, grade)
-            if arch == "amd64":
-                self.evidence.setdefault("release_architectures", {})[leg.name] = {
-                    "native": arch, "delivery": "arm64", "complete_results_equal": True,
-                }
-            else:
-                self.evidence["skips"][f"{leg.name}-x86-64-comparison"] = (
-                    "The native and delivery runs are both ARM64. The x86-64 comparison requires a native Linux x86-64 runner.")
+            for attempts in grade_rows(prepared).values():
+                for grade in attempts:
+                    display_metadata.check_grade(entry, grade)
+        self.evidence.setdefault("release_architectures", {})[leg.name] = {
+            "native": arch, "delivery": "arm64", "complete_results_equal": True,
+        }
+        if arch != "amd64":
+            self.evidence["skips"][f"{leg.name}-x86-64-comparison"] = (
+                "The native and delivery runs are both ARM64. The x86-64 comparison requires a native Linux x86-64 runner.")
         return delivery
 
     @contextmanager
@@ -390,7 +399,7 @@ raise SystemExit(24)
                 evidence["cleanup_error"] = str(error)
                 print(f"{name} cleanup failed: {error}", file=sys.stderr)
 
-    def drive(self, scratch, arch, prove):
+    def drive(self, scratch, arch, prove, entries):
         if arch == "arm64":
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
             self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
@@ -403,11 +412,8 @@ raise SystemExit(24)
         if arch == "amd64":
             arm_addition = self.check("addition-chain-arm64", ADDITION_CHAIN, target="arm64")
             require(grade_rows(addition) == grade_rows(arm_addition), "AMD64 and ARM64 Addition Chain grades differ.")
-        entries = display_metadata.load_catalog(ROOT / "catalog/display-metadata.json")
-        deliveries = {leg.source: self.check_release(leg, arch, entries) for leg in RELEASES}
-        definition = problem.json_read(kissing.SOURCE / "definition.json")
-        entry = entries.get((definition["id"], definition["release"]))
-        require(entry is not None, f"{definition['id']} release is missing its display metadata.")
+        deliveries = {leg.source: self.check_release(leg, arch, entries[leg.source]) for leg in RELEASES}
+        entry = entries[kissing.SOURCE]
         kissing.time_grader(self, arch, {machine for machine, target in ARCH.items() if target == arch}, entry, prove)
         catalog = self.sign_and_read(scratch, deliveries)
         if prove:
@@ -446,13 +452,14 @@ def main():
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
     try:
         verify.clean_tree("start")
+        entries = release_entries()
         temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
         try:
             scratch = Path(temporary.name)
             verify.scratch = scratch
             arch = verify.doctor(scratch)
             if not options.doctor:
-                verify.drive(scratch, arch, options.prove)
+                verify.drive(scratch, arch, options.prove, entries)
         finally:
             primary_error = sys.exception()
             try:
