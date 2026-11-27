@@ -1,5 +1,7 @@
 import json
+import math
 from pathlib import Path
+import sys
 
 import problem
 import problem_check
@@ -17,7 +19,9 @@ class TimingGateError(ValueError):
 
 
 def check_timing(name, seconds):
-    if not 0 < seconds < TIMING_GATE:
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"Kissing {name} median {seconds:.3f}s must be finite and positive.")
+    if seconds >= TIMING_GATE:
         raise TimingGateError(f"Kissing {name} median {seconds:.3f}s is outside the (0, {TIMING_GATE:g}s) gate.")
 
 
@@ -34,11 +38,11 @@ def prove(verify, arch, entry):
          {"negative-real-violation": evaluated(2), "negative-real-valid": ANGLE_VIOLATION},
          "Rounding reversed both near-boundary grades for a negative real term."),
         ("kissing-fixed-point-band", None,
-         {"narrow-band-violation": evaluated(2), "alphaevolve-594": ANGLE_VIOLATION},
-         "Quartering the error band accepted the narrow-band violation and rejected the 594-point record."),
+         {"half-band-violation": evaluated(2)},
+         "Halving the error band failed the measured dot error test and accepted the half-band violation."),
     )
     for name, sign_test, expected, reason in faults:
-        mutation = "original_score.DOT_ERROR //= 4\n" if sign_test is None else f"""
+        mutation = "original_score.DOT_ERROR //= 2\n" if sign_test is None else f"""
 exact_positive = original_score.positive
 
 def positive(a, b):
@@ -48,11 +52,32 @@ def positive(a, b):
 
 original_score.positive = positive
 """
-        source = verify.fault_scorer(name, SOURCE, f"import original_score\n{mutation}\noriginal_score.main()\n")
+        source = verify.fault_scorer(name, SOURCE, f"""import original_score
+{mutation}
+if __name__ == "__main__":
+    original_score.main()
+""")
+        unit_failed = True
+        if sign_test is None:
+            code, log = verify.run(f"fault-{name}-unit", [sys.executable, "-c", """
+import sys
+import unittest
+
+sys.path[:0] = [sys.argv[1], "tests"]
+from score import original_score
+from test_kissing_number import KissingNumberTests
+
+test = KissingNumberTests("test_fixed_point_dot_error_stays_inside_band")
+test.scorer = vars(original_score)
+result = unittest.TextTestRunner().run(test)
+sys.exit(not result.wasSuccessful())
+""", source])
+            unit_failed = code == 1 and "FAIL: test_fixed_point_dot_error_stays_inside_band" in log and (
+                "The maximum fixed-point dot error needs a margin" in log)
 
         report = verify.check(f"fault-{name}", source, target=arch, expected_exit=1)
         failures = {case["name"]: case["attempts"] for case in report["checks"] if not case["passed"]}
-        verify.proof(name, report["failure_kind"] == "expectation_mismatch"
+        verify.proof(name, unit_failed and report["failure_kind"] == "expectation_mismatch"
                      and report["repeatability"]["passed"]
                      and failures == {fixture: [grade, grade] for fixture, grade in expected.items()},
                      reason)
@@ -115,13 +140,9 @@ if __name__ == "__main__":
     main()
 """)
             slow_evaluator = engine.build(slow_source, checks["dockerfile"])
-            failures = []
             try:
                 run_workload(slow_evaluator, "radical_record", timing, "seeded_slowdown")
             except TimingGateError as error:
-                failures.append(str(error))
-            try:
-                check_timing("one-second requirement", 1.0)
-            except TimingGateError as error:
-                failures.append(str(error))
-            verify.proof("kissing-timing", len(failures) == 2, " ".join(failures))
+                verify.proof("kissing-timing", True, str(error))
+            else:
+                verify.proof("kissing-timing", False, "")

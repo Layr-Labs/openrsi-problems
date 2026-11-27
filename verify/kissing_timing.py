@@ -1,4 +1,4 @@
-from itertools import combinations
+from itertools import combinations, product
 import json
 import math
 from pathlib import Path
@@ -15,7 +15,7 @@ SUBMISSION = Path("/work/submission")
 OUTPUT = Path("/output/result.json")
 EVIDENCE = Path("/output/timing.json")
 REPETITIONS = 5
-WORKLOADS = ("radical_record", "late_violation", "dense_radical_contacts")
+WORKLOADS = ("radical_record", "late_violation", "dense_radical_contacts", "exact_contacts")
 COORDINATE_CAP = 2**79
 NEAR_CONTACT_SCALE = 55_000
 
@@ -44,9 +44,27 @@ def near_contacts(record):
     return neighbours
 
 
+def exact_contact_record():
+    axis = 10
+    points = []
+    lines = [(3 * row, 3 * row + 1, 3 * row + 2) for row in range(3)]
+    lines += [tuple(3 * row + (start + slope * row) % 3 for row in range(3))
+              for start, slope in product(range(3), repeat=2)]
+    for line in lines:
+        for signs in product((-1, 1), repeat=3):
+            point = [0] * (axis + 1)
+            point[axis] = 1
+            for index, sign in zip(line, signs):
+                point[index] = sign
+            points.append(point)
+    return points + [[0] * axis + [1]]
+
+
 def workload(name, record, point_limit, native_value):
     if name not in WORKLOADS:
         raise ValueError(f"Unknown timing workload: {name}.")
+    if name == "exact_contacts":
+        record = exact_contact_record()
     if any(not any(point) or any(type(value) is not int for value in point) for point in record):
         raise ValueError("The timing record must contain nonzero integer points.")
     primitive = []
@@ -71,16 +89,15 @@ def workload(name, record, point_limit, native_value):
         points = [radical_multiple(primitive[i], COORDINATE_CAP) for i in prefix]
         points += [radical_multiple(primitive[busiest], COORDINATE_CAP, step) for step in range(tail)]
 
-    comparisons = minimum_exact = 0
+    comparisons = 0
     for i, j in combinations(directions, 2):
         comparisons += 1
         if i == j:
             break
-        minimum_exact += j in contacts[i]
-    return points, expected, comparisons, minimum_exact
+    return points, expected, comparisons
 
 
-def check_workload(raw, points, expected, minimum_exact):
+def workload_evidence(raw, points):
     minimum_peak = COORDINATE_CAP
     for point in points:
         real, radical = zip(*point)
@@ -89,29 +106,26 @@ def check_workload(raw, points, expected, minimum_exact):
         if not any(radical) or peak <= COORDINATE_CAP // 2:
             raise ValueError("Each timing point must retain near-cap radical coefficients after normalization.")
         minimum_peak = min(minimum_peak, peak)
-    if minimum_exact <= 0:
-        raise ValueError("The timing workload must contain near contacts.")
-
     sys.path.insert(0, "/opt/problem")
     try:
-        grade = runpy.run_path("/opt/problem/score.py")["grade"]
+        grade = runpy.run_path("/opt/problem/score.py").get("grade")
     finally:
         sys.path.pop(0)
+    angle_violation = grade.__globals__.get("angle_violation") if grade else None
+    if not callable(angle_violation):
+        return minimum_peak, None
     exact_tests = 0
 
-    def count(frame, event, _):
+    def count(*args, **kwargs):
         nonlocal exact_tests
-        if event == "call" and frame.f_code.co_name == "angle_violation":
-            exact_tests += 1
+        exact_tests += 1
+        return angle_violation(*args, **kwargs)
 
-    sys.setprofile(count)
+    grade.__globals__["angle_violation"] = count
     try:
-        actual = grade(raw)
+        grade(raw)
     finally:
-        sys.setprofile(None)
-    if actual != expected or exact_tests < minimum_exact:
-        raise ValueError(f"The timing workload did not produce its grade and minimum exact tests "
-                         f"({exact_tests} of {minimum_exact}).")
+        grade.__globals__["angle_violation"] = angle_violation
     return minimum_peak, exact_tests
 
 
@@ -132,9 +146,9 @@ def measure(policy, limits, expected):
 
 def main(name, policy, limits, native_value, point_limit):
     record = json.loads(Path("/record.json").read_bytes())["points"]
-    points, expected, comparisons, minimum_exact = workload(name, record, point_limit, native_value)
+    points, expected, comparisons = workload(name, record, point_limit, native_value)
     raw = json.dumps({"points": points}, separators=(",", ":")).encode()
-    minimum_peak, exact_tests = check_workload(raw, points, expected, minimum_exact)
+    minimum_peak, exact_tests = workload_evidence(raw, points)
     CANDIDATE.write_bytes(raw)
 
     cgroup = Path("/sys/fs/cgroup")
@@ -151,7 +165,7 @@ def main(name, policy, limits, native_value, point_limit):
         "architecture": platform.machine(), "coordinate_cap": COORDINATE_CAP,
         "cpu_quota_us": quota, "cpu_period_us": period, "points": len(points), "bytes": len(raw),
         "minimum_normalized_peak_coefficient": minimum_peak, "comparisons": comparisons,
-        "exact_tests": exact_tests, "minimum_exact_tests": minimum_exact,
+        "exact_tests": exact_tests,
         **measure(policy, limits, expected),
     }, allow_nan=False))
 

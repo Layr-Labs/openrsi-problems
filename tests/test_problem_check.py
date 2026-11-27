@@ -554,8 +554,10 @@ class CheckTests(unittest.TestCase):
         for arch in ("arm64", "amd64"):
             verify = problems.Verification(self.root)
             with (self.subTest(arch=arch), patch.object(verify, "check", return_value=report),
-                  patch.object(verify, "check_rebuilt", return_value=report)):
-                verify.check_release(problems.RELEASES[0], arch, None)
+                  patch.object(verify, "check_rebuilt", return_value=report) as rebuild):
+                echo = problems.RELEASES[0]
+                delivery = verify.check_release(echo, arch, None)
+                rebuild.assert_called_once_with(echo, delivery)
                 self.assertEqual(verify.evidence["release_architectures"]["echo"],
                                  {"native": arch, "delivery": "arm64", "complete_results_equal": True})
                 self.assertEqual("echo-x86-64-comparison" in verify.evidence["skips"], arch == "arm64")

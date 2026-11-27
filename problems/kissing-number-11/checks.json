@@ -38,6 +38,8 @@
     {"name": "positive-real-valid", "candidate": "tests/positive-real-valid", "expected": {"status": "evaluated", "score": 866}},
     {"name": "exponent-coordinate", "candidate": "tests/exponent-coordinate", "expected": {"status": "invalid"}},
     {"name": "narrow-band-violation", "candidate": "tests/narrow-band-violation", "expected": {"status": "invalid"}},
+    {"name": "half-band-violation", "candidate": "tests/half-band-violation", "expected": {"status": "invalid"}},
+    {"name": "root-scale-violation", "candidate": "tests/root-scale-violation", "expected": {"status": "invalid"}},
     {"name": "odd-pell-duplicate", "candidate": "tests/odd-pell-duplicate", "expected": {"status": "invalid"}},
     {"name": "radical-first-violation", "candidate": "tests/radical-first-violation", "expected": {"status": "invalid"}},
     {"name": "integer-first-violation", "candidate": "tests/integer-first-violation", "expected": {"status": "invalid"}},
