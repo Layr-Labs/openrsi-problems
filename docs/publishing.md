@@ -82,7 +82,12 @@ produce different archive and manifest hashes, which official challenges bind.
 ## Release display metadata
 
 The source catalog describes how to display the native value for each listed
-release. [Display metadata](../catalog/display-metadata.json)
+release. The catalog is a strict JSON object with exactly two keys.
+`schema_version` is the integer 1. `packages` is an array of release entries.
+Duplicate object keys, nonfinite numbers and duplicate pairs of problem and release
+identifiers are rejected. [Display metadata](../catalog/display-metadata.json)
+
+Each release entry has the fields below. Only `target_score` is optional.
 
 - `id` identifies the problem.
 - `release` identifies the release of that problem.
@@ -90,8 +95,8 @@ release. [Display metadata](../catalog/display-metadata.json)
 - `unit` gives the display unit for the native value.
 - `native_direction` says whether to minimize or maximize the native value.
 - `decimals` is a required nonnegative integer giving the number of decimal places to show for the native value. Consumers must use it and never infer precision.
-- `display_rule` declares the formula and its named constants so consumers can convert the stored score to the native value without running problem code.
-- `target_score` is an optional nonnegative integer in the stored, lower-is-better score. A stored score at or below the target counts as a hit. Display the target using the same rule as any stored score.
+- `display_rule` is an object with exactly `operation` and the constants that operation requires. The supported operation is `offset_minus_score`. Its constant `offset` is an integer. Subtract the stored score from the offset to get the native value.
+- `target_score` is an optional nonnegative integer in the stored, lower-is-better score. A stored score at or below the target counts as a hit. Display the target using the same rule as any stored score. The resulting native target must be nonnegative.
 
 The proposed target for Kissing number in 11 dimensions is 429, displayed as
 439 points, one above the Lambda11 lattice's 438. Bowen approves the target with

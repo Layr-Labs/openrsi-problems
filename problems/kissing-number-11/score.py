@@ -1,13 +1,8 @@
 from itertools import combinations
 import json
-from operator import add, mul
+from math import gcd, sumprod
+from operator import add
 from pathlib import Path
-
-try:
-    from math import sumprod
-except ImportError:
-    def sumprod(left, right):
-        return sum(map(mul, left, right))
 
 
 DIMENSION = 11
@@ -27,7 +22,7 @@ def reject_number(token):
 
 def bounded_integer(token):
     if len(token.removeprefix("-")) > COEFFICIENT_DIGITS:
-        raise ValueError("Integer exceeds the coefficient cap")
+        raise ValueError("Integer exceeds the digit limit")
     return int(token)
 
 
@@ -51,6 +46,12 @@ def vector(point):
     if type(point) is not list or len(point) != DIMENSION:
         raise ValueError("Wrong dimension")
     p, q = zip(*map(coefficients, point))
+    divisor = gcd(*p, *q)
+    if divisor > 1:
+        p = tuple(value // divisor for value in p)
+        q = tuple(value // divisor for value in q)
+    if not any(q):
+        return p, (), ()
     return p, q, tuple(map(add, p, q))
 
 
@@ -67,19 +68,29 @@ def dot(x, y):
     p, q, combined_x = x
     r, s, combined_y = y
     pp = sumprod(p, r)
+    if not q:
+        return pp, sumprod(p, s) if s else 0
+    if not s:
+        return pp, sumprod(q, r)
     qq = sumprod(q, s)
     mixed = sumprod(combined_x, combined_y) - pp - qq
     return pp + 2 * qq, mixed
 
 
-def distance_violations(points, norms, maximum):
-    max_a, max_b = maximum
-    for (x, (x_a, x_b)), (y, (y_a, y_b)) in combinations(zip(points, norms), 2):
-        a, b = dot(x, y)
-        yield positive(max_a + 2 * a - x_a - y_a, max_b + 2 * b - x_b - y_b)
+def angle_violation(x, y, x_norm, y_norm):
+    a, b = dot(x, y)
+    if not positive(a, b):
+        return False
+    x_a, x_b = x_norm
+    y_a, y_b = y_norm
+    real = 4 * (a * a + 2 * b * b) - x_a * y_a
+    if not (b or x_b or y_b):
+        return real > 0
+    radical = 8 * a * b - x_a * y_b - x_b * y_a
+    return positive(real - 2 * x_b * y_b, radical)
 
 
-def grade(raw, *, scan_pairs=any):
+def grade(raw):
     if len(raw) > MAX_SUBMISSION_BYTES:
         return invalid("submission_too_large")
     try:
@@ -97,14 +108,11 @@ def grade(raw, *, scan_pairs=any):
     except ValueError:
         return invalid("invalid_point")
     norms = [dot(point, point) for point in points]
-    maximum = (0, 0)
-    for a, b in norms:
-        if (a, b) == (0, 0):
-            return invalid("zero_norm")
-        if positive(a - maximum[0], b - maximum[1]):
-            maximum = (a, b)
-    if scan_pairs(distance_violations(points, norms, maximum)):
-        return invalid("distance_below_minimum")
+    if (0, 0) in norms:
+        return invalid("zero_norm")
+    for (x, x_norm), (y, y_norm) in combinations(zip(points, norms), 2):
+        if angle_violation(x, y, x_norm, y_norm):
+            return invalid("angle_below_minimum")
     return {"status": "evaluated", "score": UPPER_BOUND - len(points),
             "metrics": {"kissing_number": len(points)}}
 
