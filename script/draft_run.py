@@ -125,7 +125,9 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
                         raise ValueError("Prepared artifact changed during staging; recheck.")
             package = stage / "package"
             delivery.extract(frozen, package, author)
-            author.docker("load", "-i", str(package / "evaluator.tar.gz"), timeout=600)
+            config = manifest["evaluator"]["image"]
+            evaluator = engine.load(package / "evaluator.tar.gz", config)
+            actual.update(evaluator_image=config, loaded_evaluator_image=evaluator)
             shutil.rmtree(snapshot / "content")
             (snapshot / "content").mkdir()
             for name in ("problem", "workspace"):
@@ -142,17 +144,19 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
                 recipe = author.relative(execution.get("dockerfile"))
                 report["harness_sha256"] = author.digest(harness_files)
                 if previous.get("dependencies"):
-                    author.docker("load", "-i", str(frozen / "dependencies.tar.gz"), timeout=600)
-                    engine.dependencies = delivery.exported_image_id(frozen / "dependencies.tar.gz")
+                    archive = frozen / "dependencies.tar.gz"
+                    image_id = engine.load(archive, delivery.exported_image_id(archive))
+                    engine.dependencies = engine.tag(image_id)
                 image = (harness_builder(engine, snapshot / "experiment-harness", recipe)
                          if harness_builder else engine.build(snapshot / "experiment-harness", recipe))
             else:
                 reference = spec["reference"]
-                author.docker("load", "-i", str(frozen / "reference.tar.gz"), timeout=600)
-                image = delivery.exported_image_id(frozen / "reference.tar.gz")
+                archive = frozen / "reference.tar.gz"
+                reference_config = delivery.exported_image_id(archive)
+                image = engine.load(archive, reference_config)
+                actual.update(reference_image=reference_config, loaded_reference_image=image)
                 report["harness_sha256"] = previous["files"]["reference.tar.gz"]
             report["harness_image"] = image
-            report["runtime"]["evaluator_image"] = manifest["evaluator"]["image"]
 
             class FrozenEngine:
                 seconds = env["limits"]["harness"]["timeout_seconds"]
@@ -160,8 +164,7 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
                 run = engine.run
 
             candidate, _, _ = author.reference_candidate(FrozenEngine(), snapshot, definition, reference, stage / "run")
-            result = checks.score(author, engine, manifest["evaluator"]["image"], definition["evaluator"],
-                                  candidate, stage / "evaluate", env)
+            result = checks.score(author, engine, evaluator, definition["evaluator"], candidate, stage / "evaluate", env)
             report.update(result=result, passed=result["status"] == "evaluated", completed=True)
             # Retain bounded candidate source and report, never scratch disks or credentials.
             author.copy_files(author.source_files(candidate), output / "candidate")

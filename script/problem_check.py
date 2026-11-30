@@ -1,5 +1,6 @@
 """Prepare and test a problem, retaining exact payload bytes and bounded diagnostics."""
 import errno
+from functools import cached_property
 import hashlib
 import json
 import os
@@ -158,6 +159,29 @@ class DockerChecks:
             if name:
                 self.author.docker("rm", "-f", name)
 
+    @cached_property
+    def containerd_store(self):
+        status = json.loads(self.author.docker("info", "--format", "{{json .DriverStatus}}"))
+        return ["driver-type", "io.containerd.snapshotter.v1"] in (status or [])
+
+    def load(self, archive, image):
+        ids = delivery.exported_image_load_ids(archive, image)
+        expected = ids - {image} if self.containerd_store else {image}
+        if not expected:
+            raise ValueError("Docker export has no acceptable image identity for the containerd image store.")
+        loaded = self.author.docker("load", "-i", str(archive), timeout=600)
+        reported = [line.removeprefix("Loaded image ID: ") for line in loaded.splitlines()
+                    if line.startswith("Loaded image ID:")]
+        if len(reported) != 1 or reported[0] not in expected:
+            raise ValueError("Docker loaded an unexpected image identity.")
+        return reported[0]
+
+    def tag(self, image):
+        tag = "openrsi-check-" + uuid.uuid4().hex
+        self.author.docker("image", "tag", image, tag)
+        self.tags.append(tag)
+        return tag
+
     def close(self):
         for tag in self.tags:
             self.author.run_command(["docker", "image", "rm", tag])
@@ -233,14 +257,15 @@ def score(author, engine, image, policy, candidate, stage, env):
     if env.get("protected_stages"):
         from protected_stages import Broker
         with Broker(author, engine, image, stage / "protected", sealed, output) as broker:
-            status, _ = engine.run(image, policy["score"], mounts + broker.mounts, "/output",
-                                   broker.environment, user="20001:20001")
+            status, log = engine.run(image, policy["score"], mounts + broker.mounts, "/output",
+                                     broker.environment, user="20001:20001")
         if broker.failure:
             raise ValueError("Protected-stage infrastructure failed: " + broker.failure)
     else:
-        status, _ = engine.run(image, policy["score"], mounts, "/output", user="20001:20001")
+        status, log = engine.run(image, policy["score"], mounts, "/output", user="20001:20001")
     if status:
-        raise ValueError(f"Trusted scorer failed (exit {status}); this is not candidate rejection.")
+        message = f"Trusted scorer failed (exit {status}); this is not candidate rejection."
+        raise ValueError((message + "\n" + log[-4000:]).rstrip())
     result = author.json_read(output / "result.json")
     if not isinstance(result, dict) or result.keys() - {"status", "score", "reason", "metrics"}:
         raise ValueError("Invalid evaluator result schema.")
@@ -347,18 +372,18 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                 # Publication checks still test the exact exported payload.
                 package = stage / "package"
                 manifest = delivery.extract(output, package, author)
-                author.docker("load", "-i", str(package / "evaluator.tar.gz"), timeout=600)
-                author.docker("image", "inspect", manifest["evaluator"]["image"])
-                author.docker("load", "-i", str(output / "reference.tar.gz"), timeout=600)
-                reference_image = delivery.exported_image_id(output / "reference.tar.gz")
+                evaluator = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
+                reference_config = delivery.exported_image_id(output / "reference.tar.gz")
+                reference_image = engine.load(output / "reference.tar.gz", reference_config)
+                actual.update(loaded_evaluator_image=evaluator, loaded_reference_image=reference_image)
                 report["payload_sha256"] = manifest["archive"]["sha256"]
                 shutil.rmtree(snapshot / "content")
                 (snapshot / "content").mkdir()
                 for name in ("problem", "workspace"):
                     if (package / name).is_dir():
                         shutil.copytree(package / name, snapshot / "content" / name)
-            report["runtime"]["evaluator_image"] = manifest["evaluator"]["image"]
-            report["runtime"]["reference_image"] = reference_image
+            actual.update(evaluator_image=manifest["evaluator"]["image"],
+                          reference_image=reference_image if local_only else reference_config)
             missing = stage / ("absent-" + uuid.uuid4().hex)
             cases = checks["tests"] + [{"name": "missing-candidate", "candidate": missing, "expected": {"status": "invalid"}}]
             for case in [*cases, {"name": "reference-harness", "expected": reference["expected"]}]:
@@ -376,7 +401,7 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                         candidate, _, _ = author.reference_candidate(ReferenceEngine(), snapshot, definition, reference, trial)
                     else:
                         candidate = snapshot / case["candidate"]
-                    attempts.append(score(author, engine, manifest["evaluator"]["image"], definition["evaluator"],
+                    attempts.append(score(author, engine, evaluator, definition["evaluator"],
                                           candidate, trial / "evaluate", env))
                 passed = attempts[0] == attempts[1] and all(attempts[0].get(k) == v for k, v in case["expected"].items())
                 report["checks"].append({"name": case["name"], "passed": passed, "attempts": attempts})
