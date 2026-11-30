@@ -1,14 +1,6 @@
 {
   "amd64-logs.tar.gz": "00ae0c1dd7a57f88ff0f459d2c144fb386c17955aa978cc6c213e56a7546ded4",
   "amd64-report.json": "a65a2551d15adb05a4dd414c1867a1986ded802ded5414bd4a693f9697e4475c",
-  "amd64-review.md": "9fbe573de4a738253fcc56f57f3dd57044cd10f9e3146a2e4afaef7fcd15c0e8",
   "arm64-logs.tar.gz": "c4e74c9e53d93ccd386e3d93ab668399e50bacd04e1b446861ea4565be258744",
-  "arm64-report.json": "87367b8bf401a1d06bf14a5e0ed42b010638f3f55d1d17603bcd7c8ce3e2a641",
-  "arm64-review.md": "db48a01a8c95216a75c3fd168daa3ab83fdcbd26739ead1619b966a2d37b3fa8",
-  "cli-review.json": "ecb6a2889b792ef52ee760e315ea3a4bb0f53ebdcbd0c4c606347b62ee8ddd69",
-  "regression.log": "7f2a73e23b72c84b9deab168898b2762e1735f2e3e0a299161f0021f9fcc4f50",
-  "scratch-cleanup.json": "c8d41e07a9e45043ac454f7667b5ed1290fefd1d088287b073e8ed57b9f9146e",
-  "stock-codex-attempt.json": "720ddcd6f9aa8b1e4565ae45033dd3917af03dec0d389a878ade70b007c3cdf5",
-  "stock-codex-rejection.json": "1d626ebc983c87e3a9200a140c740eabb90342548df18a043dfc5fbc17129b39",
-  "summary.json": "7cffb1d90fd29db9ccc42075e98ca702f47d8f0c76da15f0fcb657e8a0811d16"
+  "arm64-report.json": "87367b8bf401a1d06bf14a5e0ed42b010638f3f55d1d17603bcd7c8ce3e2a641"
 }

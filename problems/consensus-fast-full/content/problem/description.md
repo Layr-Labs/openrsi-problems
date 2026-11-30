@@ -90,5 +90,4 @@ See `resources/upstream/RULES.md`,
 `resources/upstream/docs/performance-evaluation.md`, and
 `resources/upstream/profiles/dev/profile.json` for all fixed parameters.
 This is the upstream **development** profile; its production profile remains
-pending. The OpenRSI runtime port is also pending, as recorded in the draft README.
-No working OpenRSI scoring service is claimed by this draft.
+pending.

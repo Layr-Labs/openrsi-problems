@@ -1,0 +1,4 @@
+interface:
+  display_name: "Create an OpenRSI Problem"
+  short_description: "Build concise, tested OpenRSI problem drafts"
+  default_prompt: "Use $create-openrsi-problem to turn this idea or challenge into a tested OpenRSI problem ready for source review."

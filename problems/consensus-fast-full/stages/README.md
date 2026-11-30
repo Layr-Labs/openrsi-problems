@@ -1,8 +1,9 @@
 # Protected-stage evaluator adapter
 
-Implemented against the local Docker authoring API. **Not yet qualified by a
-real Lean build or baseline evaluation.** The released Mac attested runtime does
-not implement this API. The original pinned upstream files remain unchanged.
+Uses the Docker authoring API to keep candidate execution separate from trusted
+scoring. The original pinned upstream files remain unchanged. See the
+[check reports](../../../docs/drafts/consensus-fast-full/README.md) for measured
+coverage and [runtime requirements](../RUNTIME.md) for qualification limits.
 
 ## Stage boundaries
 
@@ -40,8 +41,8 @@ the platform SDK; it supplies neither another sandbox nor another network servic
 An 8 MiB message carries at most 6 MiB minus 256 bytes of callback fields. This
 fits individual upstream 1 MiB payloads, but a batch of many actions can exceed
 that ceiling. Each protocol session permits at most 1,000,000 exchanges and
-1 GiB output. These development runtime ceilings must be measured against all
-33 real executions. They are not changes to the integer latency formula.
+1 GiB output. These development runtime ceilings can reject larger candidate
+workloads even when the baseline fits. They do not change the latency formula.
 
 The original native driver's 5-second per-call watchdog remains in the worker;
 a compromised native worker could bypass it. The platform independently enforces
@@ -53,6 +54,5 @@ consumes the scenario wall deadline. These differences remain verification gaps.
 
 Isolation does not establish independent kernel replay of imported candidate
 objects or proof-to-executable correspondence. Those upstream limitations remain
-in `environment.json` and `RUNTIME.md`. The full baseline, invalid-certificate
-and fresh-repeat Docker checks have not run successfully; 61,459,150 ns is only
-the pinned upstream expectation. Host parser tests are not runtime qualification.
+in `environment.json` and `RUNTIME.md`. Successful baseline and rejection tests
+do not close these assurance gaps.

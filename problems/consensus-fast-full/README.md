@@ -1,86 +1,54 @@
 # Consensus Fast — full development track
 
-Harnesses produce Lean consensus protocols and correctness certificates. The
-trusted evaluator checks the certificate and minimizes simulated latency on the
-pinned `consensus-fast-dev-v2` profile. See the [task statement](content/problem/description.md)
-and [protected-stage adapter](stages/README.md).
-
-**Development draft:** the original native ARM64 baseline run measured
-**61,459,150 ns**, matching upstream. This does not establish a repeated full
-fixture pass or qualify the newly cached dependencies on both architectures.
-[Development evidence and remaining work](../../docs/drafts/consensus-fast-full/README.md)
-are maintained on the same source PR.
+Harnesses receive a Lean consensus baseline and produce a protocol with a
+correctness certificate. The trusted evaluator checks the certificate and
+minimizes simulated latency on the pinned `consensus-fast-dev-v2` profile.
+Read the [task statement](content/problem/description.md),
+[adapter](stages/README.md) and [test evidence](../../docs/drafts/consensus-fast-full/README.md).
 
 ## Develop
 
-From the repository root:
+From the repository root, with its locked Python environment and Docker:
 
 ```sh
-# Once: use an existing upstream checkout, or clone it into local/.
-git clone git@github.com:Layr-Labs/consensus-fast-dev.git local/consensus-fast-upstream
+# Once: supply an existing checkout containing the pinned upstream revision.
+# If needed: git clone git@github.com:Layr-Labs/consensus-fast-dev.git local/consensus-fast-upstream
 python3 problems/consensus-fast-full/develop.py \
   --upstream local/consensus-fast-upstream prepare
-
 python3 problems/consensus-fast-full/develop.py validate
 python3 -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v
 
-# Full offline evaluation; requires Docker and can take substantial time.
+# One offline baseline harness run; use --harness PATH for another harness.
+python3 problems/consensus-fast-full/develop.py run-draft \
+  --output local/consensus-fast-baseline
+
+# Complete fixtures and repeated reference-harness grading.
 python3 problems/consensus-fast-full/develop.py check \
   --runtime docker --local-only --no-register
-
-# Override the native Docker target explicitly, for example on an ARM Mac:
-DOCKER_DEFAULT_PLATFORM=linux/amd64 \
-  python3 problems/consensus-fast-full/develop.py run-draft \
-  --output local/consensus-fast-amd64
 ```
 
-[`upstream.lock.json`](upstream.lock.json) pins the upstream Git revision, tree
-checksum, exclusions and license provenance. Preparation reads that committed
-tree from the supplied checkout, preserving its local edits. The upstream source
-and per-file `SOURCES.json` inventory are generated locally, not committed here.
-Existing prepared copies are verified and reused offline; no upstream code runs
-during materialization. Missing source access produces an actionable error.
+Use fresh output directories. `develop.py` prepares pinned source, workspace and
+fixtures, then forwards options to `script/problem.py`. Preparation verifies
+existing generated files and preserves edits; prepare before using the CLI
+directly on a fresh checkout. Generated source is Git-ignored but included in
+checker snapshots. CI without upstream access explicitly skips its adapter tests.
 
-`develop.py` recreates the starting workspace and test candidates from that baseline.
-[Three small overlays](fixtures) define invalid cases; `expected-trees.json`
-records hashes of the original complete fixtures. Preparation executes no
-upstream code and refuses to overwrite edited or unexpected generated files.
+## Dependencies and limits
 
-Commands forward to `script/problem.py` after preparation; CLI options are
-unchanged. Prepare before calling the authoring CLI directly or registering a
-fresh checkout. Generated sources are Git-ignored but included in checker
-snapshots and source hashes. Harnesses and evaluators receive the complete files.
+[`upstream.lock.json`](upstream.lock.json) pins source, exclusions and license
+provenance. Small fixture overlays replace duplicate baseline trees.
+`environment.json` selects the Linux ARM64 or AMD64 Lean 4.35.0 toolchain.
+`mathlib-cache.json.gz` pins 9,031 official cache objects (about 455 MB downloaded)
+by URL and SHA-256; it contains no compiled library. The recipe verifies the cache
+with `lake --no-build`, then compiles the Consensus framework and candidate code.
+Downloads and Docker layers are reused.
 
-The dependency recipe downloads the matching **Linux ARM64 or AMD64 Lean 4.35.0**
-release and restores the same 9,031 official Mathlib cache objects for either
-target. `mathlib-cache.json.gz` is a compressed list of download URLs and SHA-256
-checksums, not a vendored library or binary cache. Its objects total about
-455 MB; downloads are retained in the authoring CLI's local dependency cache.
-Only the Consensus framework, auditor and candidate-specific native code need
-compilation. A missing or incompatible Mathlib cache fails the build instead of
-silently compiling the whole library. The baseline workspace is unchanged.
+The cache inventory uses the pinned Mathlib project's original Lake files before
+offline path rewrites. Mathlib is Apache-2.0; upstream Consensus, formalization
+and simulator redistribution permissions remain unresolved.
 
-The cache inventory was obtained with the pinned Mathlib revision's
-`lake exe cache get- --repo=leanprover-community/mathlib4 --cache-from=master`,
-using its original `lakefile.lean`, manifest and toolchain **before** any offline
-path rewrites. Each resulting `.ltar` was SHA-256 pinned. Decode the manifest
-with `gzip -dc problems/consensus-fast-full/mathlib-cache.json.gz` for review.
-Mathlib retains its upstream Apache-2.0 license; this does not resolve the
-separate Consensus upstream redistribution question.
-
-Without prepared upstream sources, repository CI tests pinning with a tiny local
-Git fixture and explicitly skips the upstream-dependent adapter suite. Prepare
-first to run all problem unit tests. Neither path replaces full Docker grading.
-
-## Sources and limits
-
-- [Challenge](https://yukon-dev.vercel.app/eigenlabs-consensus-fast-full);
-  [upstream pin](https://github.com/Layr-Labs/consensus-fast-dev/tree/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b).
-- [Source pin, exclusions and license status](upstream.lock.json).
-  The upstream baseline, grader, simulator and formalization are materialized
-  unchanged. Redistribution permissions are unresolved; internal source review
-  does not authorize wider distribution.
-- [Runtime evidence and qualification gaps](RUNTIME.md). Mac attested execution,
-  native AMD64 qualification and publication size remain unqualified.
-  Upstream proof-to-executable and imported-proof-object
-  trust gaps remain open.
+See [runtime requirements](RUNTIME.md) for resource limits, proof/executable
+trust gaps and unqualified publication/attestation facilities. The
+[challenge](https://yukon-dev.vercel.app/eigenlabs-consensus-fast-full) and
+[pinned source](https://github.com/Layr-Labs/consensus-fast-dev/tree/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b)
+define the task; local checks do not authorize distribution.
