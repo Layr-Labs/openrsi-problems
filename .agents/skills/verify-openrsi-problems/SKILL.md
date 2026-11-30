@@ -38,7 +38,7 @@ make verify
 
 ## Cleanup
 
-- Each run removes its scratch directory and disposable key. The checker removes the containers and image references it created.
+- Each run removes its scratch directory and disposable key. The checker removes the containers and tags it created, and the loop removes untagged images carrying this run's scope label at the end of the run.
 - Keep input images in the local cache. Remove a completed run directory only after its evidence is no longer needed. Leave other worktrees and daemon resources alone.
 
 ## Gotchas

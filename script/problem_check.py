@@ -78,7 +78,6 @@ class DockerChecks:
         self.tags, self.log_count = [], 0
         self.dependencies = None
         self.scratch_image = None
-        self.loaded_images = []
         self.verify_scope = os.environ.get("OPENRSI_VERIFY_IMAGE_SCOPE")
         self.seconds = env["limits"]["harness"]["timeout_seconds"]
         self.logs = output / "logs"
@@ -153,6 +152,7 @@ class DockerChecks:
         stage = {"/work": "candidate", "/output": "scorer"}.get(workdir, "harness")
         limit = self.env["limits"][stage]
         name = self.create(image, argv, mounts, workdir, limit, env, user)
+        failed = False
         try:
             try:
                 status, log = self.command(stage, ["docker", "start", "-a", name], limit["timeout_seconds"])
@@ -171,15 +171,17 @@ class DockerChecks:
             if state.get("Running") or state.get("Error") or (status and not state.get("ExitCode")):
                 raise ValueError(f"{stage} container failed to complete; see logs.")
             return state["ExitCode"], log
+        except BaseException:
+            failed = True
+            raise
         finally:
-            self._remove_container("-f", name)
+            self._remove_container("-f", name, failed=failed)
 
-    def _remove_container(self, *args, **kwargs):
-        primary_error = sys.exception()
+    def _remove_container(self, *args, failed=False, **kwargs):
         try:
             self.author.docker("rm", *args, **kwargs)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            if primary_error is None:
+            if not failed:
                 raise
             self.log("cleanup", str(error), fallback=True)
 
@@ -198,13 +200,7 @@ class DockerChecks:
                     if line.startswith("Loaded image ID:")]
         if len(reported) != 1 or reported[0] not in expected:
             raise ValueError("Docker loaded an unexpected image identity.")
-        actual = reported[0]
-        if self.verify_scope:
-            info = json.loads(self.author.docker("image", "inspect", actual))[0]
-            labels = info["Config"].get("Labels") or {}
-            if labels.get(self.VERIFY_IMAGE_LABEL) == self.verify_scope and not info.get("RepoTags"):
-                self.loaded_images.append(actual)
-        return actual
+        return reported[0]
 
     def tag(self, image):
         tag = "openrsi-check-" + uuid.uuid4().hex
@@ -217,6 +213,7 @@ class DockerChecks:
         self.log("scratch-reclaim", f"Reclaiming scratch directories under {root}", fallback=True)
         uid, gid = os.getuid(), os.getgid()
         name = None
+        failed = False
         try:
             for folder, directories, _ in os.walk(root):
                 for directory in directories:
@@ -243,13 +240,16 @@ class DockerChecks:
                     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                         diagnostic = (error.stderr or b"").decode(errors="replace").strip()
                         raise ValueError(f"Docker scratch reclaim failed: {error}\n{diagnostic}".rstrip()) from error
+        except BaseException:
+            failed = True
+            raise
         finally:
             if name is not None:
-                self._remove_container(name, timeout=15)
+                self._remove_container(name, failed=failed, timeout=15)
 
     def close(self):
         errors = []
-        for image in [*self.tags, *self.loaded_images]:
+        for image in self.tags:
             try:
                 status, output = self.author.run_command(["docker", "image", "rm", "--no-prune", image])
                 if status and "No such image" not in output:
@@ -264,10 +264,13 @@ class DockerChecks:
 def docker_scratch(prefix, get_engine, *, dir=None):
     temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=dir)
     root = Path(temporary.name)
+    failed = False
     try:
         yield root
+    except BaseException:
+        failed = True
+        raise
     finally:
-        primary_error = sys.exception()
         engine = None
         try:
             try:
@@ -279,7 +282,7 @@ def docker_scratch(prefix, get_engine, *, dir=None):
                 engine.reclaim_scratch(root)
                 shutil.rmtree(root)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            if primary_error is None:
+            if not failed:
                 raise
             if engine is None:
                 print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
