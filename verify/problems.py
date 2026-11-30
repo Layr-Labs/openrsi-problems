@@ -335,15 +335,13 @@ raise SystemExit(24)
 
     def sweep_scoped_images(self):
         label = f"{problem_check.DockerChecks.VERIFY_IMAGE_LABEL}={self.env['OPENRSI_VERIFY_IMAGE_SCOPE']}"
-        code, output = self.run("docker-scoped-image-list",
-                                ["docker", "image", "ls", "-q", "--filter", f"label={label}",
-                                 "--filter", "dangling=true"])
-        require(code == 0, f"docker-scoped-image-list failed (exit {code}). {output[-1800:].strip()}")
-        images = list(dict.fromkeys(output.split()))
+        output = self.must_run("docker-scoped-image-list",
+                               ["docker", "image", "ls", "-q", "--filter", f"label={label}",
+                                "--filter", "dangling=true"])
+        images = output.split()
         if images:
-            code, output = self.run("docker-scoped-image-remove",
-                                    ["docker", "image", "rm", "--no-prune", *images])
-            require(code == 0, f"docker-scoped-image-remove failed (exit {code}). {output[-1800:].strip()}")
+            self.must_run("docker-scoped-image-remove",
+                          ["docker", "image", "rm", "--no-prune", *images])
 
     def discard_archives(self):
         removed = self.evidence["discarded_archives"] = []

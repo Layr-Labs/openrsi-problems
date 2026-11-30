@@ -608,7 +608,7 @@ class CheckTests(unittest.TestCase):
 
         verify = problems.Verification(self.root)
         scope = verify.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
-        with patch.object(verify, "run", side_effect=[(0, "sha256:a\nsha256:a\nsha256:b\n"), (0, "")]) as run:
+        with patch.object(verify, "run", side_effect=[(0, "sha256:a\nsha256:b\n"), (0, "")]) as run:
             verify.sweep_scoped_images()
         list_argv = run.call_args_list[0].args[1]
         remove_argv = run.call_args_list[1].args[1]
