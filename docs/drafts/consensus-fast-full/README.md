@@ -12,6 +12,10 @@ fresh reference-harness runs measured **61,459,150 ns**, with identical results
 across architectures. This remains a development source-review PR; Mac
 attestation, native x86 hardware and publication are unqualified.
 
+Personal checkout paths in the retained evidence use `/CHECKOUT/` placeholders,
+and archive owner fields are normalized. Test outcomes, scores and source/tool
+identities are unchanged; inventory hashes describe these redacted copies.
+
 The branch was reconciled with `main` at `e09ea39` on 2026-11-30. Only import
 lists conflicted; the problem source hash is unchanged. The shared Docker
 verification loop passed **135 regression tests with zero test skips, 26 fixture
