@@ -659,6 +659,38 @@ class CheckTests(unittest.TestCase):
         self.assertIn("dangling=true", list_argv)
         self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", first, second])
 
+    def test_verify_records_only_the_unprepared_private_adapter_skip(self):
+        from verify import problems
+
+        reason = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
+        identity = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
+        log = f"test_offline_draft_checks ({identity}) ... skipped {reason!r}\nRan 135 tests in 1.0s\nOK (skipped=1)\n"
+        verify = problems.Verification(self.root)
+        with patch.object(problems, "ROOT", self.root), patch.object(verify, "must_run", return_value=log):
+            verify.suite(self.root / "protected")
+        self.assertEqual(verify.evidence["skips"], {identity: reason})
+        self.assertEqual(verify.evidence["counts"]["unit_tests_skipped"], 1)
+
+        upstream = self.root / "problems/consensus-fast-full/content/problem/resources/upstream"
+        upstream.mkdir(parents=True)
+        with patch.object(problems, "ROOT", self.root), patch.object(verify, "must_run", return_value=log):
+            with self.assertRaisesRegex(problems.VerificationError, "Unexpected skipped test"):
+                verify.suite(self.root / "protected")
+
+    def test_verify_rejects_unexpected_or_unidentified_skips(self):
+        from verify import problems
+
+        for log in (
+            "test_missing_stage_tool (test_protected_stages_docker.DockerFailureTests.test_missing_stage_tool)"
+            " ... skipped 'Requires Docker'\nRan 1 test in 0.1s\nOK (skipped=1)\n",
+            "Ran 1 test in 0.1s\nOK (skipped=1)\n",
+            "Ran 1 test in 0.1s\nFAILED (errors=1)\n",
+        ):
+            verify = problems.Verification(self.root)
+            with self.subTest(log=log), patch.object(verify, "must_run", return_value=log):
+                with self.assertRaises(problems.VerificationError):
+                    verify.suite(self.root / "protected")
+
     def test_verify_sweep_reports_failure(self):
         from verify import problems
 

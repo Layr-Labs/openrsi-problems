@@ -183,10 +183,23 @@ class Verification:
         return report
 
     def suite(self, protected):
-        log = self.must_run("make-check", ["make", "check"], env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
+        log = self.must_run("make-check", ["make", "check", "TEST_ARGS=-v"],
+                            env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
         count = re.search(r"Ran (\d+) tests? in [\d.]+s", log)
-        require(count and re.search(r"^OK$", log, re.M), "Expected unittest success with zero skipped tests.")
+        success = re.search(r"^OK(?: \(skipped=(\d+)\))?$", log, re.M)
+        skipped = re.findall(r"^(\w+) \(([^)]+)\) \.\.\. skipped (.+)$", log, re.M)
+        require(count and success and int(success[1] or 0) == len(skipped),
+                "Expected unittest success with all skips identified.")
+        optional = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
+        reason = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
+        for method, identity, explanation in skipped:
+            identity = identity if identity.endswith("." + method) else identity + "." + method
+            require(identity == optional and explanation == repr(reason)
+                    and not (ROOT / "problems/consensus-fast-full/content/problem/resources/upstream").is_dir(),
+                    f"Unexpected skipped test: {identity}: {explanation}")
+            self.evidence["skips"][identity] = reason
         self.evidence["counts"]["unit_tests"] = int(count[1])
+        self.evidence["counts"]["unit_tests_skipped"] = len(skipped)
 
     def sign_and_read(self, scratch, echo_delivery):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
