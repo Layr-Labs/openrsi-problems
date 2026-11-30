@@ -185,7 +185,6 @@ class Verification:
         count = re.search(r"Ran (\d+) tests? in ([\d.]+)s", log)
         require(count and re.search(r"^OK$", log, re.M), "Expected unittest success with zero skipped tests.")
         self.evidence["counts"]["unit_tests"] = int(count[1])
-        self.evidence["unit_test_seconds"] = float(count[2])
 
     def sign_and_read(self, scratch, echo_delivery):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
