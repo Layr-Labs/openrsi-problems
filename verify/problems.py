@@ -178,6 +178,7 @@ class Verification:
                     f"{name} ran on an unexpected Docker architecture.")
             self.evidence["counts"]["fixtures"] += len(report["checks"])
             self.evidence["counts"]["grades"] += sum(len(case["attempts"]) for case in report["checks"])
+        self.sweep_scoped_images()
         return report
 
     def suite(self, protected):
@@ -336,7 +337,7 @@ raise SystemExit(24)
     def sweep_scoped_images(self):
         label = f"{problem_check.DockerChecks.VERIFY_IMAGE_LABEL}={self.env['OPENRSI_VERIFY_IMAGE_SCOPE']}"
         output = self.must_run("docker-scoped-image-list",
-                               ["docker", "image", "ls", "-q", "--filter", f"label={label}",
+                               ["docker", "image", "ls", "-q", "--no-trunc", "--filter", f"label={label}",
                                 "--filter", "dangling=true"])
         images = output.split()
         if images:
@@ -399,13 +400,14 @@ def main():
         verify.evidence["error"] = str(error)
         print(f"FAIL {error}", file=sys.stderr)
     finally:
-        try:
-            verify.sweep_scoped_images()
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            verify.evidence["image_sweep_error"] = str(error)
-            if verify.evidence["passed"]:
-                verify.evidence.update(passed=False, error=str(error))
-            print(f"Scoped image sweep failed: {error}", file=sys.stderr)
+        if not options.doctor:
+            try:
+                verify.sweep_scoped_images()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                verify.evidence["image_sweep_error"] = str(error)
+                if verify.evidence["passed"]:
+                    verify.evidence.update(passed=False, error=str(error))
+                print(f"Scoped image sweep failed: {error}", file=sys.stderr)
         verify.evidence["wall_seconds"] = round(time.monotonic() - started, 3)
         evidence = directory / "evidence.json"
         problem.write_json(evidence, verify.evidence)
