@@ -1,13 +1,17 @@
 """Prepare and test a problem, retaining exact payload bytes and bounded diagnostics."""
+from contextlib import contextmanager
 import errno
 from functools import cached_property
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
+import tarfile
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -67,17 +71,26 @@ def downloads(recipe, cache, stage):
 
 
 class DockerChecks:
+    VERIFY_IMAGE_LABEL = "org.openrsi.verify.scope"
+
     def __init__(self, author, env, output):
         self.author, self.env, self.output = author, env, output
         self.tags, self.log_count = [], 0
         self.dependencies = None
+        self.scratch_image = None
+        self.verify_scope = os.environ.get("OPENRSI_VERIFY_IMAGE_SCOPE")
         self.seconds = env["limits"]["harness"]["timeout_seconds"]
         self.logs = output / "logs"
         self.logs.mkdir()
 
-    def log(self, label, output):
+    def log(self, label, output, *, fallback=False):
         self.log_count += 1
-        (self.logs / f"{self.log_count:03d}-{label}.log").write_text(output)
+        try:
+            (self.logs / f"{self.log_count:03d}-{label}.log").write_text(output)
+        except OSError:
+            if not fallback:
+                raise
+            print(output, file=sys.stderr)
 
     def command(self, label, args, timeout):
         self.log_count += 1
@@ -90,6 +103,8 @@ class DockerChecks:
         self.tags.append(tag)
         args = ["docker", "build", "--platform", "linux/" + self.env["requirements"]["architecture"],
                 "--network", "none", "--tag", tag, "--file", str(folder / recipe)]
+        if self.verify_scope:
+            args += ["--label", f"{self.VERIFY_IMAGE_LABEL}={self.verify_scope}"]
         if self.dependencies and not dependency:
             args += ["--build-arg", "OPENRSI_DEPENDENCIES=" + self.dependencies]
         args += [str(folder)]
@@ -130,14 +145,15 @@ class DockerChecks:
         for key, value in values.items():
             args += ["--env", key + "=" + value]
         self.author.docker(*args, "--entrypoint", argv[0], image, *argv[1:], timeout=15)
+        self.scratch_image = image
         return name
 
     def run(self, image, argv, mounts, workdir, env=None, user="10000:10000"):
         stage = {"/work": "candidate", "/output": "scorer"}.get(workdir, "harness")
         limit = self.env["limits"][stage]
-        name = None
+        name = self.create(image, argv, mounts, workdir, limit, env, user)
+        failed = False
         try:
-            name = self.create(image, argv, mounts, workdir, limit, env, user)
             try:
                 status, log = self.command(stage, ["docker", "start", "-a", name], limit["timeout_seconds"])
             except self.author.CheckError as error:
@@ -155,9 +171,21 @@ class DockerChecks:
             if state.get("Running") or state.get("Error") or (status and not state.get("ExitCode")):
                 raise ValueError(f"{stage} container failed to complete; see logs.")
             return state["ExitCode"], log
+        except CandidateLimit:
+            raise
+        except BaseException:
+            failed = True
+            raise
         finally:
-            if name:
-                self.author.docker("rm", "-f", name)
+            self._remove_container("-f", name, failed=failed)
+
+    def _remove_container(self, *args, failed=False, **kwargs):
+        try:
+            self.author.docker("rm", *args, **kwargs)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if not failed:
+                raise
+            self.log("cleanup", str(error), fallback=True)
 
     @cached_property
     def containerd_store(self):
@@ -182,9 +210,86 @@ class DockerChecks:
         self.tags.append(tag)
         return tag
 
+    def reclaim_scratch(self, root):
+        # Docker can restore directory ownership through its archive API without running the image.
+        self.log("scratch-reclaim", f"Reclaiming scratch directories under {root}", fallback=True)
+        uid, gid = os.getuid(), os.getgid()
+        name = None
+        failed = False
+        try:
+            for folder, directories, _ in os.walk(root):
+                for directory in directories:
+                    path = Path(folder) / directory
+                    info = path.lstat()
+                    if not stat.S_ISDIR(info.st_mode):
+                        continue
+                    if info.st_uid == uid:
+                        if info.st_mode & 0o700 != 0o700:
+                            path.chmod(0o700)
+                        continue
+                    if name is None:
+                        name = self.create(self.scratch_image, ["/unused"], [(root, "/cleanup", True)], "/",
+                                           self.env["limits"]["harness"], user=f"{uid}:{gid}")
+                    buffer = io.BytesIO()
+                    with tarfile.open(fileobj=buffer, mode="w") as archive:
+                        entry = tarfile.TarInfo(path.name)
+                        entry.type, entry.mode, entry.uid, entry.gid = tarfile.DIRTYPE, 0o700, uid, gid
+                        archive.addfile(entry)
+                    target = (Path("/cleanup") / path.parent.relative_to(root)).as_posix()
+                    try:
+                        subprocess.run(["docker", "cp", "-a", "-", f"{name}:{target}"],
+                                       input=buffer.getvalue(), stderr=subprocess.PIPE, timeout=15, check=True)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                        diagnostic = (error.stderr or b"").decode(errors="replace").strip()
+                        raise ValueError(f"Docker scratch reclaim failed: {error}\n{diagnostic}".rstrip()) from error
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            if name is not None:
+                self._remove_container(name, failed=failed, timeout=15)
+
     def close(self):
-        for tag in self.tags:
-            self.author.run_command(["docker", "image", "rm", tag])
+        errors = []
+        for image in reversed(self.tags):
+            try:
+                status, output = self.author.run_command(["docker", "image", "rm", "--no-prune", image])
+                if status and "No such image" not in output:
+                    errors.append(output.strip())
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
+        if errors:
+            raise ValueError("Docker image cleanup failed: " + "\n".join(errors))
+
+
+@contextmanager
+def docker_scratch(prefix, get_engine, *, dir=None):
+    temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=dir)
+    root = Path(temporary.name)
+    failed = False
+    try:
+        yield root
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        engine = None
+        try:
+            try:
+                temporary.cleanup()
+            except PermissionError:
+                engine = get_engine()
+                if engine is None or not engine.scratch_image:
+                    raise
+                engine.reclaim_scratch(root)
+                shutil.rmtree(root)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if not failed:
+                raise
+            if engine is None:
+                print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
+            else:
+                engine.log("cleanup", str(error), fallback=True)
 
 
 def docker_runtime(author, env, output):
@@ -282,8 +387,15 @@ def score(author, engine, image, policy, candidate, stage, env):
     return result
 
 
+def validate_target_architecture(target, runtime, local_only, prepared):
+    if target is not None and (
+            target not in ("arm64", "amd64") or runtime != "docker" or not local_only or prepared):
+        raise ValueError("--target-architecture requires --runtime docker --local-only without --prepared "
+                         "and an arm64 or amd64 target.")
+
+
 def check(author, folder, output, *, runtime="selected", manager="http://127.0.0.1:8000", config=None, cache=None,
-          prepared=None, local_only=False):
+          prepared=None, local_only=False, target_architecture=None):
     if output.exists():
         raise ValueError("Output directory exists. Choose a new directory to preserve previous evidence.")
     if output.resolve().is_relative_to(folder.resolve()):
@@ -292,11 +404,13 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
     report = {"version": 2, "kind": "problem-check", "passed": False, "attested": False,
               "source_sha256": None, "tools_sha256": delivery.tools_hash(),
               "compatibility": {"passed": False}, "repeatability": {"passed": False},
-              "checks": [], "files": {}, "verification_gaps": [], "local_only": local_only}
+              "checks": [], "files": {}, "verification_gaps": [], "local_only": local_only,
+              "target_architecture": target_architecture}
     engine = None
     try:
         if local_only and (prepared or runtime != "docker"):
             raise ValueError("Local source checks require --runtime docker and no --prepared package.")
+        validate_target_architecture(target_architecture, runtime, local_only, prepared)
         definition, checks, files = author.validate(folder)
         # Record the inspected source before validating optional execution facilities.
         # An unfinished adapter still needs an identifiable, useful failure report.
@@ -310,6 +424,8 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                     isinstance(gap, str) and 0 < len(gap) <= 4096 for gap in gaps):
                 report["verification_gaps"] = gaps
         env = environment(folder, author)
+        if target_architecture:
+            env["requirements"]["architecture"] = target_architecture
         if cache and cache.resolve().is_relative_to(folder.resolve()):
             raise ValueError("Keep the dependency cache outside the problem source.")
         report.update(problem_id=definition["id"], release=definition["release"], source_sha256=author.digest(files),
@@ -335,8 +451,7 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             report["failure_kind"] = "unsupported_runtime"
             raise ValueError("\n".join(issues))
         engine = DockerChecks(author, env, output)
-        with tempfile.TemporaryDirectory(prefix="openrsi-check-") as temporary:
-            stage = Path(temporary)
+        with docker_scratch("openrsi-check-", lambda: engine) as stage:
             snapshot = stage / "source"
             author.copy_files(files, snapshot)
             if (snapshot / ".openrsi-downloads").exists():
@@ -408,11 +523,13 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             report["repeatability"] = {"passed": all(c["attempts"][0] == c["attempts"][1] for c in report["checks"]),
                                        "repetitions": 2, "scope": "fixtures and fresh reference harness"}
             report["passed"] = all(c["passed"] for c in report["checks"])
-            if not report["passed"]:
+            if not report["repeatability"]["passed"]:
+                report["failure_kind"] = "repeatability_mismatch"
+                report["error"] = "A fixture or reference result changed between repetitions."
+            elif not report["passed"]:
                 report["failure_kind"] = "expectation_mismatch"
-                report["error"] = "A fixture or reference result differs from its expectation or repeated result."
+                report["error"] = "A fixture or reference result differs from its expectation."
             report["qualification"] = "Docker development execution only; the selected Mac VM was not exercised."
-            report["publication_ready"] = not local_only and report["passed"] and not report["verification_gaps"]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         report["passed"] = False
         report.setdefault("failure_kind", "infrastructure_failure")
@@ -422,7 +539,9 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, failure_kind="cleanup_failure", error=str(error))
+                report["cleanup_error"] = str(error)
+                if report["passed"]:
+                    report.update(passed=False, failure_kind="cleanup_failure", error=str(error))
         try:
             if report["source_sha256"] and author.digest(author.source_files(folder)) != report["source_sha256"]:
                 report.update(passed=False, failure_kind="source_changed", error="Source changed during check; rerun.")

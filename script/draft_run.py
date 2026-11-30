@@ -1,7 +1,6 @@
 """Local harness experiments from captured source or an explicitly supplied delivery."""
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
 
@@ -20,8 +19,7 @@ def run_source(author, folder, output, harness=None, *, source_sha256=None, cach
               "started_at": time.time(), "tools_sha256": delivery.tools_hash()}
     engine = None
     try:
-        with tempfile.TemporaryDirectory(prefix="openrsi-local-run-") as temporary:
-            stage = Path(temporary)
+        with checks.docker_scratch("openrsi-local-run-", lambda: engine) as stage:
             snapshot = stage / "source"
             definition, spec, identity = local_execution.registered_source(
                 author, folder, snapshot, source_sha256)
@@ -78,7 +76,7 @@ def run_source(author, folder, output, harness=None, *, source_sha256=None, cach
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, error=str(error), failure_kind="cleanup_failure")
+                report["cleanup_error"] = str(error)
         report["finished_at"] = time.time()
         local_execution.progress(author, output, "Completed" if report.get("completed") else "Run failed",
                                  report.get("error", ""))
@@ -111,8 +109,7 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
                       payload_sha256=previous["payload_sha256"], runtime=actual,
                       qualification="Offline Docker development run; no Mac VM or App Attest qualification.")
         engine = checks.DockerChecks(author, env, output)
-        with tempfile.TemporaryDirectory(prefix="openrsi-draft-run-") as temporary:
-            stage = Path(temporary)
+        with checks.docker_scratch("openrsi-draft-run-", lambda: engine) as stage:
             snapshot = stage / "source"
             author.copy_files(files, snapshot)
             # Stage and verify actual package bytes before extraction or execution.
@@ -175,7 +172,7 @@ def run(author, folder, prepared, output, harness=None, *, source_sha256=None, h
             try:
                 engine.close()
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                report.update(passed=False, error=str(error), failure_kind="cleanup_failure")
+                report["cleanup_error"] = str(error)
         report["finished_at"] = time.time()
         author.write_json(output / "report.json", report)
     return report

@@ -4,12 +4,14 @@ import hashlib
 import importlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import call, patch
 
@@ -376,17 +378,22 @@ class CheckTests(unittest.TestCase):
     def test_reload_uses_the_daemon_id_without_replacing_the_manifest_id(self):
         entries, guest_id, ids = self.docker_export()
         archive = self.image_archive(entries)
-        daemon_ids = sorted(ids - {guest_id})
+        first_id, second_id = sorted(ids - {guest_id})
         engine = checker.DockerChecks(author, self.env, self.root)
         driver = '[["driver-type", "io.containerd.snapshotter.v1"]]'
         info = call("info", "--format", "{{json .DriverStatus}}")
-        replies = [driver, *(f"Loaded image ID: {image}\n" for image in [guest_id, *daemon_ids])]
+        replies = [driver, f"Loaded image ID: {guest_id}\n", f"Loaded image ID: {first_id}\n",
+                   f"Loaded image ID: {second_id}\n"]
         with patch.object(author, "docker", side_effect=replies) as docker:
             with self.assertRaisesRegex(ValueError, "unexpected image identity"):
                 engine.load(archive, guest_id)
-            for daemon_id in daemon_ids:
-                self.assertEqual(engine.load(archive, guest_id), daemon_id)
+            self.assertEqual(engine.load(archive, guest_id), first_id)
+            self.assertEqual(engine.load(archive, guest_id), second_id)
             self.assertEqual(docker.call_args_list.count(info), 1)
+            self.assertFalse(any(args[:2] == ("image", "inspect") for args, _ in docker.call_args_list))
+        with patch.object(author, "run_command") as run_command:
+            engine.close()
+        run_command.assert_not_called()
 
     def test_load_rejects_oci_index_pointing_to_another_config(self):
         archive, daemon_id = self.oci_archive("sha256:" + "b" * 64)
@@ -414,6 +421,356 @@ class CheckTests(unittest.TestCase):
             with self.subTest(output=output), patch.object(author, "docker", return_value=output):
                 with self.assertRaisesRegex(ValueError, "unexpected image identity"):
                     engine.load(archive, image)
+
+    def test_scratch_cleanup_reclaims_foreign_directories(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.scratch_image = "stage-image"
+        scratch = self.root / "scratch"
+        answer = scratch / "workspace" / "answer"
+        answer.mkdir(parents=True)
+        (answer / "result").write_text("candidate")
+        answer.parent.chmod(0o555)
+        (scratch / "link").symlink_to(self.source, target_is_directory=True)
+        lstat = Path.lstat
+
+        def file_info(path):
+            info = lstat(path)
+            if path == answer:
+                return SimpleNamespace(st_uid=os.getuid() + 1, st_mode=info.st_mode)
+            return info
+
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(engine, "create", return_value="reclaim") as create,
+              patch.object(author, "docker") as docker,
+              patch.object(checker.subprocess, "run") as copy,
+              patch.object(Path, "lstat", file_info)):
+            temporary.return_value.name = str(scratch)
+            temporary.return_value.cleanup.side_effect = PermissionError("container owns answer")
+            with checker.docker_scratch("test-", lambda: engine) as path:
+                self.assertEqual(path, scratch)
+        self.assertEqual(create.call_args.args[:3],
+                         ("stage-image", ["/unused"], [(scratch, "/cleanup", True)]))
+        self.assertEqual(create.call_args.kwargs["user"], f"{os.getuid()}:{os.getgid()}")
+        docker.assert_called_once_with("rm", "reclaim", timeout=15)
+        copy.assert_called_once()
+        self.assertEqual(copy.call_args.args[0], ["docker", "cp", "-a", "-", "reclaim:/cleanup/workspace"])
+        self.assertEqual(copy.call_args.kwargs["stderr"], subprocess.PIPE)
+        with tarfile.open(fileobj=io.BytesIO(copy.call_args.kwargs["input"])) as archive:
+            member, = archive.getmembers()
+        self.assertEqual((member.name, member.uid, member.gid, member.mode),
+                         ("answer", os.getuid(), os.getgid(), 0o700))
+        self.assertTrue(member.isdir())
+        self.assertFalse(scratch.exists())
+        self.assertTrue(self.source.is_dir())
+        self.assertIn("Reclaiming scratch", (engine.logs / "001-scratch-reclaim.log").read_text())
+
+    def test_scratch_reclaim_reports_docker_stderr(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        scratch = self.root / "scratch"
+        child = scratch / "owned-by-container"
+        child.mkdir(parents=True)
+        failure = subprocess.CalledProcessError(1, ["docker", "cp"], stderr=b"daemon rejected copy")
+        info = SimpleNamespace(st_uid=os.getuid() + 1, st_mode=child.stat().st_mode)
+        with (patch.object(Path, "lstat", return_value=info),
+              patch.object(engine, "create", return_value="reclaim"),
+              patch.object(author, "docker", side_effect=ValueError("helper removal failed")),
+              patch.object(checker.subprocess, "run", side_effect=failure)):
+            with self.assertRaisesRegex(ValueError, "daemon rejected copy"):
+                engine.reclaim_scratch(scratch)
+        self.assertIn("helper removal failed", (engine.logs / "002-cleanup.log").read_text())
+
+    def test_reclaim_helper_removal_failure_raises_without_original_error(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.scratch_image = "stage-image"
+        scratch = self.root / "scratch"
+        child = scratch / "owned-by-container"
+        child.mkdir(parents=True)
+        lstat = Path.lstat
+
+        def file_info(path):
+            info = lstat(path)
+            if path == child:
+                return SimpleNamespace(st_uid=os.getuid() + 1, st_mode=info.st_mode)
+            return info
+
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(engine, "create", return_value="reclaim"),
+              patch.object(author, "docker", side_effect=ValueError("helper removal failed")),
+              patch.object(checker.subprocess, "run"),
+              patch.object(Path, "lstat", file_info)):
+            temporary.return_value.name = str(scratch)
+            temporary.return_value.cleanup.side_effect = PermissionError("container owns answer")
+            with self.assertRaisesRegex(ValueError, "helper removal failed"):
+                with checker.docker_scratch("test-", lambda: engine):
+                    pass
+
+    def test_run_removal_failure_raises_without_original_error(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        state = json.dumps({"OOMKilled": False, "Running": False, "Error": "", "ExitCode": 0})
+
+        def docker(*args, **kwargs):
+            if args[0] == "inspect":
+                return state
+            raise ValueError("container removal failed")
+
+        with (patch.object(engine, "create", return_value="container"),
+              patch.object(engine, "command", return_value=(0, "log")),
+              patch.object(author, "docker", side_effect=docker)):
+            with self.assertRaisesRegex(ValueError, "container removal failed"):
+                engine.run("image", ["run"], [], "/work")
+
+    def test_candidate_limit_removal_failure_is_raised(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with (patch.object(engine, "create", return_value="container"),
+              patch.object(engine, "command",
+                           side_effect=author.CheckError("Timed out after 5s: docker start")),
+              patch.object(author, "docker", side_effect=ValueError("container removal failed"))):
+            with self.assertRaisesRegex(ValueError, "container removal failed"):
+                engine.run("image", ["run"], [], "/work")
+
+    def test_run_removal_failure_keeps_original_error(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with (patch.object(engine, "create", return_value="container"),
+              patch.object(engine, "command", side_effect=author.CheckError("execution exploded")),
+              patch.object(author, "docker", side_effect=ValueError("container removal failed"))):
+            with self.assertRaisesRegex(author.CheckError, "execution exploded"):
+                engine.run("image", ["run"], [], "/work")
+        self.assertIn("container removal failed", (engine.logs / "001-cleanup.log").read_text())
+
+    def test_close_reports_failed_image_removal(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.tags = ["image-one"]
+        with patch.object(author, "run_command", return_value=(1, "image is in use")):
+            with self.assertRaisesRegex(ValueError, "image is in use"):
+                engine.close()
+
+    def test_close_ignores_missing_image(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.tags = ["image-one"]
+        with patch.object(author, "run_command", return_value=(1, "No such image: image-one")):
+            engine.close()
+
+    def test_close_reports_raised_image_removal_error(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.tags = ["image-one"]
+        with patch.object(author, "run_command", side_effect=ValueError("daemon unavailable")):
+            with self.assertRaisesRegex(ValueError, "Docker image cleanup failed: daemon unavailable"):
+                engine.close()
+
+    def test_close_removes_tags_in_reverse_build_order(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.tags = ["dependency", "evaluator", "reference"]
+        with patch.object(author, "run_command", return_value=(0, "")) as run_command:
+            engine.close()
+        self.assertEqual([entry.args[0][-1] for entry in run_command.call_args_list],
+                         ["reference", "evaluator", "dependency"])
+
+    def test_build_adds_verify_scope_label_only_when_set(self):
+        inspected = json.dumps([{"Id": "sha256:" + "a" * 64, "Os": "linux",
+                                 "Architecture": "arm64", "Config": {}}])
+        for scope in ("this-run", None):
+            output = self.root / ("labeled" if scope else "unlabeled")
+            output.mkdir()
+            with patch.dict("os.environ"):
+                if scope:
+                    os.environ["OPENRSI_VERIFY_IMAGE_SCOPE"] = scope
+                else:
+                    os.environ.pop("OPENRSI_VERIFY_IMAGE_SCOPE", None)
+                engine = checker.DockerChecks(author, self.env, output)
+            with (patch.object(checker, "check_dockerfile"),
+                  patch.object(engine, "command", return_value=(0, "")) as command,
+                  patch.object(author, "docker", return_value=inspected)):
+                engine.build(self.source, "Dockerfile")
+            argv = command.call_args.args[1]
+            if scope:
+                self.assertEqual(argv[argv.index("--label") + 1], "org.openrsi.verify.scope=this-run")
+            else:
+                self.assertNotIn("--label", argv)
+
+    def test_scratch_reclaim_survives_removal_of_its_logs(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        engine = checker.DockerChecks(author, self.env, scratch)
+        engine.scratch_image = "stage-image"
+
+        def partial_cleanup():
+            engine.logs.rmdir()
+            raise PermissionError("container owns answer")
+
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(sys, "stderr", io.StringIO()) as stderr):
+            temporary.return_value.name = str(scratch)
+            temporary.return_value.cleanup.side_effect = partial_cleanup
+            with checker.docker_scratch("test-", lambda: engine):
+                pass
+        self.assertFalse(scratch.exists())
+        self.assertIn("Reclaiming scratch", stderr.getvalue())
+
+    def test_scratch_cleanup_keeps_primary_error_when_reclaim_fails(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.scratch_image = "stage-image"
+        with (patch.object(checker.tempfile, "TemporaryDirectory") as temporary,
+              patch.object(engine, "reclaim_scratch", side_effect=ValueError("reclaim failed"))):
+            temporary.return_value.name = str(self.root)
+            temporary.return_value.cleanup.side_effect = PermissionError("container owns answer")
+            with self.assertRaisesRegex(ValueError, "^evaluation failed$"):
+                with checker.docker_scratch("test-", lambda: engine):
+                    raise ValueError("evaluation failed")
+        self.assertIn("reclaim failed", (engine.logs / "001-cleanup.log").read_text())
+
+    def test_verify_keeps_primary_error_when_scratch_cleanup_fails(self):
+        from verify import problems
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", side_effect=problems.VerificationError("check failed")),
+              patch.object(problems.Verification, "sweep_scoped_images"),
+              patch.object(problems.tempfile, "TemporaryDirectory") as temporary):
+            temporary.return_value.name = str(self.root / "scratch")
+            failure = PermissionError("scratch cleanup failed")
+            temporary.return_value.__exit__.side_effect = failure
+            temporary.return_value.cleanup.side_effect = failure
+            self.assertEqual(problems.main(), 1)
+        latest = self.root / ".verify/evidence.json"
+        evidence = json.loads(latest.read_text())
+        retained, = (self.root / ".verify/runs").glob("run-*/evidence.json")
+        self.assertEqual(evidence, json.loads(retained.read_text()))
+        self.assertEqual(list((self.root / ".verify").glob("evidence.json.*")), [])
+        self.assertEqual(evidence["error"], "check failed")
+        self.assertEqual(evidence["cleanup_error"], "scratch cleanup failed")
+
+    def test_verify_sweep_removes_scoped_dangling_images(self):
+        from verify import problems
+
+        verify = problems.Verification(self.root)
+        scope = verify.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
+        first, second = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        with patch.object(verify, "run", side_effect=[(0, f"{first}\n{second}\n"), (0, "")]) as run:
+            verify.sweep_scoped_images()
+        self.assertEqual(run.call_args_list[0].args[0], "docker-scoped-image-list-final")
+        list_argv = run.call_args_list[0].args[1]
+        remove_argv = run.call_args_list[1].args[1]
+        self.assertIn(f"label=org.openrsi.verify.scope={scope}", list_argv)
+        self.assertIn("--no-trunc", list_argv)
+        self.assertIn("dangling=true", list_argv)
+        self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", first, second])
+
+    def test_verify_sweep_reports_failure(self):
+        from verify import problems
+
+        verify = problems.Verification(self.root)
+        with patch.object(verify, "run", return_value=(1, "daemon unavailable")):
+            with self.assertRaisesRegex(problems.VerificationError, "daemon unavailable"):
+                verify.sweep_scoped_images()
+
+    def test_verify_sweep_failure_turns_passing_run_red(self):
+        from verify import problems
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", return_value="arm64"),
+              patch.object(problems.Verification, "drive"),
+              patch.object(problems.Verification, "sweep_scoped_images",
+                           side_effect=problems.VerificationError("sweep failed"))):
+            self.assertEqual(problems.main(), 1)
+        evidence = json.loads((self.root / ".verify/evidence.json").read_text())
+        self.assertFalse(evidence["passed"])
+        self.assertEqual(evidence["image_sweep_error"], "sweep failed")
+        self.assertEqual(evidence["error"], "sweep failed")
+
+    def test_check_sweeps_scoped_images_after_each_child(self):
+        from verify import problems
+
+        verify = problems.Verification(self.root)
+        verify.scratch = self.root
+        verify.relative = str
+        mode = "native" if problems.native_architecture() == "arm64" else "emulated"
+
+        def run_child(name, argv, env=None):
+            output = Path(argv[argv.index("--output") + 1])
+            output.mkdir(parents=True)
+            passed = name == "passing-check"
+            author.write_json(output / "report.json",
+                              {"passed": passed, "checks": [], "files": {},
+                               "runtime": {"architecture": "arm64", "execution_mode": mode}})
+            return (0, "") if passed else (1, "")
+
+        with (patch.object(verify, "run", side_effect=run_child),
+              patch.object(verify, "sweep_scoped_images") as sweep):
+            verify.check("passing-check", problems.ECHO)
+            verify.check("fault-check", problems.ECHO, expected_exit=1)
+        self.assertEqual(sweep.call_args_list, [call("passing-check"), call("fault-check")])
+
+    def test_verify_doctor_never_sweeps_scoped_images(self):
+        from verify import problems
+
+        def fake_doctor(verify, scratch):
+            verify.evidence["pins"] = {"problems_commit": "commit", "base_image": "image",
+                                       "enchantment": "reader", "python": "3", "uv": "uv 0", "docker": "29"}
+            return "arm64"
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py", "--doctor"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", fake_doctor),
+              patch.object(problems.Verification, "sweep_scoped_images") as sweep):
+            self.assertEqual(problems.main(), 0)
+        sweep.assert_not_called()
+
+    def test_verify_doctor_requires_referrer_support_on_containerd(self):
+        from verify import problems
+
+        containerd = [["driver-type", "io.containerd.snapshotter.v1"]]
+        cases = [(containerd, "28.5.2", False), (containerd, "29.0.4", False),
+                 (containerd, "29.1.0", True), ([], "28.5.2", True)]
+        for driver_status, version, supported in cases:
+            verify = problems.Verification(self.root)
+            runtime = {"daemon_architecture": "arm64", "os": "linux", "engine_version": version}
+            with (self.subTest(driver_status=driver_status, version=version),
+                  patch.object(problems.platform, "system", return_value="Darwin"),
+                  patch.object(problems, "native_architecture", return_value="arm64"),
+                  patch.object(problems, "fixture_base_image", return_value="test-image"),
+                  patch.object(checker, "docker_runtime", return_value=runtime),
+                  patch.object(verify, "must_run", return_value=json.dumps(driver_status)) as run):
+                if supported:
+                    self.assertEqual(verify.doctor(self.root), "arm64")
+                    self.assertEqual("containerd-referrer" in verify.evidence["skips"], not driver_status)
+                else:
+                    with self.assertRaisesRegex(problems.VerificationError, f"Found {version}"):
+                        verify.doctor(self.root)
+                    self.assertNotIn("docker-arm64-preflight", [args[0] for args, _ in run.call_args_list])
+
+    def test_scratch_reclaim_chmods_host_directories_without_docker(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        scratch = self.root / "scratch"
+        workspace = scratch / "workspace"
+        workspace.mkdir(parents=True)
+        workspace.chmod(0o555)
+        with (patch.object(engine, "create") as create,
+              patch.object(author, "docker") as docker,
+              patch.object(checker.subprocess, "run") as docker_copy):
+            engine.reclaim_scratch(scratch)
+        create.assert_not_called()
+        docker.assert_not_called()
+        docker_copy.assert_not_called()
+        self.assertEqual(workspace.stat().st_mode & 0o777, 0o700)
+
+    def test_target_architecture_is_for_local_docker_checks_only(self):
+        with patch.object(checker, "docker_runtime", side_effect=ValueError("stop")) as runtime:
+            report = checker.check(author, self.source, self.root / "native", runtime="docker",
+                                   local_only=True, target_architecture="amd64")
+        self.assertEqual(report.get("target_architecture"), "amd64")
+        self.assertEqual(runtime.call_args.args[1]["requirements"]["architecture"], "amd64")
+        self.assertEqual(contract.environment(self.source, author)["requirements"]["architecture"], "arm64")
+        with patch.object(checker, "DockerChecks", side_effect=AssertionError("must not build")):
+            report = checker.check(author, self.source, self.root / "publication", runtime="docker",
+                                   target_architecture="amd64")
+        self.assertIn("requires --runtime docker --local-only", report["error"])
 
     def test_unknown_capability_and_resource_requests_fail_before_build(self):
         runtime = {"backend": "docker", "os": "linux", "architecture": "arm64",

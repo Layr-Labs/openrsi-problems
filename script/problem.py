@@ -398,6 +398,8 @@ def review(folder, report_path):
         location = shlex.quote(str(folder.resolve()))
         runtime = summary["runtime"]
         gaps = summary.get("verification_gaps") or ["None declared; evaluator soundness still requires review."]
+        target = summary.get("target_architecture")
+        architecture_flag = f" --target-architecture {shlex.quote(target)}" if target else ""
         return f"""## Add {definition['title']} ({definition['id']} / {definition['release']})
 
 Research question, sources and licenses: [author/reviewer to complete]
@@ -409,7 +411,7 @@ Research question, sources and licenses: [author/reviewer to complete]
 
 Reproduce from source:
 ```sh
-python3 script/problem.py check {location} --runtime docker --local-only --no-register --output /NEW/REPORT/DIRECTORY
+python3 script/problem.py check {location} --runtime docker --local-only{architecture_flag} --no-register --output /NEW/REPORT/DIRECTORY
 ```
 
 Verification gaps:
@@ -503,6 +505,8 @@ def main():
     check.add_argument("--cache", type=Path, help="Checksum-verified dependency download cache.")
     check.add_argument("--prepared", type=Path, help="Retest an unchanged delivery without rebuilding its images.")
     check.add_argument("--local-only", action="store_true", help="Test source directly in Docker; skip publication packaging.")
+    check.add_argument("--target-architecture", choices=("arm64", "amd64"),
+                       help="Override the target for a compatible --local-only Docker check.")
     check.add_argument("--project-id", help="Attach checks to an existing manager draft.")
     check.add_argument("--token-file", type=Path, help="Optional manager api-token file; otherwise reads the local entry page.")
     check.add_argument("--no-register", action="store_true", help="Keep this check standalone (used by manager jobs).")
@@ -567,6 +571,7 @@ def main():
             return 0 if report["passed"] else 1
         elif args.command == "check":
             import problem_check
+            problem_check.validate_target_architecture(args.target_architecture, args.runtime, args.local_only, args.prepared)
             output = args.output or ROOT / "local/checks" / (folder.name + "-" + uuid.uuid4().hex[:12])
             if args.handoff:
                 if args.no_register:
@@ -588,7 +593,8 @@ def main():
                           "use attach-check afterwards.", file=sys.stderr)
             report = problem_check.check(sys.modules[__name__], folder, output,
                                          runtime=args.runtime, manager=args.manager, config=args.mac_config,
-                                         cache=args.cache, prepared=args.prepared, local_only=args.local_only)
+                                         cache=args.cache, prepared=args.prepared, local_only=args.local_only,
+                                         target_architecture=args.target_architecture)
             print(json.dumps({"passed": report["passed"], "delivery": str(output.resolve()),
                               "failure_kind": report.get("failure_kind"), "error": report.get("error")}))
             return 0 if report["passed"] else 1
