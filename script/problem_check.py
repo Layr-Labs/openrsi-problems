@@ -249,7 +249,7 @@ class DockerChecks:
 
     def close(self):
         errors = []
-        for image in self.tags:
+        for image in reversed(self.tags):
             try:
                 status, output = self.author.run_command(["docker", "image", "rm", "--no-prune", image])
                 if status and "No such image" not in output:

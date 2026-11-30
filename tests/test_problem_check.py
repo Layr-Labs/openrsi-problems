@@ -413,8 +413,7 @@ class CheckTests(unittest.TestCase):
         image = "sha256:" + "a" * 64
         loaded = f"Loaded image ID: {image}\n"
         archive = self.image_archive({"manifest.json": b"[{}]"})
-        with patch.dict("os.environ", {"OPENRSI_VERIFY_IMAGE_SCOPE": ""}):
-            engine = checker.DockerChecks(author, self.env, self.root)
+        engine = checker.DockerChecks(author, self.env, self.root)
         with patch.object(author, "docker", side_effect=['[["Backing Filesystem", "extfs"]]', loaded]):
             self.assertEqual(engine.load(archive, image), image)
         for output in (loaded + loaded, loaded + "Loaded image ID: invalid\n",
@@ -549,6 +548,36 @@ class CheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Docker image cleanup failed: daemon unavailable"):
                 engine.close()
 
+    def test_close_removes_tags_in_reverse_build_order(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        engine.tags = ["dependency", "evaluator", "reference"]
+        with patch.object(author, "run_command", return_value=(0, "")) as run_command:
+            engine.close()
+        self.assertEqual([entry.args[0][-1] for entry in run_command.call_args_list],
+                         ["reference", "evaluator", "dependency"])
+
+    def test_build_adds_verify_scope_label_only_when_set(self):
+        inspected = json.dumps([{"Id": "sha256:" + "a" * 64, "Os": "linux",
+                                 "Architecture": "arm64", "Config": {}}])
+        for scope in ("this-run", None):
+            output = self.root / ("labeled" if scope else "unlabeled")
+            output.mkdir()
+            with patch.dict("os.environ"):
+                if scope:
+                    os.environ["OPENRSI_VERIFY_IMAGE_SCOPE"] = scope
+                else:
+                    os.environ.pop("OPENRSI_VERIFY_IMAGE_SCOPE", None)
+                engine = checker.DockerChecks(author, self.env, output)
+            with (patch.object(checker, "check_dockerfile"),
+                  patch.object(engine, "command", return_value=(0, "")) as command,
+                  patch.object(author, "docker", return_value=inspected)):
+                engine.build(self.source, "Dockerfile")
+            argv = command.call_args.args[1]
+            if scope:
+                self.assertEqual(argv[argv.index("--label") + 1], "org.openrsi.verify.scope=this-run")
+            else:
+                self.assertNotIn("--label", argv)
+
     def test_scratch_reclaim_survives_removal_of_its_logs(self):
         scratch = self.root / "scratch"
         scratch.mkdir()
@@ -613,6 +642,7 @@ class CheckTests(unittest.TestCase):
         list_argv = run.call_args_list[0].args[1]
         remove_argv = run.call_args_list[1].args[1]
         self.assertIn(f"label=org.openrsi.verify.scope={scope}", list_argv)
+        self.assertIn("--no-trunc", list_argv)
         self.assertIn("dangling=true", list_argv)
         self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", "sha256:a", "sha256:b"])
 
@@ -623,6 +653,23 @@ class CheckTests(unittest.TestCase):
         with patch.object(verify, "run", return_value=(1, "daemon unavailable")):
             with self.assertRaisesRegex(problems.VerificationError, "daemon unavailable"):
                 verify.sweep_scoped_images()
+
+    def test_verify_sweep_failure_turns_passing_run_red(self):
+        from verify import problems
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", return_value="arm64"),
+              patch.object(problems.Verification, "drive"),
+              patch.object(problems.Verification, "sweep_scoped_images",
+                           side_effect=problems.VerificationError("sweep failed"))):
+            self.assertEqual(problems.main(), 1)
+        evidence = json.loads((self.root / ".verify/evidence.json").read_text())
+        self.assertFalse(evidence["passed"])
+        self.assertEqual(evidence["image_sweep_error"], "sweep failed")
+        self.assertEqual(evidence["error"], "sweep failed")
 
     def test_verify_doctor_requires_referrer_support_on_containerd(self):
         from verify import problems

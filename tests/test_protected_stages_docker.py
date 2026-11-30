@@ -28,7 +28,6 @@ class DockerFailureTests(unittest.TestCase):
             manifest = delivery.extract(Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]), package, author)
             engine = checker.DockerChecks(author, contract.environment(ROOT / "examples/protected-stages", author),
                                           Path(temporary))
-            cls.addClassCleanup(engine.close)
             cls.image = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
 
     def setUp(self):
