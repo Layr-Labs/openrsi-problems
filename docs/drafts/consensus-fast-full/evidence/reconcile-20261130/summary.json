@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "passed": true,
+  "mode": "prove",
+  "counts": {
+    "fixtures": 26,
+    "grades": 52,
+    "unit_tests": 135
+  },
+  "faults": {
+    "grade-drift": {
+      "evidence": "Two runs evaluated the same candidate with different scores.",
+      "turned_red": true
+    },
+    "grader-network": {
+      "evidence": "The grader could not open a network route.",
+      "turned_red": true
+    },
+    "invalid-acceptance": {
+      "evidence": "An invalid candidate scored in both runs.",
+      "turned_red": true
+    },
+    "tampered-archive": {
+      "evidence": "Pinned consumer rejected the archive digest.",
+      "turned_red": true
+    }
+  },
+  "skips": {
+    "containerd-referrer": "The classic Docker image store does not export referrers.",
+    "ecdsa-case-selection": "The pinned scorer derives test cases from the submission. This loop does not test ECDSA.",
+    "linux-amd64-native": "Requires a native Linux x86-64 runner.",
+    "linux-arm64-qemu": "Linux-only replay. This Mac runs ARM64 natively."
+  },
+  "pins": {
+    "authoring_tools_sha256": "56027141849abb636102b2382f5a333f475b8615095fc1374b150fc6a90e0eef",
+    "base_image": "python:3.12.11-slim-bookworm@sha256:519591d6871b7bc437060736b9f7456b8731f1499a57e22e6c285135ae657bf7",
+    "docker": "29.9.3",
+    "enchantment": "8bb96269867588b7ab7c4f7cccf0401b02a99f27",
+    "enchantment_files": {
+      "publisher/publish.py": "61e94d0a079dd76dc52e4694eca2a199dee7b892a7e7e4bee2a8e794f7b65a97",
+      "shared/openrsi_contract.py": "23f8d647e02f5f84ded744500bbf0e90e2cca754e37a61f5e6e8259c6a146fcd",
+      "shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2"
+    },
+    "problems_commit": "b55874eee39362adc2214ca6a66b4218fbdeba75",
+    "python": "3.14.3",
+    "uv": "uv 0.12.3 (507230998 2026-08-07 aarch64-apple-darwin)",
+    "uv_lock_sha256": "4cd0fbb4ae5dd737413a6ed78949b0d663d2a23725ca38041a044feae0c8e4f6",
+    "working_tree": ""
+  },
+  "wall_seconds": 96.767,
+  "command": "UV_NO_CONFIG=1 TMPDIR=/private/tmp make verify PROVE=1",
+  "source_validation": {
+    "valid": true,
+    "problem_id": "consensus-fast-full",
+    "source_sha256": "bd6ac60ca3f99e04c5af7008ea1eb93bd27148a6260e760252cdb866acedf750"
+  },
+  "checks": {
+    "addition-chain-native": {
+      "report": ".verify/runs/run-2yv6trip/addition-chain-native/report.json",
+      "failure_kind": null,
+      "error": null
+    },
+    "echo-delivery": {
+      "report": ".verify/runs/run-2yv6trip/echo-delivery/report.json",
+      "failure_kind": null,
+      "error": null
+    },
+    "echo-replay": {
+      "report": ".verify/runs/run-2yv6trip/echo-replay/report.json",
+      "failure_kind": null,
+      "error": null
+    },
+    "echo.42-native": {
+      "report": ".verify/runs/run-2yv6trip/echo.42-native/report.json",
+      "failure_kind": null,
+      "error": null
+    },
+    "fault-grade-drift": {
+      "report": ".verify/runs/run-2yv6trip/fault-grade-drift/report.json",
+      "failure_kind": "repeatability_mismatch",
+      "error": "A fixture or reference result changed between repetitions."
+    },
+    "fault-grader-network": {
+      "report": ".verify/runs/run-2yv6trip/fault-grader-network/report.json",
+      "failure_kind": "infrastructure_failure",
+      "error": "Trusted scorer failed (exit 23); this is not candidate rejection.\nVerification probe: scorer has no network route."
+    },
+    "fault-invalid-acceptance": {
+      "report": ".verify/runs/run-2yv6trip/fault-invalid-acceptance/report.json",
+      "failure_kind": "expectation_mismatch",
+      "error": "A fixture or reference result differs from its expectation."
+    },
+    "protected-delivery": {
+      "report": ".verify/runs/run-2yv6trip/protected-delivery/report.json",
+      "failure_kind": null,
+      "error": null
+    }
+  },
+  "scope": "Shared authoring/runtime regression after merging main. The Consensus Fast source is unchanged; full Consensus checks remain the prior source/tool-bound evidence.",
+  "evidence_archive_sha256": "0a7f13e5c1c424bdcaf505f5df1486bf9377c97942a2bf44b56ab1a43d63c1ee",
+  "signed_commit_equivalence": {
+    "tested_commit": "b55874eee39362adc2214ca6a66b4218fbdeba75",
+    "signed_merge_commit": "7a058f97849975b1a58947a1b3c9dd3df0a9cab2",
+    "identical_tree": "d4c1d85c14dc5c863201ae8a70f1bdb22e6a7e7a",
+    "reason": "GitHub requires verified signatures. Signing changed commit identities only; tested file bytes are identical."
+  }
+}

@@ -12,6 +12,26 @@ fresh reference-harness runs measured **61,459,150 ns**, with identical results
 across architectures. This remains a development source-review PR; Mac
 attestation, native x86 hardware and publication are unqualified.
 
+The branch was reconciled with `main` at `e09ea39` on 2026-11-30. Only import
+lists conflicted; the problem source hash is unchanged. The shared Docker
+verification loop passed **135 regression tests with zero test skips, 26 fixture
+checks / 52 grades, package replay and four seeded fault checks** in 96.767
+seconds. See the [reconciliation evidence](evidence/reconcile-20261130/summary.json)
+and compressed logs. The report records the tested commit and its signed
+equivalent with the same Git tree. The full Consensus reports below retain their original
+tool hash; they were not rerun with the reconciled tools. Verification still
+excludes native Linux x86, ECDSA case selection and containerd referrers on this
+Mac's classic image store.
+
+The [latest Astra attempt](evidence/astra-20261130/summary.json) completed actual
+model execution: stock Codex 0.167.1, `us.openai.gpt-6-astra`, high reasoning,
+25 requests and $2.033976 normalized usage. The gateway stopped further requests
+after the final call crossed the $2 soft budget. Astra edited message compression,
+but the trusted evaluator rejected its saved candidate at Lean compilation/proof
+checking; **no candidate score or improvement was obtained**. The native ARM64
+Docker run used a local Dungeness Bedrock adapter outside this PR. Provider billed
+cost is unknown. Its unmodified report and proof-error excerpts are retained.
+
 ## Task and evaluation
 
 Participants submit harnesses. The initial workspace supplies the pinned Lean
