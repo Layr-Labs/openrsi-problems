@@ -281,13 +281,10 @@ def docker_scratch(prefix, get_engine, *, dir=None):
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             if primary_error is None:
                 raise
-            if engine is not None:
-                try:
-                    engine.log("cleanup", str(error))
-                except OSError:
-                    engine = None
             if engine is None:
                 print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
+            else:
+                engine.log("cleanup", str(error), fallback=True)
 
 
 def docker_runtime(author, env, output):
