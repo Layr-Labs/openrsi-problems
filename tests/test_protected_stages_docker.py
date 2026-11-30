@@ -26,16 +26,18 @@ class DockerFailureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "package"
             manifest = delivery.extract(Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]), package, author)
-            author.docker("load", "-i", str(package / "evaluator.tar.gz"), timeout=600)
-            cls.image = manifest["evaluator"]["image"]
+            engine = checker.DockerChecks(author, contract.environment(ROOT / "examples/protected-stages", author),
+                                          Path(temporary))
+            cls.image = engine.load(package / "evaluator.tar.gz", manifest["evaluator"]["image"])
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.engine = None
+        parent = Path(os.environ["OPENRSI_STAGE_TEST_DELIVERY"]).resolve().parent
+        output = Path(self.enterContext(tempfile.TemporaryDirectory(dir=parent)))
+        self.root = self.enterContext(checker.docker_scratch("protected-stage-", lambda: self.engine, dir=parent))
         self.source = ROOT / "examples/protected-stages"
         self.env = contract.environment(self.source, author)
-        self.engine = checker.DockerChecks(author, self.env, self.root)
+        self.engine = checker.DockerChecks(author, self.env, output)
         self.created = []
         create = self.engine.create
 
@@ -75,13 +77,35 @@ Path("/output/result.json").write_text('{"status":"evaluated","score":1}')
         with self.assertRaisesRegex(ValueError, "Protected-stage infrastructure failed"):
             self.evaluate(code)
 
+    def test_scorer_has_no_route_outside_container(self):
+        result = self.evaluate("""import errno
+import socket
+from pathlib import Path
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+    try:
+        probe.connect(("192.0.2.1", 9))
+    except OSError as error:
+        assert error.errno == errno.ENETUNREACH, error
+    else:
+        raise AssertionError("Scorer has an external network route")
+Path("/output/result.json").write_text('{"status":"evaluated","score":1}')
+""")
+        self.assertEqual(result["score"], 1)
+
     def test_scorer_exit_cancels_live_candidate(self):
         self.stage(["python", "-c", "import time;time.sleep(60)"], seconds=60)
-        with self.assertRaisesRegex(ValueError, "Trusted scorer failed"):
-            self.evaluate('from openrsi_stages import Stages\nStages().start("probe")\nraise SystemExit(3)')
+        with self.assertRaisesRegex(ValueError, "Trusted scorer failed") as failure:
+            self.evaluate('from openrsi_stages import Stages\nStages().start("probe")\n'
+                          'print("Scorer stopped with a live stage.")\nraise SystemExit(3)')
+        self.assertIn("Scorer stopped with a live stage.", str(failure.exception))
 
     def test_memory_limit_remains_candidate_limit(self):
-        self.stage(["python", "-c", "x=bytearray(256*1024*1024)"], memory=64)
+        # Keep PID 1 alive after the kill so systemd preserves the cgroup for Docker's OOM watcher.
+        self.stage(["python", "-c", """import signal, subprocess, sys, time
+child = subprocess.run([sys.executable, "-c", "bytearray(256 * 1024 * 1024)"])
+assert child.returncode == -signal.SIGKILL, child.returncode
+time.sleep(1)
+"""], memory=64)
         result = self.evaluate("""from openrsi_stages import Stages
 from pathlib import Path
 result=Stages().run("probe")
