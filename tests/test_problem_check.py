@@ -519,6 +519,15 @@ class CheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "container removal failed"):
                 engine.run("image", ["run"], [], "/work")
 
+    def test_candidate_limit_removal_failure_is_raised(self):
+        engine = checker.DockerChecks(author, self.env, self.root)
+        with (patch.object(engine, "create", return_value="container"),
+              patch.object(engine, "command",
+                           side_effect=author.CheckError("Timed out after 5s: docker start")),
+              patch.object(author, "docker", side_effect=ValueError("container removal failed"))):
+            with self.assertRaisesRegex(ValueError, "container removal failed"):
+                engine.run("image", ["run"], [], "/work")
+
     def test_run_removal_failure_keeps_original_error(self):
         engine = checker.DockerChecks(author, self.env, self.root)
         with (patch.object(engine, "create", return_value="container"),
@@ -637,14 +646,16 @@ class CheckTests(unittest.TestCase):
 
         verify = problems.Verification(self.root)
         scope = verify.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
-        with patch.object(verify, "run", side_effect=[(0, "sha256:a\nsha256:b\n"), (0, "")]) as run:
+        first, second = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        with patch.object(verify, "run", side_effect=[(0, f"{first}\n{second}\n"), (0, "")]) as run:
             verify.sweep_scoped_images()
+        self.assertEqual(run.call_args_list[0].args[0], "docker-scoped-image-list-final")
         list_argv = run.call_args_list[0].args[1]
         remove_argv = run.call_args_list[1].args[1]
         self.assertIn(f"label=org.openrsi.verify.scope={scope}", list_argv)
         self.assertIn("--no-trunc", list_argv)
         self.assertIn("dangling=true", list_argv)
-        self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", "sha256:a", "sha256:b"])
+        self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", first, second])
 
     def test_verify_sweep_reports_failure(self):
         from verify import problems
@@ -670,6 +681,46 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(evidence["passed"])
         self.assertEqual(evidence["image_sweep_error"], "sweep failed")
         self.assertEqual(evidence["error"], "sweep failed")
+
+    def test_check_sweeps_scoped_images_after_each_child(self):
+        from verify import problems
+
+        verify = problems.Verification(self.root)
+        verify.scratch = self.root
+        verify.relative = str
+        mode = "native" if problems.native_architecture() == "arm64" else "emulated"
+
+        def run_child(name, argv, env=None):
+            output = Path(argv[argv.index("--output") + 1])
+            output.mkdir(parents=True)
+            passed = name == "passing-check"
+            author.write_json(output / "report.json",
+                              {"passed": passed, "checks": [], "files": {},
+                               "runtime": {"architecture": "arm64", "execution_mode": mode}})
+            return (0, "") if passed else (1, "")
+
+        with (patch.object(verify, "run", side_effect=run_child),
+              patch.object(verify, "sweep_scoped_images") as sweep):
+            verify.check("passing-check", problems.ECHO)
+            verify.check("fault-check", problems.ECHO, expected_exit=1)
+        self.assertEqual(sweep.call_args_list, [call("passing-check"), call("fault-check")])
+
+    def test_verify_doctor_never_sweeps_scoped_images(self):
+        from verify import problems
+
+        def fake_doctor(verify, scratch):
+            verify.evidence["pins"] = {"problems_commit": "commit", "base_image": "image",
+                                       "enchantment": "reader", "python": "3", "uv": "uv 0", "docker": "29"}
+            return "arm64"
+
+        with (patch.object(problems, "ROOT", self.root),
+              patch.object(sys, "argv", ["verify/problems.py", "--doctor"]),
+              patch.object(sys, "stderr", io.StringIO()),
+              patch.object(problems.Verification, "clean_tree"),
+              patch.object(problems.Verification, "doctor", fake_doctor),
+              patch.object(problems.Verification, "sweep_scoped_images") as sweep):
+            self.assertEqual(problems.main(), 0)
+        sweep.assert_not_called()
 
     def test_verify_doctor_requires_referrer_support_on_containerd(self):
         from verify import problems
