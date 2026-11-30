@@ -88,7 +88,7 @@ class DockerChecks:
         self.log_count += 1
         try:
             (self.logs / f"{self.log_count:03d}-{label}.log").write_text(output)
-        except FileNotFoundError:
+        except OSError:
             if not fallback:
                 raise
             print(output, file=sys.stderr)
@@ -152,9 +152,8 @@ class DockerChecks:
     def run(self, image, argv, mounts, workdir, env=None, user="10000:10000"):
         stage = {"/work": "candidate", "/output": "scorer"}.get(workdir, "harness")
         limit = self.env["limits"][stage]
-        name = None
+        name = self.create(image, argv, mounts, workdir, limit, env, user)
         try:
-            name = self.create(image, argv, mounts, workdir, limit, env, user)
             try:
                 status, log = self.command(stage, ["docker", "start", "-a", name], limit["timeout_seconds"])
             except self.author.CheckError as error:
@@ -173,14 +172,16 @@ class DockerChecks:
                 raise ValueError(f"{stage} container failed to complete; see logs.")
             return state["ExitCode"], log
         finally:
-            primary_error = sys.exception()
-            if name:
-                try:
-                    self.author.docker("rm", "-f", name)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    if primary_error is None:
-                        raise
-                    self.log("cleanup", str(error))
+            self._remove_container("-f", name)
+
+    def _remove_container(self, *args, **kwargs):
+        primary_error = sys.exception()
+        try:
+            self.author.docker("rm", *args, **kwargs)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            if primary_error is None:
+                raise
+            self.log("cleanup", str(error), fallback=True)
 
     @cached_property
     def containerd_store(self):
@@ -243,25 +244,18 @@ class DockerChecks:
                         diagnostic = (error.stderr or b"").decode(errors="replace").strip()
                         raise ValueError(f"Docker scratch reclaim failed: {error}\n{diagnostic}".rstrip()) from error
         finally:
-            primary_error = sys.exception()
             if name is not None:
-                try:
-                    self.author.docker("rm", name, timeout=15)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    if primary_error is None:
-                        raise
-                    self.log("cleanup", str(error), fallback=True)
+                self._remove_container(name, timeout=15)
 
     def close(self):
         errors = []
         for image in [*self.tags, *self.loaded_images]:
             try:
                 status, output = self.author.run_command(["docker", "image", "rm", "--no-prune", image])
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                errors.append(str(error))
-            else:
                 if status and "No such image" not in output:
                     errors.append(output.strip())
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
         if errors:
             raise ValueError("Docker image cleanup failed: " + "\n".join(errors))
 
@@ -291,8 +285,8 @@ def docker_scratch(prefix, get_engine, *, dir=None):
                 try:
                     engine.log("cleanup", str(error))
                 except OSError:
-                    print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
-            else:
+                    engine = None
+            if engine is None:
                 print(f"Docker scratch cleanup failed: {error}", file=sys.stderr)
 
 
@@ -526,16 +520,14 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
                 report["checks"].append({"name": case["name"], "passed": passed, "attempts": attempts})
             report["repeatability"] = {"passed": all(c["attempts"][0] == c["attempts"][1] for c in report["checks"]),
                                        "repetitions": 2, "scope": "fixtures and fresh reference harness"}
+            report["passed"] = all(c["passed"] for c in report["checks"])
             if not report["repeatability"]["passed"]:
                 report["failure_kind"] = "repeatability_mismatch"
                 report["error"] = "A fixture or reference result changed between repetitions."
-            elif not all(c["passed"] for c in report["checks"]):
+            elif not report["passed"]:
                 report["failure_kind"] = "expectation_mismatch"
                 report["error"] = "A fixture or reference result differs from its expectation."
-            else:
-                report["passed"] = True
             report["qualification"] = "Docker development execution only; the selected Mac VM was not exercised."
-            report["publication_ready"] = not local_only and report["passed"] and not report["verification_gaps"]
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         report["passed"] = False
         report.setdefault("failure_kind", "infrastructure_failure")

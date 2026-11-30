@@ -517,18 +517,22 @@ class CheckTests(unittest.TestCase):
     def test_verify_keeps_primary_error_when_scratch_cleanup_fails(self):
         from verify import problems
 
+        make_directory = problems.tempfile.TemporaryDirectory
         with (patch.object(problems, "ROOT", self.root),
               patch.object(sys, "argv", ["verify/problems.py"]),
               patch.object(sys, "stderr", io.StringIO()),
               patch.object(problems.Verification, "clean_tree"),
               patch.object(problems.Verification, "doctor", side_effect=problems.VerificationError("check failed")),
               patch.object(problems.tempfile, "TemporaryDirectory") as temporary):
+            temporary.side_effect = [temporary.return_value, make_directory(dir=self.root)]
             temporary.return_value.name = str(self.root / "scratch")
             failure = PermissionError("scratch cleanup failed")
             temporary.return_value.__exit__.side_effect = failure
             temporary.return_value.cleanup.side_effect = failure
             self.assertEqual(problems.main(), 1)
-        evidence = json.loads((self.root / ".verify/evidence.json").read_text())
+        latest = self.root / ".verify/evidence.json"
+        self.assertEqual(latest.stat().st_mode & 0o777, 0o600)
+        evidence = json.loads(latest.read_text())
         self.assertEqual(evidence["error"], "check failed")
         self.assertEqual(evidence["cleanup_error"], "scratch cleanup failed")
 
