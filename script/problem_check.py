@@ -1,6 +1,7 @@
 """Prepare and test a problem, retaining exact payload bytes and bounded diagnostics."""
 from contextlib import contextmanager
 import errno
+from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 import hashlib
 import io
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 import urllib.request
 import uuid
 
-from check_contract import CAPABILITIES, MIB, canonical, check_dockerfile, compatibility, digest, environment, selected_runtime
+from check_contract import CAPABILITIES, MIB, canonical, check_dockerfile, compatibility, dependency_downloads, digest, environment, selected_runtime
 import problem_delivery as delivery
 import local_execution
 
@@ -35,12 +36,16 @@ class HTTPSOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def downloads(recipe, cache, stage):
+def downloads(recipe, cache, stage, architecture=None):
     """Download inert bytes by hash; extraction, if needed, happens inside the build."""
     cache.mkdir(parents=True, exist_ok=True)
     stage.mkdir()
-    opener = urllib.request.build_opener(HTTPSOnly())
-    for item in recipe["downloads"]:
+    items = dependency_downloads(recipe, stage.parent)
+    items = [item for item in items if architecture is None
+             or architecture in item.get("architectures", [architecture])]
+
+    def fetch(item):
+        opener = urllib.request.build_opener(HTTPSOnly())
         target = cache / item["sha256"]
         if target.is_symlink():
             raise ValueError("Dependency cache entries must not be symlinks.")
@@ -68,6 +73,10 @@ def downloads(recipe, cache, stage):
         shutil.copyfile(target, destination)
         if delivery.file_hash(destination) != item["sha256"]:
             raise ValueError("Dependency cache changed during preparation; retry.")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for index, _ in enumerate(pool.map(fetch, items), 1):
+            if len(items) > 100 and (index % 500 == 0 or index == len(items)):
+                print(f"Verified dependency downloads: {index}/{len(items)}", flush=True)
 
 
 class DockerChecks:
@@ -301,6 +310,13 @@ def docker_runtime(author, env, output):
     info = json.loads(author.docker("info", "--format", "{{json .}}"))
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(info["Architecture"], info["Architecture"])
     target = env["requirements"]["architecture"]
+    if isinstance(target, list):
+        platform = os.environ.get("DOCKER_DEFAULT_PLATFORM", "linux/" + architecture)
+        if platform not in ["linux/" + value for value in target]:
+            raise ValueError(f"Requested Docker platform {platform} is not among {target}.")
+        target = platform.split("/")[1]
+        # Resolve the selected target once for builds, execution and retained evidence.
+        env["requirements"]["architecture"] = target
     return {"backend": "docker", "os": info["OSType"], "architecture": target,
             "daemon_architecture": architecture, "execution_mode": "native" if architecture == target else "emulated",
             "engine_version": info["ServerVersion"], "capabilities": CAPABILITIES,
@@ -471,7 +487,8 @@ def check(author, folder, output, *, runtime="selected", manager="http://127.0.0
             else:
                 if env["dependencies"]:
                     dep = env["dependencies"]
-                    downloads(dep, cache or author.ROOT / "local/dependency-cache", snapshot / ".openrsi-downloads")
+                    downloads(dep, cache or author.ROOT / "local/dependency-cache", snapshot / ".openrsi-downloads",
+                              env["requirements"]["architecture"])
                     dep_id = engine.build(snapshot, dep["dockerfile"], dependency=True)
                     # Use an immutable image identity; no candidate can see a Docker socket or mutate it.
                     engine.dependencies = engine.tags[-1]

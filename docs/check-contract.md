@@ -151,6 +151,22 @@ Each download has `path` (relative, unique), `url` (HTTPS, no credentials) and
    identities. Identities are explanatory metadata; image/download hashes bind
    the actual bytes. No claim is made that arbitrary rebuilds are bit-reproducible.
 
+For libraries distributed as many small cache objects, a download entry may be
+`{"manifest":"cache-downloads.json.gz"}`. This source-controlled gzip file contains
+a JSON array of ordinary `{path,url,sha256}` entries. Manifests cannot nest;
+each expands to at most 8 MiB and the complete recipe to at most 20,000 downloads.
+The source hash binds the manifest; every downloaded object is still SHA-256
+verified before the offline build. Downloads use up to 16 concurrent requests.
+Only inert bytes cross into the build context.
+
+`requirements.architecture` may be `["arm64","amd64"]` for a portable recipe.
+Docker checks then use the daemon's architecture by default. Set
+`DOCKER_DEFAULT_PLATFORM=linux/amd64` or `linux/arm64` to test the other declared
+target explicitly; reports distinguish native execution from emulation.
+A download may add `"architectures":["amd64"]` to avoid fetching a toolchain
+for the other target. Fixed-architecture declarations keep their existing
+behavior. Publication still supports ARM64 only.
+
 Private package registries that require credentials inside build steps are not
 supported. Do not put credentials in source or dependency URLs.
 

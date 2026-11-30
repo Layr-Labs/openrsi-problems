@@ -1,0 +1,153 @@
+"""Host-safe serialization/build-recipe tests, not protected runtime evidence."""
+import io
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import callback_transport as transport
+import prepare_libraries
+
+PREPARED = (ROOT / "content/problem/resources/upstream").is_dir()
+
+
+def words(*values):
+    return b"".join(struct.pack("<Q", value) for value in values)
+
+
+def blob(value):
+    return words(len(value)) + value
+
+
+class CallbackTests(unittest.TestCase):
+    def test_full_upstream_payload_roundtrip_and_json_bound(self):
+        frame = words(6, 0, 1, 2) + blob(b"\xff" * 1048576)
+        value = transport.encode(frame)
+        self.assertLess(len(json.dumps(value).encode()) + 1, transport.MAX_MESSAGE)
+        self.assertEqual(transport.decode(value), frame)
+        stream = io.BytesIO()
+        transport.write_frame(stream, frame)
+        stream.seek(0)
+        self.assertEqual(transport.read_frame(stream), frame)
+        self.assertIsNone(transport.read_frame(stream))
+
+    def test_truncation_oversize_and_candidate_score_fields_rejected(self):
+        for value in ({"version": 1, "frame": "", "score": 0},
+                      {"version": True, "frame": ""},
+                      {"version": 1, "frame": "!!!!"},
+                      {"version": 1, "frame": "AB=="}, None):
+            with self.subTest(value=value), self.assertRaises(transport.ProtocolError):
+                transport.decode(value)
+        for raw in (b"\x01", words(3) + b"ab", words(transport.MAX_FRAME + 1)):
+            with self.subTest(raw=raw), self.assertRaises(transport.ProtocolError):
+                transport.read_frame(io.BytesIO(raw))
+
+    def test_max_frame_fits_platform_message_with_envelope(self):
+        value = transport.encode(b"\0" * transport.MAX_FRAME)
+        self.assertLessEqual(len(json.dumps(value).encode()) + 1, transport.MAX_MESSAGE)
+
+    @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for evaluator adapter tests.")
+    def test_stage_infrastructure_failure_cannot_satisfy_invalid_fixture(self):
+        import score
+        for code in (125, 126, 127):
+            with self.assertRaises(RuntimeError):
+                score.require_success({"status": "exited", "exit_code": code}, "proof")
+        for result in ({"status": "exited", "exit_code": 1}, {"status": "timeout"},
+                       {"status": "transfer_file_policy"}):
+            with self.assertRaises(score.Rejected):
+                score.require_success(result, "proof")
+
+    def test_dependency_config_rewrites_preserve_other_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / "lakefile.toml"
+            file.write_text('name = "aesop"\nprecompileModules = false\n'
+                            '[[require]]\nname = "batteries"\nscope = "leanprover-community"\n'
+                            'rev = "v4.35.0"\n\n[[lean_lib]]\nname = "Aesop"\n')
+            with patch.object(prepare_libraries, "SOURCES", root / "sources"):
+                prepare_libraries.local_config(root, {"batteries"})
+            value = tomllib.loads(file.read_text())
+            self.assertFalse(value["precompileModules"])
+            self.assertEqual(value["require"], [{"name": "batteries",
+                                                "path": str(root / "sources/batteries")}])
+            self.assertEqual(value["lean_lib"], [{"name": "Aesop"}])
+
+    def test_dependencies_and_auditor_preparation_does_not_build_solution(self):
+        text = (ROOT / "prepare_libraries.py").read_text()
+        self.assertNotIn('"Solution"', text)
+        env = json.loads((ROOT / "environment.json").read_text())
+        self.assertEqual(set(env["protected_stages"]), {"proof", "audit", "extract", "compile", "protocol"})
+        self.assertEqual(env["protected_stages"]["protocol"]["protocol"]["max_message_bytes"],
+                         transport.MAX_MESSAGE)
+
+
+@unittest.skipUnless(shutil.which("cc"), "a host C compiler is needed for parser tests")
+@unittest.skipUnless(PREPARED, "Prepare the pinned upstream for trusted C parser tests.")
+class TrustedDecoderTests(unittest.TestCase):
+    """Compile/run only the trusted byte parser, never candidate code."""
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.directory = Path(cls.temp.name)
+        cls.binary = cls.directory / "decode"
+        source = cls.directory / "decode.c"
+        source.write_text(
+            '#include "wire.h"\n'
+            'int main(int argc, char **argv) {\n'
+            ' struct wire w={0}; if(!read_frame(stdin,&w)) return 2;\n'
+            ' struct step_result r=decode_step(&w,argc>1?atoi(argv[1]):POLL,0);\n'
+            ' printf("%d %d %d %zu\\n",r.abi_calls,r.prims.n[PRIM_HASH],'
+            'r.committed,r.n_payloads);\n'
+            ' step_result_free(&r); release_wire(&w); return 0;\n}\n')
+        upstream = ROOT / "content/problem/resources/upstream/simulator/src/src"
+        built = subprocess.run(["cc", "-std=c11", "-D_GNU_SOURCE", "-Werror=implicit-function-declaration",
+                                "-I", str(upstream), "-I", str(ROOT / "stages"), str(source),
+                                *[str(upstream / "common" / name) for name in
+                                  ("protocol.c", "bytes.c", "util.c")],
+                                "-lm", "-o", str(cls.binary)], capture_output=True, text=True)
+        if built.returncode:
+            raise AssertionError(built.stdout + built.stderr)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def parse(self, frame, op=10):
+        return subprocess.run([str(self.binary), str(op)],
+                              input=words(len(frame)) + frame, capture_output=True)
+
+    def test_costs_reconstructed_from_outputs(self):
+        frame = words(0) + blob(b"") + words(0, 0, 0, 0, 0, 2) + blob(b"a") + blob(b"b") + words(1) + blob(b"answer")
+        result = self.parse(frame)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"9 2 1 0\n")
+
+    def test_empty_poll_and_handler_have_fixed_abi_costs(self):
+        frame = words(0) + blob(b"") + words(0, 0, 0, 0, 0, 0, 0)
+        self.assertEqual(self.parse(frame).stdout, b"8 0 0 0\n")
+        self.assertEqual(self.parse(frame, op=4).stdout, b"1 0 0 0\n")
+
+    def test_trailing_fields_huge_counts_and_handler_outputs_rejected(self):
+        empty = words(0) + blob(b"") + words(0, 0, 0, 0, 0, 0, 0)
+        malicious = [empty + words(0), words(0) + blob(b"") + words(2**64 - 1),
+                     words(2) + blob(b"") + words(0, 0, 0, 0, 0, 0, 0)]
+        for frame in malicious:
+            self.assertEqual(self.parse(frame).returncode, 65)
+        committing = words(0) + blob(b"") + words(0, 0, 0, 0, 0, 0, 1) + blob(b"x")
+        self.assertEqual(self.parse(committing, op=4).returncode, 65)
+
+    def test_payload_over_upstream_limit_rejected(self):
+        frame = words(0) + blob(b"") + words(1) + blob(b"x" * 1048577) + words(0, 0, 0, 0, 0, 0)
+        self.assertEqual(self.parse(frame).returncode, 65)
+
+
+if __name__ == "__main__":
+    unittest.main()

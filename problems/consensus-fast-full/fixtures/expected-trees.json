@@ -1,0 +1,7 @@
+{
+  "content/workspace/submission": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
+  "tests/valid": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
+  "tests/invalid-proof": "029857c9520143ff5aabca56d42bfd730c56d8e22da89466b7c353d51bc31e8a",
+  "tests/invalid-certificate": "460b0a9a89adef732164b05f034b27e36ab389f81cd085e20f7c2a1a8bf2b71e",
+  "tests/unexpected-file": "0570d9442b09b9cbfc00ba945e46caff9f9bd3594b0e022f6d73a98671eb2262"
+}

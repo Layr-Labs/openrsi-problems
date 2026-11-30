@@ -27,6 +27,7 @@ make verify
 ## Drive
 
 - Run `make verify` after each change. It checks Addition Chain and Echo 42 on native Docker. It prepares a Protected Stages delivery and sets `OPENRSI_STAGE_TEST_DELIVERY` for `make check`.
+- The suite records the Consensus adapter skip when its private pinned source is absent. All other skips fail verification; preparing that source runs the full adapter tests.
 - The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
 - Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.

@@ -11,8 +11,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -657,6 +659,38 @@ class CheckTests(unittest.TestCase):
         self.assertIn("dangling=true", list_argv)
         self.assertEqual(remove_argv, ["docker", "image", "rm", "--no-prune", first, second])
 
+    def test_verify_records_only_the_unprepared_private_adapter_skip(self):
+        from verify import problems
+
+        reason = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
+        identity = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
+        log = f"test_offline_draft_checks ({identity}) ... skipped {reason!r}\nRan 135 tests in 1.0s\nOK (skipped=1)\n"
+        verify = problems.Verification(self.root)
+        with patch.object(problems, "ROOT", self.root), patch.object(verify, "must_run", return_value=log):
+            verify.suite(self.root / "protected")
+        self.assertEqual(verify.evidence["skips"], {identity: reason})
+        self.assertEqual(verify.evidence["counts"]["unit_tests_skipped"], 1)
+
+        upstream = self.root / "problems/consensus-fast-full/content/problem/resources/upstream"
+        upstream.mkdir(parents=True)
+        with patch.object(problems, "ROOT", self.root), patch.object(verify, "must_run", return_value=log):
+            with self.assertRaisesRegex(problems.VerificationError, "Unexpected skipped test"):
+                verify.suite(self.root / "protected")
+
+    def test_verify_rejects_unexpected_or_unidentified_skips(self):
+        from verify import problems
+
+        for log in (
+            "test_missing_stage_tool (test_protected_stages_docker.DockerFailureTests.test_missing_stage_tool)"
+            " ... skipped 'Requires Docker'\nRan 1 test in 0.1s\nOK (skipped=1)\n",
+            "Ran 1 test in 0.1s\nOK (skipped=1)\n",
+            "Ran 1 test in 0.1s\nFAILED (errors=1)\n",
+        ):
+            verify = problems.Verification(self.root)
+            with self.subTest(log=log), patch.object(verify, "must_run", return_value=log):
+                with self.assertRaises(problems.VerificationError):
+                    verify.suite(self.root / "protected")
+
     def test_verify_sweep_reports_failure(self):
         from verify import problems
 
@@ -845,6 +879,114 @@ class CheckTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 checker.downloads({"downloads": [item]}, cache, self.root / "third")
         self.assertFalse((self.root / "third/toolchain.tar").exists())
+
+    def test_cache_manifest_and_architecture_filter(self):
+        data = b"official cached artifact"
+        item = {"path": "cache/a.ltar", "url": "https://example.com/a",
+                "sha256": hashlib.sha256(data).hexdigest()}
+        manifest = self.root / "cache.json.gz"
+        manifest.write_bytes(gzip.compress(json.dumps([item]).encode()))
+        other = {"path": "amd64.zip", "url": "https://example.com/amd64",
+                 "sha256": "b" * 64, "architectures": ["amd64"]}
+        recipe = {"downloads": [{"manifest": manifest.name}, other]}
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / item["sha256"]).write_bytes(data)
+        with patch.object(checker.urllib.request, "build_opener") as opener:
+            checker.downloads(recipe, cache, self.root / "prepared", "arm64")
+            opener.return_value.open.assert_not_called()
+        self.assertEqual((self.root / "prepared/cache/a.ltar").read_bytes(), data)
+        self.assertFalse((self.root / "prepared/amd64.zip").exists())
+        manifest.write_bytes(gzip.compress(json.dumps([item, item]).encode()))
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            contract.dependency_downloads(recipe, self.root)
+        manifest.write_bytes(gzip.compress(json.dumps([{**item, "path": "../escape"}]).encode()))
+        with self.assertRaisesRegex(ValueError, "path"):
+            contract.dependency_downloads(recipe, self.root)
+        manifest.write_bytes(gzip.compress(b" " * (8 * contract.MIB + 1)))
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            contract.dependency_downloads(recipe, self.root)
+
+    def test_download_manifest_errors_produce_failed_check_reports(self):
+        original = json.loads((self.source / "environment.json").read_text())
+        manifest = self.source / "cache.json.gz"
+        cases = [
+            (b"", {"manifest": manifest.name}, "manifest"),
+            (gzip.compress(b"[]")[:-4], {"manifest": manifest.name}, "manifest"),
+            (b"", {"path": "x", "url": 7, "sha256": "a" * 64}, "HTTPS"),
+        ]
+        for index, (content, entry, message) in enumerate(cases):
+            with self.subTest(index=index):
+                manifest.write_bytes(content)
+                value = copy.deepcopy(original)
+                value["dependencies"]["downloads"] = [entry]
+                author.write_json(self.source / "environment.json", value)
+                with patch.object(checker, "docker_runtime", side_effect=AssertionError("no Docker needed")):
+                    report = checker.check(author, self.source, self.root / str(index), runtime="docker")
+                self.assertFalse(report["passed"])
+                self.assertIn(message, report["error"])
+                self.assertTrue((self.root / str(index) / "report.json").is_file())
+
+    def test_download_paths_keep_original_restrictions(self):
+        for character in "\\\0\n\r,":
+            name = "cache" + character + "entry"
+            entry = {"path": name, "url": "https://example.com/x", "sha256": "a" * 64}
+            with self.subTest(character=repr(character)), self.assertRaisesRegex(ValueError, "path"):
+                contract.dependency_downloads({"downloads": [entry]}, self.root)
+            with self.subTest(manifest=repr(character)), self.assertRaisesRegex(ValueError, "manifest"):
+                contract.dependency_downloads({"downloads": [{"manifest": name + ".json.gz"}]}, self.root)
+
+    def test_failed_download_cancels_queued_downloads(self):
+        shutting_down = threading.Event()
+
+        class SingleWorker(ThreadPoolExecutor):
+            def __init__(self, **_kwargs):
+                super().__init__(max_workers=1)
+
+            def shutdown(self, *args, **kwargs):
+                shutting_down.set()
+                return super().shutdown(*args, **kwargs)
+
+        class Opener:
+            def open(self, url, **_kwargs):
+                if url.endswith("/0"):
+                    raise OSError("first download failed")
+                if not shutting_down.wait(5):
+                    raise TimeoutError("downloader did not shut down")
+                return io.BytesIO(url.encode())
+
+        entries = [{"path": f"{index}.bin", "url": f"https://example.com/{index}",
+                    "sha256": hashlib.sha256(f"https://example.com/{index}".encode()).hexdigest()}
+                   for index in range(12)]
+        stage = self.root / "prepared"
+        with patch.object(checker, "ThreadPoolExecutor", SingleWorker), \
+                patch.object(checker.urllib.request, "build_opener", return_value=Opener()), \
+                self.assertRaisesRegex(OSError, "first download failed"):
+            checker.downloads({"downloads": entries}, self.root / "cache", stage)
+        # One request may already be in flight; the remaining queued work must not run.
+        self.assertLessEqual(len(list(stage.glob("*.bin"))), 1)
+
+    def test_multi_architecture_selects_daemon_or_explicit_platform(self):
+        info = {"Architecture": "aarch64", "OSType": "linux",
+                "ServerVersion": "test", "MemTotal": 8 * 1024**3, "NCPU": 4}
+        for requested, expected in ((None, "arm64"), ("linux/amd64", "amd64")):
+            env = copy.deepcopy(self.env)
+            env["requirements"]["architecture"] = ["arm64", "amd64"]
+            values = {"DOCKER_HOST": "unix:///test"}
+            if requested:
+                values["DOCKER_DEFAULT_PLATFORM"] = requested
+            with patch.dict(checker.os.environ, values, clear=True), \
+                    patch.object(author, "docker", return_value=json.dumps(info)):
+                runtime = checker.docker_runtime(author, env, self.root)
+            self.assertEqual(runtime["architecture"], expected)
+            self.assertEqual(env["requirements"]["architecture"], expected)
+            self.assertEqual(runtime["execution_mode"], "native" if expected == "arm64" else "emulated")
+        env["requirements"]["architecture"] = ["arm64", "amd64"]
+        with patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test",
+                                           "DOCKER_DEFAULT_PLATFORM": "linux/riscv64"}), \
+                patch.object(author, "docker", return_value=json.dumps(info)), \
+                self.assertRaisesRegex(ValueError, "not among"):
+            checker.docker_runtime(author, env, self.root)
 
     def test_missing_candidate_and_resource_exhaustion_are_invalid(self):
         policy = author.validate(self.source)[0]["evaluator"]

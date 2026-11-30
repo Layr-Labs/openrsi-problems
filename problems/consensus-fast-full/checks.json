@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {
+      "name": "valid",
+      "candidate": "tests/valid",
+      "expected": {
+        "status": "evaluated",
+        "score": 61459150
+      }
+    },
+    {
+      "name": "invalid-proof",
+      "candidate": "tests/invalid-proof",
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid-certificate",
+      "candidate": "tests/invalid-certificate",
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "unexpected-file",
+      "candidate": "tests/unexpected-file",
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "missing",
+      "candidate": "tests/missing",
+      "expected": {
+        "status": "invalid"
+      }
+    }
+  ],
+  "reference": {
+    "path": "reference",
+    "expected": {
+      "status": "evaluated",
+      "score": 61459150
+    }
+  }
+}

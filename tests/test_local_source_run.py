@@ -52,7 +52,8 @@ class LocalSourceTests(unittest.TestCase):
         stack = ExitStack()
         stack.enter_context(patch.object(checker, "docker_runtime", return_value=self.runtime))
         stack.enter_context(patch.object(checker, "DockerChecks", self.Engine))
-        stack.enter_context(patch.object(checker, "downloads", side_effect=lambda _dep, _cache, stage: stage.mkdir()))
+        stack.enter_context(patch.object(checker, "downloads",
+                                        side_effect=lambda _dep, _cache, stage, _arch=None: stage.mkdir()))
         stack.enter_context(patch.object(author, "reference_candidate", self.reference))
         stack.enter_context(patch.object(delivery, "export_image", side_effect=AssertionError("Local runs must never export")))
         stack.enter_context(patch.object(delivery, "verified_delivery", side_effect=AssertionError("No package prerequisite")))

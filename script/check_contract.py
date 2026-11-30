@@ -1,5 +1,6 @@
 """Versioned authoring requirements, separate from the signed execution manifest."""
 import hashlib
+import gzip
 import json
 import re
 from pathlib import Path
@@ -39,6 +40,70 @@ def strings(value, maximum=100):
         raise ValueError("Expected a bounded list of nonempty strings.")
 
 
+def architectures(value):
+    if (not isinstance(value, list) or not 1 <= len(value) <= 2
+            or any(v not in ("arm64", "amd64") for v in value)
+            or len(set(value)) != len(value)):
+        raise ValueError("Architectures must be a unique list of arm64 and/or amd64.")
+    return value
+
+
+def dependency_downloads(recipe, folder):
+    """Expand inert, source-controlled manifests; never execute a download recipe."""
+    entries = recipe["downloads"]
+    if not isinstance(entries, list) or len(entries) > 100:
+        raise ValueError("Supply at most 100 downloads or checksum manifests.")
+    expanded = []
+    for item in entries:
+        if isinstance(item, dict) and "manifest" in item:
+            fields(item, ["manifest"])
+            name = item["manifest"]
+            if (not isinstance(name, str) or not name.endswith(".json.gz") or len(name) > 4096
+                    or any(c in name for c in "\\\0\n\r,")
+                    or Path(name).is_absolute() or any(p in ("", ".", "..") for p in name.split("/"))):
+                raise ValueError("Dependency manifest must be a relative .json.gz source file.")
+            path = folder / name
+            if path.is_symlink() or not path.resolve().is_relative_to(folder.resolve()):
+                raise ValueError("Dependency manifest must remain inside the source.")
+            try:
+                with gzip.open(path, "rb") as stream:
+                    data = stream.read(8 * MIB + 1)
+                if len(data) > 8 * MIB:
+                    raise ValueError("exceeds 8 MiB uncompressed")
+                nested = json.loads(data)
+            except (OSError, EOFError, ValueError) as error:
+                raise ValueError(f"Invalid dependency manifest {name}: {error}") from error
+            if not isinstance(nested, list):
+                raise ValueError("Dependency manifest must contain a list of downloads.")
+            expanded.extend(nested)
+        else:
+            expanded.append(item)
+        if len(expanded) > 20000:
+            raise ValueError("Supply at most 20000 expanded dependency downloads.")
+    paths = []
+    for item in expanded:
+        fields(item, ["path", "url", "sha256"], ["architectures"])
+        name = item["path"]
+        if (not isinstance(name, str) or not name or len(name) > 4096
+                or any(c in name for c in "\\\0\n\r,")
+                or Path(name).is_absolute() or any(p in ("", ".", "..") for p in name.split("/"))):
+            raise ValueError("Invalid dependency download path.")
+        paths.append(name)
+        if not isinstance(item["url"], str):
+            raise ValueError("Dependencies require HTTPS URL strings.")
+        url = urlsplit(item["url"])
+        if (url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment
+                or not isinstance(item["sha256"], str) or not HASH.fullmatch(item["sha256"])):
+            raise ValueError("Dependencies require HTTPS URLs without credentials and SHA-256 digests.")
+        if "architectures" in item:
+            architectures(item["architectures"])
+    seen = set(paths)
+    if len(seen) != len(paths) or any(
+            parent.as_posix() in seen for name in paths for parent in Path(name).parents):
+        raise ValueError("Dependency download paths overlap.")
+    return expanded
+
+
 def environment(folder, author):
     path = folder / "environment.json"
     value = author.json_read(path) if path.exists() else {"version": 1}
@@ -50,8 +115,13 @@ def environment(folder, author):
     fields(requirement, [], ["os", "architecture", "capabilities", "minimum_free_disk_mib"])
     requirement = {"os": "linux", "architecture": "arm64", "capabilities": BASE_CAPABILITIES,
                    "minimum_free_disk_mib": 1024, **requirement}
-    if requirement["os"] != "linux" or requirement["architecture"] not in ("arm64", "amd64"):
+    target = requirement["architecture"]
+    if isinstance(target, list):
+        architectures(target)
+    elif target not in ("arm64", "amd64"):
         raise ValueError("Declare Linux and an explicit arm64 or amd64 architecture.")
+    if requirement["os"] != "linux":
+        raise ValueError("Declare Linux.")
     strings(requirement["capabilities"])
     integer(requirement["minimum_free_disk_mib"], 1, 1024**2, "minimum_free_disk_mib")
     stages = value.get("limits", {})
@@ -89,19 +159,7 @@ def environment(folder, author):
         for key, item in deps["identities"].items():
             if not isinstance(key, str) or not isinstance(item, str) or not key or not item or len(item) > 512:
                 raise ValueError("Dependency identities must be nonempty strings.")
-        if not isinstance(deps["downloads"], list) or len(deps["downloads"]) > 100:
-            raise ValueError("Supply at most 100 checksum-pinned dependency downloads.")
-        seen = set()
-        for item in deps["downloads"]:
-            fields(item, ["path", "url", "sha256"])
-            name = author.relative(item["path"]).as_posix()
-            if any(name == n or name.startswith(n + "/") or n.startswith(name + "/") for n in seen):
-                raise ValueError("Dependency download paths overlap.")
-            seen.add(name)
-            url = urlsplit(item["url"])
-            if (url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment
-                    or not isinstance(item["sha256"], str) or not HASH.fullmatch(item["sha256"])):
-                raise ValueError("Dependencies require HTTPS URLs without credentials and SHA-256 digests.")
+        dependency_downloads(deps, folder)
     protected = value.get("protected_stages", {})
     if not isinstance(protected, dict) or len(protected) > 32:
         raise ValueError("protected_stages must map up to 32 stage names to fixed commands and limits.")
@@ -212,7 +270,8 @@ def compatibility(env, runtime):
     issues = []
     required = env["requirements"]
     for key in ("os", "architecture"):
-        if runtime.get(key) != required[key]:
+        allowed = required[key] if isinstance(required[key], list) else [required[key]]
+        if runtime.get(key) not in allowed:
             issues.append(f"Requires {key}={required[key]}; selected runtime reports {runtime.get(key) or 'unknown'}.")
     for capability in required["capabilities"]:
         if capability not in runtime["capabilities"]:

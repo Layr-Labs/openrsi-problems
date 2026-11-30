@@ -100,12 +100,14 @@ Path("/output/result.json").write_text('{"status":"evaluated","score":1}')
         self.assertIn("Scorer stopped with a live stage.", str(failure.exception))
 
     def test_memory_limit_remains_candidate_limit(self):
-        # Keep PID 1 alive after the kill so systemd preserves the cgroup for Docker's OOM watcher.
+        # Leave room for both interpreters under QEMU, and make the allocating
+        # child the OOM victim. Keep PID 1 alive for Docker's OOM watcher.
         self.stage(["python", "-c", """import signal, subprocess, sys, time
-child = subprocess.run([sys.executable, "-c", "bytearray(256 * 1024 * 1024)"])
+child = subprocess.run([sys.executable, "-c",
+    "from pathlib import Path; Path('/proc/self/oom_score_adj').write_text('1000'); bytearray(1024 * 1024 * 1024)"])
 assert child.returncode == -signal.SIGKILL, child.returncode
 time.sleep(1)
-"""], memory=64)
+"""], memory=256)
         result = self.evaluate("""from openrsi_stages import Stages
 from pathlib import Path
 result=Stages().run("probe")
