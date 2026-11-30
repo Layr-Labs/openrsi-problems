@@ -182,7 +182,7 @@ class Verification:
 
     def suite(self, protected):
         log = self.must_run("make-check", ["make", "check"], env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
-        count = re.search(r"Ran (\d+) tests? in ([\d.]+)s", log)
+        count = re.search(r"Ran (\d+) tests? in [\d.]+s", log)
         require(count and re.search(r"^OK$", log, re.M), "Expected unittest success with zero skipped tests.")
         self.evidence["counts"]["unit_tests"] = int(count[1])
 
@@ -333,6 +333,18 @@ raise SystemExit(24)
         if prove:
             self.prove(scratch, arch, catalog)
 
+    def sweep_scoped_images(self):
+        label = f"{problem_check.DockerChecks.VERIFY_IMAGE_LABEL}={self.env['OPENRSI_VERIFY_IMAGE_SCOPE']}"
+        code, output = self.run("docker-scoped-image-list",
+                                ["docker", "image", "ls", "-q", "--filter", f"label={label}",
+                                 "--filter", "dangling=true"])
+        require(code == 0, f"docker-scoped-image-list failed (exit {code}). {output[-1800:].strip()}")
+        images = list(dict.fromkeys(output.split()))
+        if images:
+            code, output = self.run("docker-scoped-image-remove",
+                                    ["docker", "image", "rm", "--no-prune", *images])
+            require(code == 0, f"docker-scoped-image-remove failed (exit {code}). {output[-1800:].strip()}")
+
     def discard_archives(self):
         removed = self.evidence["discarded_archives"] = []
         for check in self.evidence["checks"].values():
@@ -389,15 +401,18 @@ def main():
         verify.evidence["error"] = str(error)
         print(f"FAIL {error}", file=sys.stderr)
     finally:
+        try:
+            verify.sweep_scoped_images()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            verify.evidence["image_sweep_error"] = str(error)
+            if verify.evidence["passed"]:
+                verify.evidence.update(passed=False, error=str(error))
+            print(f"Scoped image sweep failed: {error}", file=sys.stderr)
         verify.evidence["wall_seconds"] = round(time.monotonic() - started, 3)
         evidence = directory / "evidence.json"
         problem.write_json(evidence, verify.evidence)
         if not options.doctor:
-            with tempfile.TemporaryDirectory(dir=runs.parent) as staging:
-                temporary = Path(staging) / evidence.name
-                temporary.touch(mode=0o600)
-                shutil.copyfile(evidence, temporary)
-                temporary.replace(runs.parent / evidence.name)
+            problem.write_json(runs.parent / "evidence.json", verify.evidence)
     if verify.evidence["passed"]:
         pins = verify.evidence["pins"]
         print(f"PASS commit={pins['problems_commit']} input={pins['base_image']} reader={pins['enchantment']} "
