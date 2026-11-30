@@ -45,7 +45,7 @@ def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
 
 
-def fixture_base_image(override):
+def fixture_base_image():
     bases = set()
     for source in (ADDITION_CHAIN, ECHO, PROTECTED):
         _, spec, _ = problem.validate(source)
@@ -64,8 +64,7 @@ def fixture_base_image(override):
     require(len(bases) == 1, "Verification fixtures must share one pinned base image.")
     base, = bases
     require(check_contract.IMAGE.fullmatch(base), "The verification base image must be pinned by digest.")
-    require(override is None or override == base, "OPENRSI_VERIFY_BASE_IMAGE must match the fixture Dockerfiles.")
-    return base if override is None else override
+    return base
 
 
 class Verification:
@@ -107,7 +106,7 @@ class Verification:
         arch = native_architecture()
         require((platform.system(), arch) in {("Darwin", "arm64"), ("Linux", "amd64")},
                 "Use Apple Silicon macOS or x86-64 Linux.")
-        cache_image = fixture_base_image(self.env.get("OPENRSI_VERIFY_BASE_IMAGE"))
+        cache_image = fixture_base_image()
         upstream = problem.json_read(problem_delivery.UPSTREAM / "UPSTREAM.json")
         for path, digest in upstream["files"].items():
             require(problem_delivery.file_hash(problem_delivery.UPSTREAM / path) == digest,
@@ -169,9 +168,7 @@ class Verification:
         require(report["passed"] == (expected_exit == 0), f"{name} report disagrees with the exit code.")
         self.evidence["checks"][name] = {
             "report": self.relative(output / "report.json"), "logs": self.relative(output / "logs"),
-            **{key: report.get(key) for key in ("source_sha256", "tools_sha256", "runtime", "checks",
-                                               "repeatability", "payload_sha256", "files", "failure_kind", "error",
-                                               "target_architecture")},
+            **{key: report.get(key) for key in ("runtime", "checks", "files", "failure_kind", "error")},
         }
         if expected_exit == 0:
             intended = target or "arm64"
@@ -214,13 +211,11 @@ class Verification:
 
     def prove(self, scratch, arch, catalog):
         args, store, archive_name = catalog
-        tampered = scratch / "tampered-catalog"
-        shutil.copytree(store, tampered)
-        with (tampered / archive_name).open("r+b") as stream:
+        with (store / archive_name).open("r+b") as stream:
             first = stream.read(1)
             stream.seek(0)
             stream.write(bytes([first[0] ^ 1]))
-        code, log = self.run("fault-tampered-archive", [*args, "--store", tampered])
+        code, log = self.run("fault-tampered-archive", [*args, "--store", store])
         self.proof("tampered-archive", code == 1 and "Problem package digest mismatch." in log,
                    "Pinned consumer rejected the archive digest.")
 
@@ -252,8 +247,7 @@ class Verification:
 
         source = scratch / "grader-network"
         shutil.copytree(ECHO, source)
-        scorer = source / "score.py"
-        scorer.write_text("""import errno
+        (source / "score.py").write_text("""import errno
 import socket
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -265,7 +259,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         print("Verification probe: scorer has no network route.")
         raise SystemExit(23)
 raise SystemExit(24)
-""" + scorer.read_text())
+""")
         report = self.check("fault-grader-network", source, target=arch, expected_exit=1)
         logs = self.directory / "fault-grader-network/logs"
         probe_message = "Verification probe: scorer has no network route."
@@ -360,7 +354,7 @@ def main():
     options = parser.parse_args()
     if options.base_image:
         try:
-            print(fixture_base_image(os.environ.get("OPENRSI_VERIFY_BASE_IMAGE")))
+            print(fixture_base_image())
         except (OSError, ValueError) as error:
             parser.exit(1, f"FAIL {error}\n")
         return 0
@@ -400,13 +394,11 @@ def main():
         evidence = directory / "evidence.json"
         problem.write_json(evidence, verify.evidence)
         if not options.doctor:
-            with tempfile.NamedTemporaryFile(dir=runs.parent, delete=False) as stream:
-                temporary = Path(stream.name)
-            try:
+            with tempfile.TemporaryDirectory(dir=runs.parent) as staging:
+                temporary = Path(staging) / evidence.name
+                temporary.touch(mode=0o600)
                 shutil.copyfile(evidence, temporary)
-                temporary.replace(runs.parent / "evidence.json")
-            finally:
-                temporary.unlink(missing_ok=True)
+                temporary.replace(runs.parent / evidence.name)
     if verify.evidence["passed"]:
         pins = verify.evidence["pins"]
         print(f"PASS commit={pins['problems_commit']} input={pins['base_image']} reader={pins['enchantment']} "
