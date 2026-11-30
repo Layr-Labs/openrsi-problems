@@ -171,6 +171,8 @@ class DockerChecks:
             if state.get("Running") or state.get("Error") or (status and not state.get("ExitCode")):
                 raise ValueError(f"{stage} container failed to complete; see logs.")
             return state["ExitCode"], log
+        except CandidateLimit:
+            raise
         except BaseException:
             failed = True
             raise

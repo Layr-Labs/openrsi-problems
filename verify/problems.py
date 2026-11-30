@@ -166,6 +166,7 @@ class Verification:
         require(code == expected_exit, f"{name}: expected exit {expected_exit}, got {code}. {log[-1800:].strip()}")
         report = problem.json_read(output / "report.json", 4 * 1024**2)
         require(report["passed"] == (expected_exit == 0), f"{name} report disagrees with the exit code.")
+        require(not report.get("cleanup_error"), f"{name} report has a cleanup error: {report.get('cleanup_error')}")
         self.evidence["checks"][name] = {
             "report": self.relative(output / "report.json"), "logs": self.relative(output / "logs"),
             **{key: report.get(key) for key in ("runtime", "checks", "files", "failure_kind", "error")},
@@ -178,7 +179,7 @@ class Verification:
                     f"{name} ran on an unexpected Docker architecture.")
             self.evidence["counts"]["fixtures"] += len(report["checks"])
             self.evidence["counts"]["grades"] += sum(len(case["attempts"]) for case in report["checks"])
-        self.sweep_scoped_images()
+        self.sweep_scoped_images(name)
         return report
 
     def suite(self, protected):
@@ -334,14 +335,16 @@ raise SystemExit(24)
         if prove:
             self.prove(scratch, arch, catalog)
 
-    def sweep_scoped_images(self):
+    def sweep_scoped_images(self, sweep_name="final"):
         label = f"{problem_check.DockerChecks.VERIFY_IMAGE_LABEL}={self.env['OPENRSI_VERIFY_IMAGE_SCOPE']}"
-        output = self.must_run("docker-scoped-image-list",
+        output = self.must_run(f"docker-scoped-image-list-{sweep_name}",
                                ["docker", "image", "ls", "-q", "--no-trunc", "--filter", f"label={label}",
                                 "--filter", "dangling=true"])
         images = output.split()
+        require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", image) for image in images),
+                f"docker-scoped-image-list-{sweep_name} returned an unexpected image ID: {output.strip()}")
         if images:
-            self.must_run("docker-scoped-image-remove",
+            self.must_run(f"docker-scoped-image-remove-{sweep_name}",
                           ["docker", "image", "rm", "--no-prune", *images])
 
     def discard_archives(self):
