@@ -224,38 +224,33 @@ class Verification:
         return args, store, archive.name
 
     def prove(self, scratch, arch, catalog):
-        class UnavailableAuthor:
-            CheckError = problem.CheckError
-
-            def __init__(self, raw):
-                self.raw = raw
-
-            def docker(self, *_args):
-                return self.raw
-
-        endpoint = "unix:///verify-probe/docker.sock"
-        host = os.environ.get("DOCKER_HOST")
-        os.environ["DOCKER_HOST"] = endpoint
-        try:
-            detected = True
-            for raw in ("", "oops", "null"):
-                try:
-                    problem_check.docker_runtime(
-                        UnavailableAuthor(raw), {"requirements": {"architecture": arch}}, scratch)
-                except problem.CheckError as error:
-                    detected = detected and str(error).startswith("Docker info --format failed:") \
-                        and endpoint in str(error)
-                except (OSError, ValueError, TypeError):
-                    detected = False
-                else:
-                    detected = False
-        finally:
-            if host is None:
-                os.environ.pop("DOCKER_HOST", None)
-            else:
-                os.environ["DOCKER_HOST"] = host
-        self.proof("docker-info-invalid-output", detected,
-                   "Empty or invalid Docker info output reported as Docker unavailable, naming its endpoint.")
+        bin_dir = scratch / "docker-probe-bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker"
+        fake.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' 'Cannot connect to the Docker daemon at unix:///verify-probe/docker.sock. "
+            "Is the docker daemon running?'\n"
+            "printf '%s\\n' '{\"Architecture\":\"\",\"OSType\":\"\",\"ServerVersion\":\"\","
+            "\"MemTotal\":0,\"NCPU\":0}'\n")
+        fake.chmod(0o755)
+        source = scratch / "docker-probe"
+        shutil.copytree(ECHO, source)
+        output = self.directory / "fault-docker-info"
+        code, _log = self.run(
+            "fault-docker-info",
+            [PYTHON, "script/problem.py", "check", source.relative_to(ROOT),
+             "--runtime", "docker", "--no-register", "--output", output,
+             "--local-only", "--target-architecture", arch],
+            env={"PATH": f"{bin_dir}{os.pathsep}{self.env['PATH']}",
+                 "DOCKER_HOST": "unix:///verify-probe/docker.sock", "TMPDIR": scratch})
+        report = problem.json_read(output / "report.json", 4 * 1024**2) \
+            if (output / "report.json").is_file() else {}
+        error = report.get("error", "")
+        self.proof("docker-info-reason", code == 1
+                   and error.startswith("Docker info --format failed:")
+                   and "Cannot connect to the Docker daemon" in error,
+                   "The child check kept Docker's cannot-connect reason instead of a JSON decode error.")
 
         args, store, archive_name = catalog
         with (store / archive_name).open("r+b") as stream:

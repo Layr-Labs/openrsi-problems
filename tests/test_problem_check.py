@@ -989,18 +989,61 @@ class CheckTests(unittest.TestCase):
             checker.docker_runtime(author, env, self.root)
 
     def test_docker_runtime_reports_unavailable_daemon_instead_of_json_error(self):
-        for raw in ("", "oops", "null"):
+        valid = {"Architecture": "aarch64", "OSType": "linux",
+                 "ServerVersion": "test", "MemTotal": 8 * 1024**3, "NCPU": 4}
+        cases = (
+            ("", "Docker info --format failed: Docker at unix:///test/docker.sock returned no output"),
+            ("oops", "Docker info --format failed:"),
+            ("null", "Docker info --format failed:"),
+            (json.dumps({**valid, "ServerErrors": ["daemon exploded", "try again"]}),
+             "Docker info --format failed: daemon exploded; try again"),
+            (json.dumps({key: value for key, value in valid.items() if key != "NCPU"}),
+             "incomplete daemon information"),
+            (json.dumps({"Architecture": "", "OSType": "", "ServerVersion": "", "MemTotal": 0, "NCPU": 0}),
+             "incomplete daemon information"),
+        )
+        for raw, pattern in cases:
             with self.subTest(raw=raw), \
                     patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test/docker.sock"}, clear=True), \
-                    patch.object(author, "docker", return_value=raw):
-                try:
-                    checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
-                except author.CheckError as error:
-                    message = str(error)
-                else:
-                    self.fail("docker_runtime must raise CheckError for invalid Docker info output")
-                self.assertTrue(message.startswith("Docker info --format failed:"), message)
-                self.assertIn("unix:///test/docker.sock", message)
+                    patch.object(author, "docker", return_value=raw), \
+                    self.assertRaisesRegex(author.CheckError, pattern):
+                checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+
+    def test_docker_runtime_keeps_docker_reason_before_json_object(self):
+        raw = ("Cannot connect to the Docker daemon at unix:///test/docker.sock. "
+               "Is the docker daemon running?\n"
+               + json.dumps({"Architecture": "", "OSType": "", "ServerVersion": "", "MemTotal": 0, "NCPU": 0}))
+        with patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test/docker.sock"}, clear=True), \
+                patch.object(author, "docker", return_value=raw), \
+                self.assertRaisesRegex(author.CheckError, "Cannot connect to the Docker daemon") as failure:
+            checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+        self.assertRegex(str(failure.exception),
+                         r"(?i)cannot connect to the Docker daemon|no such file or directory|connection refused")
+
+    def test_docker_runtime_keeps_server_errors(self):
+        raw = json.dumps({"ServerErrors": [
+            "Cannot connect to the Docker daemon at unix:///test/docker.sock. Is the docker daemon running?"],
+            "ClientInfo": {}})
+        with patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test/docker.sock"}, clear=True), \
+                patch.object(author, "docker", return_value=raw), \
+                self.assertRaisesRegex(author.CheckError, "Cannot connect to the Docker daemon") as failure:
+            checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+        self.assertRegex(str(failure.exception),
+                         r"(?i)cannot connect to the Docker daemon|no such file or directory|connection refused")
+
+    def test_docker_runtime_accepts_valid_info(self):
+        info = {"Architecture": "aarch64", "OSType": "linux",
+                "ServerVersion": "test", "MemTotal": 8 * 1024**3, "NCPU": 4}
+        with patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test/docker.sock"}, clear=True), \
+                patch.object(author, "docker", return_value=json.dumps(info)):
+            runtime = checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+        self.assertEqual(runtime["engine_version"], "test")
+        self.assertEqual(runtime["daemon_architecture"], "arm64")
+
+    def test_docker_nonzero_exit_keeps_docker_stderr(self):
+        with patch.object(author, "run_command", return_value=(1, "permission denied on docker.sock")):
+            with self.assertRaisesRegex(author.CheckError, "permission denied on docker.sock"):
+                author.docker("info", "--format", "{{json .}}")
 
     def test_docker_runtime_names_context_endpoint_when_docker_host_unset(self):
         def docker(*args):
@@ -1009,15 +1052,10 @@ class CheckTests(unittest.TestCase):
             return ""
 
         with patch.dict(checker.os.environ, {}, clear=True), \
-                patch.object(author, "docker", side_effect=docker):
-            try:
-                checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
-            except author.CheckError as error:
-                message = str(error)
-            else:
-                self.fail("docker_runtime must raise CheckError for invalid Docker info output")
-            self.assertTrue(message.startswith("Docker info --format failed:"), message)
-            self.assertIn("unix:///context/docker.sock", message)
+                patch.object(author, "docker", side_effect=docker), \
+                self.assertRaisesRegex(author.CheckError,
+                                       "Docker at unix:///context/docker.sock returned no output"):
+            checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
 
     def test_missing_candidate_and_resource_exhaustion_are_invalid(self):
         policy = author.validate(self.source)[0]["evaluator"]

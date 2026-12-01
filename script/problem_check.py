@@ -307,14 +307,39 @@ def docker_runtime(author, env, output):
     if not endpoint.startswith("unix://"):
         raise ValueError("Docker checks require a local Unix-socket daemon with access to the staging folder. "
                          "Remote Docker contexts are not supported.")
+    def reason(text):
+        cleaned = "".join(char if char.isprintable() else " " for char in text)
+        return " ".join(cleaned.split())[:500]
+
     raw_info = author.docker("info", "--format", "{{json .}}")
+    text = raw_info.strip()
+    if not text:
+        raise author.CheckError(
+            f"Docker info --format failed: Docker at {endpoint} returned no output.")
+    start = text.find("{")
+    if start > 0:
+        try:
+            prefixed = json.loads(text[start:])
+        except json.JSONDecodeError:
+            prefixed = None
+        if isinstance(prefixed, dict):
+            raise author.CheckError("Docker info --format failed: " + reason(text[:start]))
     try:
-        info = json.loads(raw_info)
-    except ValueError:
+        info = json.loads(text)
+    except json.JSONDecodeError:
         info = None
     if not isinstance(info, dict):
         raise author.CheckError(
             f"Docker info --format failed: Docker at {endpoint} returned empty or invalid output.")
+    server_errors = info.get("ServerErrors")
+    if server_errors:
+        joined = "; ".join(str(error) for error in server_errors) \
+            if isinstance(server_errors, list) else str(server_errors)
+        if joined.strip():
+            raise author.CheckError("Docker info --format failed: " + reason(joined))
+    if not all(info.get(field) for field in ("Architecture", "OSType", "ServerVersion", "MemTotal", "NCPU")):
+        raise author.CheckError(
+            f"Docker info --format failed: Docker at {endpoint} returned incomplete daemon information.")
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(info["Architecture"], info["Architecture"])
     target = env["requirements"]["architecture"]
     if isinstance(target, list):
