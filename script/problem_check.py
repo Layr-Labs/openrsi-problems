@@ -311,11 +311,13 @@ def docker_runtime(author, env, output):
         cleaned = "".join(char if char.isprintable() else " " for char in text)
         return " ".join(cleaned.split())[:500]
 
+    def fail(message):
+        raise author.CheckError("Docker info --format failed: " + message)
+
     raw_info = author.docker("info", "--format", "{{json .}}")
     text = raw_info.strip()
     if not text:
-        raise author.CheckError(
-            f"Docker info --format failed: Docker at {endpoint} returned no output.")
+        fail(f"Docker at {endpoint} returned no output.")
     start = text.find("{")
     if start > 0:
         try:
@@ -323,23 +325,23 @@ def docker_runtime(author, env, output):
         except json.JSONDecodeError:
             prefixed = None
         if isinstance(prefixed, dict):
-            raise author.CheckError("Docker info --format failed: " + reason(text[:start]))
+            fail(reason(text[:start]))
     try:
         info = json.loads(text)
     except json.JSONDecodeError:
         info = None
     if not isinstance(info, dict):
-        raise author.CheckError(
-            f"Docker info --format failed: Docker at {endpoint} returned empty or invalid output.")
+        fail(f"Docker at {endpoint} returned empty or invalid output.")
     server_errors = info.get("ServerErrors")
     if server_errors:
         joined = "; ".join(str(error) for error in server_errors) \
             if isinstance(server_errors, list) else str(server_errors)
         if joined.strip():
-            raise author.CheckError("Docker info --format failed: " + reason(joined))
-    if not all(info.get(field) for field in ("Architecture", "OSType", "ServerVersion", "MemTotal", "NCPU")):
-        raise author.CheckError(
-            f"Docker info --format failed: Docker at {endpoint} returned incomplete daemon information.")
+            fail(reason(joined))
+    fields = ("Architecture", "OSType", "ServerVersion", "MemTotal", "NCPU")
+    missing = next((field for field in fields if not info.get(field)), None)
+    if missing:
+        fail(f"Docker at {endpoint} returned incomplete daemon information ({missing}).")
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(info["Architecture"], info["Architecture"])
     target = env["requirements"]["architecture"]
     if isinstance(target, list):
