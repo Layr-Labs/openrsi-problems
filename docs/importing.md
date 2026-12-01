@@ -4,6 +4,12 @@ An import adapts an existing task and evaluator to OpenRSI. It is not a new
 scoring specification. Participants submit harnesses; a harness produces a
 candidate; a publisher-owned evaluator checks that candidate locally.
 
+Record any harness-author restrictions as [public constraints](authoring.md#public-constraints)
+in `content/problem/constraints.json` and explanatory guidance in `authoring.md`.
+Use an empty list when the challenge adds
+none; do not inherit ECDSA Fail's general-purpose-harness requirement by copying
+its evaluator packaging. Enforcement may live separately in an internal repo.
+
 Start with a challenge URL, source repository or statement in **Create problem →
 Import a problem**. Save the brief and copy its agent instructions. The project
 ID persists while the agent researches, builds and tests the same source folder.

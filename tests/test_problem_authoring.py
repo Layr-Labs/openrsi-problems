@@ -35,6 +35,58 @@ class AuthoringTests(unittest.TestCase):
         (self.source / "tests/valid/chain.json").write_text("[1,2,4,8,12,14,15]")
         self.assertNotEqual(before, author.digest(author.validate(self.source)[2]))
 
+    def test_constraints_distinguish_legacy_metadata_from_explicit_empty_rules(self):
+        path = self.source / "content/problem/constraints.json"
+        self.assertEqual(author.validate_constraints(self.source), [])
+        path.unlink()
+        (path.parent / "authoring.json").write_text(
+            '{"schema_version":1,"author_guidance":"Legacy guidance"}')
+        self.assertIsNone(author.validate_constraints(self.source))
+        author.validate(self.source)
+
+    def test_all_problem_constraints_are_explicit_and_ecdsa_rule_is_not_inherited(self):
+        for group in ("problems", "beta", "examples"):
+            for definition in (ROOT / group).glob("*/definition.json"):
+                with self.subTest(problem=definition.parent.name):
+                    rules = author.validate_constraints(definition.parent)
+                    self.assertIsNotNone(rules)
+                    if definition.parent.name == "ecdsa.fail":
+                        self.assertEqual(len(rules), 1)
+                        self.assertEqual(rules[0]["id"], "general-purpose-research-harness")
+                        self.assertEqual(rules[0]["scope"], "harness")
+                    elif definition.parent.name in {
+                            "echo.42", "consensus-fast-full", "addition-chain", "protected-stages"}:
+                        self.assertEqual(rules, [])
+
+    def test_constraint_edits_change_source_identity_and_malformed_rules_fail(self):
+        path = self.source / "content/problem/constraints.json"
+        rule = {"id": "fixture-rule", "version": 1, "scope": "harness",
+                "rule": "Do not bundle a prepared solution."}
+        def put(rules):
+            path.write_text(json.dumps({"schema_version": 1, "constraints": rules}))
+        before = author.digest(author.validate(self.source)[2])
+        put([rule])
+        self.assertNotEqual(before, author.digest(author.validate(self.source)[2]))
+        put([{**rule, "scope": "candidate", "exceptions": ["Task-supplied baseline."]}])
+        author.validate(self.source)
+        for rules in (None, {}, [rule, rule], [None],
+                      [{**rule, "id": "../other"}], [{**rule, "version": True}],
+                      [{**rule, "version": 0}], [{**rule, "scope": "unknown"}],
+                      [{**rule, "rule": " "}], [{**rule, "exceptions": "all"}],
+                      [{**rule, "exceptions": [None]}], [{**rule, "exceptions": []}]*65,
+                      [{**rule, "enforcement_command": ["unreviewed-command"]}]):
+            with self.subTest(rules=rules):
+                put(rules)
+                with self.assertRaises(author.CheckError):
+                    author.validate(self.source)
+        for guide in ([], {"schema_version": 1},
+                      {"schema_version": 1, "constraints": [], "command": "anything"},
+                      {"schema_version": True, "constraints": []},
+                      {"schema_version": 2, "constraints": []}):
+            path.write_text(json.dumps(guide))
+            with self.assertRaises(author.CheckError):
+                author.validate(self.source)
+
     def test_links_special_files_and_credentials_rejected(self):
         target = self.source / "unexpected"
         for kind in ("file-link", "directory-link", "fifo", "credential"):
