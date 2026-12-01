@@ -988,6 +988,37 @@ class CheckTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "not among"):
             checker.docker_runtime(author, env, self.root)
 
+    def test_docker_runtime_reports_unavailable_daemon_instead_of_json_error(self):
+        for raw in ("", "oops", "null"):
+            with self.subTest(raw=raw), \
+                    patch.dict(checker.os.environ, {"DOCKER_HOST": "unix:///test/docker.sock"}, clear=True), \
+                    patch.object(author, "docker", return_value=raw):
+                try:
+                    checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+                except author.CheckError as error:
+                    message = str(error)
+                else:
+                    self.fail("docker_runtime must raise CheckError for invalid Docker info output")
+                self.assertTrue(message.startswith("Docker info --format failed:"), message)
+                self.assertIn("unix:///test/docker.sock", message)
+
+    def test_docker_runtime_names_context_endpoint_when_docker_host_unset(self):
+        def docker(*args):
+            if args[0] == "context":
+                return json.dumps("unix:///context/docker.sock")
+            return ""
+
+        with patch.dict(checker.os.environ, {}, clear=True), \
+                patch.object(author, "docker", side_effect=docker):
+            try:
+                checker.docker_runtime(author, copy.deepcopy(self.env), self.root)
+            except author.CheckError as error:
+                message = str(error)
+            else:
+                self.fail("docker_runtime must raise CheckError for invalid Docker info output")
+            self.assertTrue(message.startswith("Docker info --format failed:"), message)
+            self.assertIn("unix:///context/docker.sock", message)
+
     def test_missing_candidate_and_resource_exhaustion_are_invalid(self):
         policy = author.validate(self.source)[0]["evaluator"]
         absent = checker.score(author, None, "image", policy, self.root / "absent", self.root / "stage", self.env)
