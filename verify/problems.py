@@ -224,6 +224,32 @@ class Verification:
         return args, store, archive.name
 
     def prove(self, scratch, arch, catalog):
+        bin_dir = scratch / "docker-probe-bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker"
+        fake.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' 'Cannot connect to the Docker daemon at unix:///verify-probe/docker.sock. "
+            "Is the docker daemon running?'\n"
+            "printf '%s\\n' '{\"Architecture\":\"\",\"OSType\":\"\",\"ServerVersion\":\"\","
+            "\"MemTotal\":0,\"NCPU\":0}'\n")
+        fake.chmod(0o755)
+        output = self.directory / "fault-docker-info"
+        code, _log = self.run(
+            "fault-docker-info",
+            [PYTHON, "script/problem.py", "check", ECHO.relative_to(ROOT),
+             "--runtime", "docker", "--no-register", "--output", output,
+             "--local-only", "--target-architecture", arch],
+            env={"PATH": f"{bin_dir}{os.pathsep}{self.env['PATH']}",
+                 "DOCKER_HOST": "unix:///verify-probe/docker.sock", "TMPDIR": scratch})
+        report = problem.json_read(output / "report.json", 4 * 1024**2) \
+            if (output / "report.json").is_file() else {}
+        error = report.get("error") or ""
+        self.proof("docker-info-reason", code == 1
+                   and error.startswith("Docker info --format failed:")
+                   and "Cannot connect to the Docker daemon" in error,
+                   "The child check kept Docker's cannot-connect reason instead of a JSON decode error.")
+
         args, store, archive_name = catalog
         with (store / archive_name).open("r+b") as stream:
             first = stream.read(1)
