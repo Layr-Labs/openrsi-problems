@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "overview": "Build a reversible quantum circuit for point addition on the secp256k1 elliptic curve. Your agent writes Rust code in src/point_add/; the trusted evaluator checks the circuit’s correctness and measures its resource use.",
+  "overview": "Build a reversible quantum circuit for point addition on the secp256k1 elliptic curve. Your agent writes Rust code in src/point_add/; the trusted evaluator checks the circuit\u2019s correctness and measures its resource use.",
   "objective": "For a correct circuit, minimize the average executed Toffoli count multiplied by the peak number of qubits. Lower is better.",
-  "author_guidance": "For ECDSA Fail, build a general-purpose research harness. Do not bundle ECDSA-specific solutions, solving strategies, preselected papers or research notes from previous runs. The agent should develop its solution during execution using the supplied problem and resources. General-purpose tools and interface adapters are allowed.",
+  "author_guidance": "Read authoring.md for harness guidance and constraints.json for the authoritative problem-specific restrictions.",
   "links": [
     {
       "label": "Problem statement",
@@ -15,6 +15,14 @@
     {
       "label": "Package source",
       "url": "https://github.com/Layr-Labs/openrsi-problems/tree/main/problems/ecdsa.fail"
+    },
+    {
+      "label": "Harness author guidance",
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/ecdsa.fail/content/problem/authoring.md"
+    },
+    {
+      "label": "Public constraints",
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/ecdsa.fail/content/problem/constraints.json"
     }
   ]
 }

@@ -89,8 +89,9 @@ The folder contains:
 
 - `definition.json`: problem identity and the evaluator's build/score commands.
 - `content/problem/description.md`: task statement visible during execution.
-- `content/problem/authoring.json` (optional): separate instructions for harness
-  authors, such as a challenge-specific generality requirement.
+- `content/problem/authoring.md`: guidance for harness authors.
+- `content/problem/constraints.json`: versioned public rules and exceptions.
+  New problems should include this file even when its constraint list is empty.
 - `Dockerfile`, evaluator source: Linux ARM64 evaluator, pinned base image.
 - `checks.json`, `tests/`: expected outcomes for valid and invalid candidates.
 - `reference/`: a small, offline `openrsi-exec-v1` harness.
@@ -99,6 +100,55 @@ Only `content/problem/` and `content/workspace/`, plus the built evaluator,
 enter the published package. Local fixtures and reference implementations
 remain review sources. Do not put private held-out answers in public source.
 The CLI rejects symlinks, special files, `.env` and key files.
+
+### Public constraints
+
+Declare additional rules in `content/problem/constraints.json`, separate from the
+task statement consumed during execution:
+
+```json
+{
+  "schema_version": 1,
+  "constraints": [
+    {
+      "id": "example-harness-rule",
+      "version": 1,
+      "scope": "harness",
+      "rule": "State the restriction precisely.",
+      "exceptions": ["State any allowed exception."]
+    }
+  ]
+}
+```
+
+Each rule has a unique ID within the problem, a positive integer version, a
+`harness` or `candidate` scope, and nonempty rule text. `exceptions` is optional.
+Harness scope includes submitted source, prompts, configuration, dependencies
+and built images. Candidate correctness and scoring remain the evaluator's
+responsibility; do not duplicate the task's complete validity specification here.
+Keep `authoring.md` guidance consistent with the declared rules. Existing
+`authoring.json` files are compatibility summaries for older dashboard readers;
+they link to the Markdown guidance and authoritative constraints, not a second
+rule definition. New problems need no JSON guidance file.
+
+Use `"constraints": []` to declare no additional problem-specific restrictions;
+platform security rules and evaluator checks still apply. Missing metadata is
+legacy/unspecified, not an assertion that no restrictions apply. Do not copy
+ECDSA Fail's general-purpose-harness rule into another problem unless its author
+requires it. Echo 42, Consensus Fast and the starter examples have empty lists.
+
+An enforcement implementation may be public or operator-controlled and private.
+Its deployment must bind the exact problem source/version and constraint
+ID/version to an approved implementation and configuration. Do not put private
+review prompts, corpora, model credentials or operator budgets in this file.
+Required enforcement that is unavailable must block admission, not silently pass.
+This metadata and CLI validation declare rules only: they do not implement
+verifier dispatch, source/image review, or approval. A Docker evaluator check
+does not establish compliance with harness constraints.
+
+Increment the constraint version when changing its rule or exceptions, and use a
+new problem release when publishing changed content. Existing signed releases
+and their enforcement bindings are not changed by editing source.
 
 ## 2. Validate and test locally
 

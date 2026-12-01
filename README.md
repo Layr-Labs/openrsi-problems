@@ -15,8 +15,9 @@ Experimental sources live under `beta/<problem-id>/`; other sources live under
 `problems/<problem-id>/`. These folders classify source maturity, not publication
 or runtime approval. See [beta problems](beta/README.md).
 
-Each problem owns its statement, resources, evaluator source, package definition,
-and examples. The manager downloads signed releases from the configured catalog;
+Each problem owns its statement, [public constraints](docs/authoring.md#public-constraints),
+resources, evaluator source, package definition, and examples.
+The manager downloads signed releases from the configured catalog;
 solvers do not need to clone this repository.
 
 ## Develop and publish

@@ -123,8 +123,46 @@ def expectation(value):
             raise CheckError("Scores must be finite, nonnegative numbers; lower is better.")
 
 
+def validate_constraints(folder):
+    """Validate public rules only; this does not run or approve their enforcement."""
+    path = folder / "content/problem/constraints.json"
+    if not path.exists():
+        return None
+    guide = json_read(path)
+    if (not isinstance(guide, dict) or type(guide.get("schema_version")) is not int
+            or guide["schema_version"] != 1):
+        raise CheckError("constraints.json needs schema_version 1.")
+    if set(guide) != {"schema_version", "constraints"}:
+        raise CheckError("constraints.json needs exactly schema_version and constraints.")
+    constraints = guide["constraints"]
+    if not isinstance(constraints, list) or len(constraints) > 64:
+        raise CheckError("constraints must be a list of at most 64 public rules.")
+    seen = set()
+    for constraint in constraints:
+        if (not isinstance(constraint, dict)
+                or not {"id", "version", "scope", "rule"} <= set(constraint)
+                or set(constraint) - {"id", "version", "scope", "rule", "exceptions"}):
+            raise CheckError("Each constraint needs id, version, scope, rule and optional exceptions.")
+        identifier = constraint["id"]
+        if not isinstance(identifier, str) or not IDENTIFIER.fullmatch(identifier) or identifier in seen:
+            raise CheckError("Constraint IDs must be unique identifiers within a problem.")
+        seen.add(identifier)
+        if type(constraint["version"]) is not int or constraint["version"] < 1:
+            raise CheckError("Constraint version must be a positive integer.")
+        if constraint["scope"] not in ("harness", "candidate"):
+            raise CheckError("Constraint scope must be harness or candidate.")
+        exceptions = constraint.get("exceptions", [])
+        if not isinstance(exceptions, list) or len(exceptions) > 32:
+            raise CheckError("Constraint exceptions must be a list of at most 32 strings.")
+        if any(not isinstance(text, str) or not text.strip() or len(text.encode()) > 16384
+               for text in [constraint["rule"], *exceptions]):
+            raise CheckError("Constraint rules and exceptions must be nonempty bounded strings.")
+    return constraints
+
+
 def validate(folder):
     files = source_files(folder)
+    validate_constraints(folder)
     definition, checks = json_read(folder / "definition.json"), json_read(folder / "checks.json")
     if not isinstance(definition, dict) or set(definition) != {"id", "release", "title", "description", "evaluator"}:
         raise CheckError("definition.json must contain id, release, title, description and evaluator.")
