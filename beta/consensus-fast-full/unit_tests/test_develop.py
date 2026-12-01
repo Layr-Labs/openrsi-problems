@@ -22,7 +22,7 @@ class PreparationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
-        self.root = self.repo / "problems/consensus-fast-full"
+        self.root = self.repo / "beta/consensus-fast-full"
         resources = self.root / "content/problem/resources"
         shutil.copytree(UPSTREAM, resources / "upstream",
                         ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))

@@ -1,6 +1,6 @@
 # Consensus Fast review evidence
 
-The [problem](../../../problems/consensus-fast-full/README.md) supplies a pinned
+The [problem](../../../beta/consensus-fast-full/README.md) supplies a pinned
 Lean consensus baseline. A participant harness writes protocol source and its
 certificate; the trusted evaluator audits, extracts and compiles it, then grades
 33 simulated executions through protected candidate workers.
@@ -54,10 +54,10 @@ access it reports the specific expected adapter-suite skip.
 Follow the problem README's preparation instructions, then run:
 
 ```sh
-python3 problems/consensus-fast-full/develop.py check \
+python3 beta/consensus-fast-full/develop.py check \
   --runtime docker --local-only --no-register
 DOCKER_DEFAULT_PLATFORM=linux/amd64 \
-  python3 problems/consensus-fast-full/develop.py check \
+  python3 beta/consensus-fast-full/develop.py check \
   --runtime docker --local-only --no-register
 ```
 
@@ -69,11 +69,11 @@ unchanged during a run. Prepared Lean libraries and downloads are reused.
 [Challenge](https://yukon-dev.vercel.app/eigenlabs-consensus-fast-full),
 [pinned rules](https://github.com/Layr-Labs/consensus-fast-dev/blob/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b/RULES.md),
 [evaluation specification](https://github.com/Layr-Labs/consensus-fast-dev/blob/3a4f0598f01e6ff42fad140ff07a35d1da3ca60b/docs/performance-evaluation.md)
-and [source/license pin](../../../problems/consensus-fast-full/upstream.lock.json)
+and [source/license pin](../../../beta/consensus-fast-full/upstream.lock.json)
 record provenance. Mathlib is Apache-2.0; redistribution of the private upstream,
 imported formalization and simulator remains unresolved.
 
-[Runtime requirements](../../../problems/consensus-fast-full/RUNTIME.md) record
+[Runtime requirements](../../../beta/consensus-fast-full/RUNTIME.md) record
 unqualified archive size, attestation, native x86 and scratch-quota enforcement.
 Imported-proof-object trust, proof-to-executable/compiler/ABI assurance and
 callback timing gaps remain open. This draft is suitable for development source

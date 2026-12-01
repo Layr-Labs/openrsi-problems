@@ -472,7 +472,7 @@ Describe the research question, licenses, scoring rule and any harness-author co
 
 Attach the JSON check report and reproduce with:
 ```sh
-python3 script/problem.py test problems/{definition['id']} --report local/{definition['id']}-checks.json
+python3 script/problem.py test {shlex.quote(str(folder.resolve()))} --report local/{definition['id']}-checks.json
 ```
 
 These are local author checks, not an execution attestation or publication approval.
@@ -515,6 +515,7 @@ def main():
     register.add_argument("folder", type=Path)
     register.add_argument("--manager", default="http://127.0.0.1:8000")
     register.add_argument("--project-id")
+    register.add_argument("--relocate-from", type=Path, help="Explicit previous path after moving an existing project's source.")
     register.add_argument("--token-file", type=Path)
     register.add_argument("--handoff", type=Path, help="Save registration to a file for the user to import; no network.")
     attach = sub.add_parser("attach-check", help="Attach an existing check directory after an interrupted manager connection.")
@@ -547,13 +548,19 @@ def main():
         if hasattr(args, "report") and args.report.resolve().is_relative_to(folder):
             raise CheckError("Keep generated check reports outside the problem source folder.")
         if args.command in ("register", "attach-check"):
+            old_folder = getattr(args, "relocate_from", None)
+            if old_folder is not None:
+                if not args.project_id:
+                    raise CheckError("--relocate-from requires the existing --project-id.")
+                old_folder = old_folder.expanduser().resolve()
             if args.command == "register" and args.handoff:
                 import draft_handoff
-                print(json.dumps(draft_handoff.save(sys.modules[__name__], folder, args.handoff, args.project_id)))
+                print(json.dumps(draft_handoff.save(sys.modules[__name__], folder, args.handoff,
+                                                   args.project_id, relocate_from=old_folder)))
                 return 0
             from manager_client import Manager
             manager = Manager(args.manager, args.token_file)
-            result = manager.register(folder, args.project_id)
+            result = manager.register(folder, args.project_id, relocate_from=old_folder)
             if args.command == "attach-check":
                 directory = args.delivery.resolve(strict=True)
                 report = json_read(directory / "report.json", 4 * 1024**2)

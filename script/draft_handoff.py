@@ -5,9 +5,11 @@ import re
 from pathlib import Path
 
 
-def save(author, folder, target, project_id=None, delivery=None):
+def save(author, folder, target, project_id=None, delivery=None, relocate_from=None):
     if project_id and not re.fullmatch(r"[a-f0-9-]{32,36}", project_id):
         raise ValueError("Use the project ID returned by the manager.")
+    if relocate_from is not None and not project_id:
+        raise ValueError("Relocation requires the existing project ID.")
     target = target.expanduser().absolute()
     if target.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Keep the handoff file outside problem source so it does not change package hashes.")
@@ -26,6 +28,8 @@ def save(author, folder, target, project_id=None, delivery=None):
                  "path": str(folder.resolve()), "deliveries": []}
     if project_id:
         value["project_id"] = project_id
+    if relocate_from is not None:
+        value["relocate_from"] = str(Path(relocate_from).expanduser().resolve())
     if delivery:
         delivery = str(Path(delivery).resolve())
         if delivery not in value["deliveries"]:

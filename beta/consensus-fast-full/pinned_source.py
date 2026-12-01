@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import tarfile
@@ -74,7 +75,7 @@ def prepare(root, checkout=None):
         raise ValueError(
             f"Upstream source is not prepared. Supply a checkout of {pin['repository']} "
             f"containing commit {pin['revision']}: "
-            "python3 problems/consensus-fast-full/develop.py --upstream /path/to/checkout prepare")
+            f"python3 {shlex.quote(str(root / 'develop.py'))} --upstream /path/to/checkout prepare")
     records = inventory(files)
     if tree_hash(records) != expected:
         raise ValueError("Upstream tree differs from the pinned checksum; existing files were preserved.")

@@ -195,7 +195,7 @@ class Verification:
         for method, identity, explanation in skipped:
             identity = identity if identity.endswith("." + method) else identity + "." + method
             require(identity == optional and explanation == repr(reason)
-                    and not (ROOT / "problems/consensus-fast-full/content/problem/resources/upstream").is_dir(),
+                    and not (ROOT / "beta/consensus-fast-full/content/problem/resources/upstream").is_dir(),
                     f"Unexpected skipped test: {identity}: {explanation}")
             self.evidence["skips"][identity] = reason
         self.evidence["counts"]["unit_tests"] = int(count[1])

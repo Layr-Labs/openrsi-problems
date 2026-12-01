@@ -70,6 +70,11 @@ available, and state precisely what remains unverified.
 
 ## 1. Create a draft
 
+Use `beta/<problem-id>/` for an experimental problem. The CLI accepts either
+source location; replace `problems/my-problem` below with your chosen path.
+Promotion moves the existing folder and updates references; it does not change
+the problem ID, publish a release or qualify another runtime.
+
 ```sh
 git switch -c problem/my-problem
 python3 script/problem.py init problems/my-problem --id my-problem --title "My problem"

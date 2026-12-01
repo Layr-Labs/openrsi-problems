@@ -66,8 +66,10 @@ class Manager:
     def request(self, path, body=None):
         return json.loads(self.raw(path, body))
 
-    def register(self, folder, project_id=None):
+    def register(self, folder, project_id=None, relocate_from=None):
         body = {"path": str(folder)}
         if project_id:
             body["project_id"] = project_id
+        if relocate_from is not None:
+            body["relocate_from"] = str(relocate_from)
         return self.request("/api/problem-projects", body)

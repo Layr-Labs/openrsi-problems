@@ -8,7 +8,12 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 | Problem | Source | Purpose |
 | --- | --- | --- |
 | ECDSA Fail | [problems/ecdsa.fail](problems/ecdsa.fail) | Research elliptic-curve point-addition circuits |
+| Consensus Fast (beta) | [beta/consensus-fast-full](beta/consensus-fast-full) | Develop proof-certified consensus protocols |
 | Echo 42 | [problems/echo.42](problems/echo.42) | Exercise execution and attestation without model calls |
+
+Experimental sources live under `beta/<problem-id>/`; other sources live under
+`problems/<problem-id>/`. These folders classify source maturity, not publication
+or runtime approval. See [beta problems](beta/README.md).
 
 Each problem owns its statement, resources, evaluator source, package definition,
 and examples. The manager downloads signed releases from the configured catalog;
