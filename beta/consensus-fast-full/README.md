@@ -13,17 +13,17 @@ From the repository root, with its locked Python environment and Docker:
 ```sh
 # Once: supply an existing checkout containing the pinned upstream revision.
 # If needed: git clone git@github.com:Layr-Labs/consensus-fast-dev.git local/consensus-fast-upstream
-python3 problems/consensus-fast-full/develop.py \
+python3 beta/consensus-fast-full/develop.py \
   --upstream local/consensus-fast-upstream prepare
-python3 problems/consensus-fast-full/develop.py validate
-python3 -B -m unittest discover -s problems/consensus-fast-full/unit_tests -v
+python3 beta/consensus-fast-full/develop.py validate
+python3 -B -m unittest discover -s beta/consensus-fast-full/unit_tests -v
 
 # One offline baseline harness run; use --harness PATH for another harness.
-python3 problems/consensus-fast-full/develop.py run-draft \
+python3 beta/consensus-fast-full/develop.py run-draft \
   --output local/consensus-fast-baseline
 
 # Complete fixtures and repeated reference-harness grading.
-python3 problems/consensus-fast-full/develop.py check \
+python3 beta/consensus-fast-full/develop.py check \
   --runtime docker --local-only --no-register
 ```
 

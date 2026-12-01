@@ -1,7 +1,8 @@
 # Problem ownership
 
 `openrsi-problems` is the authoring source for ECDSA Fail, Echo 42, and future
-problems. Add each problem under `problems/<problem-id>/`. Problem-specific
+problems. Add experimental problems under `beta/<problem-id>/` and other
+problems under `problems/<problem-id>/`. Problem-specific
 preparation, statements, reference material, evaluator source and package
 definitions belong here.
 

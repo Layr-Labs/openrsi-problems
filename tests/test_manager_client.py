@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +12,23 @@ client = importlib.import_module("manager_client")
 
 
 class ManagerClientTests(unittest.TestCase):
+    def test_relocation_handoff_retains_project_and_previous_path(self):
+        import draft_handoff
+        import problem
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "beta" / "example"
+            source.mkdir(parents=True)
+            target = root / "handoff.json"
+            old = root / "problems" / "example"
+            draft_handoff.save(problem, source, target, "a" * 32, relocate_from=old)
+            body = json.loads(target.read_text())
+            self.assertEqual(body["project_id"], "a" * 32)
+            self.assertEqual(body["path"], str(source.resolve()))
+            self.assertEqual(body["relocate_from"], str(old.resolve()))
+            with self.assertRaisesRegex(ValueError, "project ID"):
+                draft_handoff.save(problem, source, target, relocate_from=old)
+
     def test_local_access_page_authenticates_api_without_browser_or_printing_token(self):
         token = "test-private-token-0123456789"
         requests = []

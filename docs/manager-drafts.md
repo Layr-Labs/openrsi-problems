@@ -105,6 +105,23 @@ Source changes mark prior checks outdated. Old reports remain available.
 Publication-only gaps do not block a passing offline test, but remain visible and
 may prevent publication. A local test is not proof or an eligible submission.
 
+## Moving a source folder
+
+For an intentional repository move (for example, beta promotion), stop active
+checks/runs, move the folder, then retain its project ID:
+
+```sh
+uv run --locked python script/problem.py register /new/source/path \
+  --project-id PROJECT_ID --relocate-from /previous/source/path
+```
+
+The manager requires the exact previous registered path to be absent and the new
+path to be unclaimed. It retains revisions, reports, runs and relocation history.
+Retries are idempotent. Ordinary registration still rejects accidental path changes.
+This requires a manager supporting `relocate_from`; an older manager rejects the
+request without changing the project. Add `--handoff /path/outside-source/move.json`
+to retain the update for import after upgrading the manager.
+
 ## HTTP contract and storage
 
 All endpoints use the existing loopback Host/origin checks and Bearer token.

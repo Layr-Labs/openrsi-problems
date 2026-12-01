@@ -671,7 +671,7 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(verify.evidence["skips"], {identity: reason})
         self.assertEqual(verify.evidence["counts"]["unit_tests_skipped"], 1)
 
-        upstream = self.root / "problems/consensus-fast-full/content/problem/resources/upstream"
+        upstream = self.root / "beta/consensus-fast-full/content/problem/resources/upstream"
         upstream.mkdir(parents=True)
         with patch.object(problems, "ROOT", self.root), patch.object(verify, "must_run", return_value=log):
             with self.assertRaisesRegex(problems.VerificationError, "Unexpected skipped test"):

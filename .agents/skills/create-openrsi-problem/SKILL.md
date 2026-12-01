@@ -11,6 +11,10 @@ tools, use them without relocating the source. Read that checkout's `README.md`,
 `docs/authoring.md`, `docs/importing.md` and `docs/check-contract.md`; inspect
 `script/problem.py --help` before choosing commands.
 
+For a new contribution, use `beta/<problem-id>/` and read `beta/README.md` for
+the source PR checklist. Keep an existing problem in its registered folder unless
+the user requests a move. A merged source PR does not publish a problem release.
+
 ## Establish the problem
 
 OpenRSI evaluates **participant harness → candidate artifact → trusted evaluator**.
