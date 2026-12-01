@@ -224,6 +224,39 @@ class Verification:
         return args, store, archive.name
 
     def prove(self, scratch, arch, catalog):
+        class UnavailableAuthor:
+            CheckError = problem.CheckError
+
+            def __init__(self, raw):
+                self.raw = raw
+
+            def docker(self, *_args):
+                return self.raw
+
+        endpoint = "unix:///verify-probe/docker.sock"
+        host = os.environ.get("DOCKER_HOST")
+        os.environ["DOCKER_HOST"] = endpoint
+        try:
+            detected = True
+            for raw in ("", "oops", "null"):
+                try:
+                    problem_check.docker_runtime(
+                        UnavailableAuthor(raw), {"requirements": {"architecture": arch}}, scratch)
+                except problem.CheckError as error:
+                    detected = detected and str(error).startswith("Docker info --format failed:") \
+                        and endpoint in str(error)
+                except (OSError, ValueError, TypeError):
+                    detected = False
+                else:
+                    detected = False
+        finally:
+            if host is None:
+                os.environ.pop("DOCKER_HOST", None)
+            else:
+                os.environ["DOCKER_HOST"] = host
+        self.proof("docker-info-invalid-output", detected,
+                   "Empty or invalid Docker info output reported as Docker unavailable, naming its endpoint.")
+
         args, store, archive_name = catalog
         with (store / archive_name).open("r+b") as stream:
             first = stream.read(1)

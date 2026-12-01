@@ -307,7 +307,14 @@ def docker_runtime(author, env, output):
     if not endpoint.startswith("unix://"):
         raise ValueError("Docker checks require a local Unix-socket daemon with access to the staging folder. "
                          "Remote Docker contexts are not supported.")
-    info = json.loads(author.docker("info", "--format", "{{json .}}"))
+    raw_info = author.docker("info", "--format", "{{json .}}")
+    try:
+        info = json.loads(raw_info)
+    except ValueError:
+        info = None
+    if not isinstance(info, dict):
+        raise author.CheckError(
+            f"Docker info --format failed: Docker at {endpoint} returned empty or invalid output.")
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(info["Architecture"], info["Architecture"])
     target = env["requirements"]["architecture"]
     if isinstance(target, list):
