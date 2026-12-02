@@ -1094,6 +1094,18 @@ class CheckTests(unittest.TestCase):
             checker.score(author, self.scoring_engine({}, crash=True), "image", policy, self.source / "tests/valid",
                           self.root / "crash", self.env)
 
+    def test_linked_artifact_never_crosses_to_scorer(self):
+        class Engine:
+            def run(self, image, argv, mounts, workdir, **kwargs):
+                if workdir != "/work":
+                    raise AssertionError("Linked artifacts must never reach the scorer.")
+                (mounts[1][0] / "submission").symlink_to("/etc/hosts")
+                return 0, ""
+        policy = author.validate(self.source)[0]["evaluator"]
+        result = checker.score(author, Engine(), "image", policy, self.source / "tests/valid",
+                               self.root / "linked-artifact", self.env)
+        self.assertEqual(result, {"status": "invalid", "reason": "candidate_artifact_missing_or_linked"})
+
     def test_integer_scores_preserve_precision_and_reject_unrepresentable_values(self):
         policy = author.validate(self.source)[0]["evaluator"]
         for index, value in enumerate((1234567890123, 123.0, 2**53)):

@@ -165,6 +165,12 @@ when a check fails. Generated reports must live outside the problem folder.
 Source changes during testing fail the check; changes afterward invalidate
 the report for review.
 
+The older `test FOLDER --report FILE` command uses this same local checker.
+It saves a report at `FILE` and retains logs in an adjacent, uniquely named
+check directory recorded as `delivery`. Configure stage deadlines in
+`environment.json`; the former `test --timeout` override is no longer supported.
+Old `local-draft-checks` reports need a fresh check before review.
+
 Candidate preparation reads `/candidate` and writes `/work/submission`.
 After it exits, only that regular data file crosses to the fresh scorer as
 `/input/submission`. The scorer writes `/output/result.json`:

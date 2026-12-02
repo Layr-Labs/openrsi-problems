@@ -13,7 +13,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 
@@ -120,7 +119,7 @@ def expectation(value):
     if value["status"] == "evaluated":
         score = value["score"]
         if type(score) not in (int, float) or not math.isfinite(score) or score < 0:
-            raise CheckError("Scores must be finite, nonnegative numbers; lower is better.")
+            raise CheckError("Scores must be finite, nonnegative numbers.")
 
 
 def validate_constraints(folder):
@@ -266,82 +265,10 @@ def docker(*args, timeout=60):
     return output
 
 
-class LocalDocker:
-    def __init__(self, seconds):
-        self.seconds, self.tags = seconds, []
-
-    def build(self, folder, recipe):
-        tag = "openrsi-draft-" + uuid.uuid4().hex
-        self.tags.append(tag)
-        print(f"Building Linux ARM64 image from {recipe}", file=sys.stderr, flush=True)
-        docker("build", "--platform", "linux/arm64", "--network", "none",
-               "-t", tag, "-f", folder / recipe, folder, timeout=600)
-        image = json.loads(docker("image", "inspect", tag))[0]
-        if (image.get("Os") != "linux" or image.get("Architecture") != "arm64"
-                or image.get("Config", {}).get("Volumes")):
-            raise CheckError("Images must be Linux ARM64 and must not declare VOLUME.")
-        return image["Id"]
-
-    def run(self, image, argv, mounts, workdir, env=None, user="10000:10000"):
-        name = "openrsi-draft-" + uuid.uuid4().hex
-        args = ["create", "--name", name, "--platform", "linux/arm64", "--network", "none",
-                "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-                "--pids-limit", "128", "--memory", "512m", "--memory-swap", "512m",
-                "--cpus", "1", "--user", user, "--log-driver", "none",
-                "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--workdir", workdir]
-        for source, destination, writable in mounts:
-            if "," in str(source):
-                raise CheckError("Docker mount paths must not contain commas.")
-            args += ["--mount", f"type=bind,src={source},dst={destination}" + ("" if writable else ",readonly")]
-        for key, value in {"HOME": "/tmp", **(env or {})}.items():
-            args += ["--env", f"{key}={value}"]
-        try:
-            docker(*args, "--entrypoint", argv[0], image, *argv[1:])
-            status, output = run_command(["docker", "start", "-a", name], self.seconds)
-            # docker start's exit code is not always the container exit code.
-            state = json.loads(docker("inspect", "--format", "{{json .State}}", name))
-            if state.get("OOMKilled"):
-                raise CheckError(f"Container exceeded 512 MiB memory.\n{output[-2000:]}")
-            if state.get("Running") or state.get("Error") or (status and not state.get("ExitCode")):
-                raise CheckError(f"Container did not finish normally.\n{output[-2000:]}")
-            return state["ExitCode"], output
-        finally:
-            docker("rm", "-f", name)
-
-    def close(self):
-        for tag in self.tags:
-            run_command(["docker", "image", "rm", tag])
-
-
 def writable(path):
     path.mkdir(parents=True, exist_ok=True)
     path.chmod(0o777)
     return path
-
-
-def score_candidate(engine, image, policy, candidate, stage):
-    frozen = stage / "candidate"
-    files = source_files(candidate)
-    if len(files) > 2000 or sum(len(v[0]) for v in files.values()) > 64 * 1024**2:
-        raise CheckError("Candidate exceeds runtime limits.")
-    if any(len(v[0]) > 8 * 1024**2 for v in files.values()):
-        raise CheckError("Candidate file exceeds runtime 8 MiB limit.")
-    copy_files(files, frozen)
-    work, output, sealed = (writable(stage / name) for name in ("work", "output", "input"))
-    status, log = engine.run(image, policy["build"], [(frozen, "/candidate", False), (work, "/work", True)], "/work")
-    if status:
-        return {"status": "invalid", "reason": "candidate_build_failed", "exit_code": status}, log
-    artifact = read_file(work / "submission", 64 * 1024**2)
-    (sealed / "submission").write_bytes(artifact)
-    status, scoring_log = engine.run(image, policy["score"], [(sealed, "/input", False), (output, "/output", True)],
-                                    "/output", user="20001:20001")
-    if status:
-        raise CheckError(f"Trusted evaluator failed (exit {status}).\n{scoring_log[-2000:]}")
-    result = json_read(output / "result.json")
-    if not isinstance(result, dict) or set(result) - {"status", "score", "reason", "metrics"}:
-        raise CheckError("Invalid evaluator result object.")
-    expectation({k: v for k, v in result.items() if k in {"status", "score"}})
-    return result, log + scoring_log
 
 
 def reference_candidate(engine, folder, definition, reference, stage):
@@ -375,49 +302,16 @@ def reference_candidate(engine, folder, definition, reference, stage):
     return candidate, image, log
 
 
-def test_problem(folder, report_path, seconds=60):
-    definition, checks, files = validate(folder)
-    report = {"version": 1, "kind": "local-draft-checks", "attested": False, "passed": False,
-              "problem_id": definition["id"], "release": definition["release"],
-              "source_sha256": digest(files), "tool_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-              "stage_timeout_seconds": seconds, "checks": [], "images": {}}
-    engine = LocalDocker(seconds)
-    try:
-        with tempfile.TemporaryDirectory(prefix="openrsi-draft-") as temp:
-            root = Path(temp).resolve()
-            snapshot = root / "source"
-            copy_files(files, snapshot)
-            image = engine.build(snapshot, checks["dockerfile"])
-            report["images"]["evaluator"] = image
-            candidates = [(test["name"], snapshot / test["candidate"], test["expected"]) for test in checks["tests"]]
-            reference, harness_image, log = reference_candidate(
-                engine, snapshot, definition, checks["reference"], root / "reference")
-            report["images"]["reference"] = harness_image
-            report["reference_log"] = log[-4000:]
-            candidates.append(("reference-harness", reference, checks["reference"]["expected"]))
-            for index, (name, candidate, expected) in enumerate(candidates):
-                print(f"Checking {name} twice in fresh containers", file=sys.stderr, flush=True)
-                results, logs = [], []
-                for repeat in range(2):
-                    result, log = score_candidate(engine, image, definition["evaluator"], candidate,
-                                                  root / f"check-{index}-{repeat}")
-                    results.append(result)
-                    logs.append(log[-2000:])
-                passed = results[0] == results[1] and all(results[0].get(k) == v for k, v in expected.items())
-                report["checks"].append({"name": name, "expected": expected, "results": results,
-                                         "passed": passed, "logs": logs})
-            if digest(source_files(folder)) != report["source_sha256"]:
-                raise CheckError("Source changed while checks ran; rerun against the current files.")
-            report["passed"] = all(item["passed"] for item in report["checks"])
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        report["error"] = str(error)
-    finally:
-        try:
-            engine.close()
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            report["passed"] = False
-            report["cleanup_error"] = str(error)
-        write_json(report_path, report)
+def test_problem(folder, report_path):
+    """Keep the original CLI spelling while using the current local checker."""
+    import problem_check
+    output = report_path.parent / (report_path.stem + "-checks-" + uuid.uuid4().hex[:12])
+    report = problem_check.check(sys.modules[__name__], folder, output, runtime="docker", local_only=True)
+    # Keep the requested JSON path and link its evidence to the retained delivery.
+    report = {**report, "delivery": str(output.resolve()),
+              "stage_evidence": [{**item, "path": (Path(output.name) / item["path"]).as_posix()}
+                                 for item in report["stage_evidence"]]}
+    write_json(report_path, report)
     return report
 
 
@@ -425,6 +319,8 @@ def review(folder, report_path):
     summary = json_read(report_path, 4 * 1024**2)
     if not isinstance(summary, dict):
         raise CheckError("Expected a JSON check report object.")
+    absolute = folder.resolve()
+    location = shlex.quote(str(absolute.relative_to(ROOT) if absolute.is_relative_to(ROOT) else absolute))
     if summary.get("kind") == "problem-check" and summary.get("local_only"):
         import problem_delivery
         definition, _, files = validate(folder)
@@ -433,7 +329,6 @@ def review(folder, report_path):
                 or summary.get("source_sha256") != digest(files)
                 or summary.get("tools_sha256") != problem_delivery.tools_hash()):
             raise CheckError("Review requires passing local checks for the current source and tools.")
-        location = shlex.quote(str(folder.resolve()))
         runtime = summary["runtime"]
         gaps = summary.get("verification_gaps") or ["None declared; evaluator soundness still requires review."]
         target = summary.get("target_architecture")
@@ -463,8 +358,6 @@ Before signing a release, the publisher must run the separate package checks and
         manifest, value = problem_delivery.verified_delivery(report_path.parent, folder, sys.modules[__name__])
         runtime = value["runtime"]
         gaps = value.get("verification_gaps") or ["None declared; reviewers must still assess evaluator soundness."]
-        absolute = folder.resolve()
-        location = shlex.quote(str(absolute.relative_to(ROOT) if absolute.is_relative_to(ROOT) else absolute))
         return f"""## Add {manifest['title']} ({manifest['id']} / {manifest['release']})
 
 Research question, scoring rules, sources and licenses: [author/reviewer to complete]
@@ -487,37 +380,7 @@ uv run --locked python script/problem.py check {location} --runtime docker \\
 This report is author evidence, not an execution attestation or publication approval.
 The operator can use `release-prepared` after review to sign the same payload without rebuilding.
 """
-    definition, _, files = validate(folder)
-    report = json_read(report_path, 4 * 1024**2)
-    if (report.get("kind") != "local-draft-checks" or report.get("passed") is not True
-            or not report.get("checks") or any(c.get("passed") is not True for c in report["checks"])
-            or report.get("source_sha256") != digest(files)
-            or report.get("tool_sha256") != hashlib.sha256(Path(__file__).read_bytes()).hexdigest()):
-        raise CheckError("Review requires passing checks for the current source and current authoring tool. Rerun test.")
-    return f"""## Problem: {definition['title']}
-
-Propose `{definition['id']}` / `{definition['release']}` for review in OpenRSI Problems.
-
-Describe the research question, licenses, scoring rule and any harness-author constraints here.
-
-## Local validation
-
-- Source SHA-256: `{report['source_sha256']}`
-- Evaluator image: `{report['images']['evaluator']}`
-- Reference image: `{report['images']['reference']}`
-- {len(report['checks'])} cases passed, each repeated in fresh offline Linux ARM64 containers.
-- Includes valid/invalid candidates and an offline reference harness.
-
-Attach the JSON check report and reproduce with:
-```sh
-python3 script/problem.py test {shlex.quote(str(folder.resolve()))} --report local/{definition['id']}-checks.json
-```
-
-These are local author checks, not an execution attestation or publication approval.
-Reviewers must inspect and rerun the source. Model gateway and interactive research
-evaluation are not exercised by this offline check. Publication requires the
-operator's signed release workflow and separate attested-run approval.
-"""
+    raise CheckError("Review requires a current problem-check report. Rerun check --runtime docker --local-only.")
 
 
 def main():
@@ -528,12 +391,13 @@ def main():
     init.add_argument("--id", required=True)
     init.add_argument("--title", required=True)
     for name in ("validate", "test", "review"):
-        command = sub.add_parser(name)
+        command = sub.add_parser(name, **({"help": "Compatibility alias for check --runtime docker --local-only."}
+                                         if name == "test" else {}))
         command.add_argument("folder", type=Path)
         if name in {"test", "review"}:
             command.add_argument("--report", type=Path, required=True)
         if name == "test":
-            command.add_argument("--timeout", type=int, default=60, help="Seconds per stage, 1–1200 (default 60).")
+            command.add_argument("--timeout", type=int, help="Removed; set stage limits in environment.json.")
     check = sub.add_parser("check", help="Prepare dependencies, check runtime compatibility, test and retain the exact package.")
     check.add_argument("folder", type=Path)
     check.add_argument("--runtime", choices=("selected", "docker"), default="selected")
@@ -649,10 +513,11 @@ def main():
         elif args.command == "review":
             print(review(folder, args.report))
         else:
-            if not 1 <= args.timeout <= 1200:
-                raise CheckError("Timeout must be 1–1200 seconds.")
-            report = test_problem(folder, args.report, args.timeout)
-            print(json.dumps({"passed": report["passed"], "report": str(args.report), "error": report.get("error")}))
+            if args.timeout is not None:
+                raise CheckError("Set per-stage limits in environment.json; test no longer overrides them with --timeout.")
+            report = test_problem(folder, args.report)
+            print(json.dumps({"passed": report["passed"], "report": str(args.report),
+                              "delivery": report["delivery"], "error": report.get("error")}))
             return 0 if report["passed"] else 1
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:

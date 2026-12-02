@@ -3,7 +3,6 @@ import base64
 from contextlib import contextmanager
 import gzip
 import hashlib
-import json
 import os
 from pathlib import Path
 import posixpath
