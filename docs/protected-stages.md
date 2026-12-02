@@ -175,23 +175,14 @@ envelopes are bounded at 16 MiB and use compact UTF-8 JSON. The smaller declared
 stage message limit also applies to callback data. Do not start another client
 with a reset sequence inside the same scorer. The Python SDK is the reference implementation.
 
-## Consensus Fast adapter guidance
+## Consensus Fast example
 
-Use distinct stage wrappers for proof build, audit, extraction and compilation.
-Pass explicit bounded outputs forward; no shared writable build/cache directory.
-Keep independently prepared auditor/framework files in the immutable image.
-
-For simulation, run candidate callbacks in an interactive stage and adapt the
-trusted simulator to exchange messages with them. **Do not load a candidate
-native library into the scorer process.** The adapter must validate callback
-responses and keep authoritative scenario state and aggregation on the trusted
-side. This API supplies the process boundary; it does not automatically adapt
-the upstream ABI or establish proof-to-executable correspondence.
-
-The problem agent still needs to finish the pinned dependency recipe, these
-wrappers, and full baseline/invalid/repeat tests. Preserve upstream trust and
-redistribution gaps. No Consensus Fast score is established by the platform's
-small example passing.
+The [Consensus Fast adapter](../beta/consensus-fast-full/stages/README.md) uses
+protected stages for proof processing and candidate callbacks. Its
+[recorded checks](drafts/consensus-fast-full/README.md) and
+[runtime requirements](../beta/consensus-fast-full/RUNTIME.md) retain the tested
+source identities and upstream trust, timing and redistribution gaps.
+The small platform example does not qualify another problem's workload.
 
 ## Evidence and cleanup
 

@@ -71,7 +71,7 @@ in harness instructions or knowledge files, is prohibited.
 Continue researching and improving; do not terminate voluntarily. The
 environment will stop the run when its resource limits are reached.
 
-See [the upstream review](../../../docs/ecdsa-upstream.md) for the mathematical
-requirements and execution pin. The scaffold, neutral SDK and progressive
+See the [execution contract](releases/v1.json) for the upstream revision and
+runtime pins. The scaffold, neutral SDK and progressive
 validation are selected by the trusted problem package and pinned runtime.
 Harness source cannot select a different starting workspace or verifier.

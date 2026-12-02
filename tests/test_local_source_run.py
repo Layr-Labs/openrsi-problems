@@ -1,4 +1,5 @@
 import importlib
+import io
 from contextlib import ExitStack
 from pathlib import Path
 import shutil
@@ -207,8 +208,6 @@ class LocalSourceTests(unittest.TestCase):
         self.assertTrue(self.engine.closed)
 
     def test_local_suite_pass_does_not_grant_publication(self):
-        def score(_author, _engine, _image, _policy, candidate, *_):
-            return {"status": "evaluated", "score": 5} if candidate.name in ("valid", "candidate") else {"status": "invalid"}
         # Match this example's actual reference score without assuming it.
         definition, spec, _ = author.validate(self.source)
         expected = spec["reference"]["expected"]
@@ -226,8 +225,67 @@ class LocalSourceTests(unittest.TestCase):
         review = author.review(self.source, self.output / "report.json")
         self.assertIn("No publication package", review)
         self.assertIn("--target-architecture arm64", review)
+        with patch.object(author, "ROOT", self.root.resolve()):
+            self.assertIn("check source --runtime", author.review(self.source, self.output / "report.json"))
         with self.assertRaises(ValueError):
             delivery.verified_delivery(self.output, self.source, author)
+        (self.source / "score.py").write_text("changed after checking")
+        with self.assertRaisesRegex(ValueError, "current source"):
+            author.review(self.source, self.output / "report.json")
+
+    def test_legacy_test_uses_declared_runtime_and_fresh_reference_runs(self):
+        env = checker.environment(self.source, author)
+        env["requirements"]["architecture"] = "amd64"
+        env["limits"]["harness"]["timeout_seconds"] = 123
+        author.write_json(self.source / "environment.json", env)
+        self.runtime["architecture"] = "amd64"
+        results = [{"status": "evaluated", "score": 5}] * 2 + [{"status": "invalid"}] * 6
+        results += [{"status": "evaluated", "score": 5}] * 2
+        requested = self.root / "legacy.json"
+        with (self.fake_operations(),
+              patch.object(checker, "score", side_effect=results),
+              patch.object(author, "reference_candidate", side_effect=self.reference) as reference):
+            report = author.test_problem(self.source, requested)
+        self.assertTrue(report["passed"], report.get("error"))
+        self.assertTrue(self.engine.closed)
+        self.assertEqual(report["environment"]["requirements"]["architecture"], "amd64")
+        self.assertEqual(report["environment"]["limits"]["harness"]["timeout_seconds"], 123)
+        self.assertEqual(report["runtime"]["architecture"], "amd64")
+        self.assertEqual(reference.call_count, 2)
+        self.assertIn("missing-candidate", [case["name"] for case in report["checks"]])
+        self.assertEqual(author.json_read(requested), report)
+        retained = author.json_read(Path(report["delivery"]) / "report.json")
+        self.assertEqual(retained["checks"], report["checks"])
+        self.assertIn("amd64", author.review(self.source, requested))
+
+    def test_legacy_test_rejects_unavailable_runtime_before_build(self):
+        env = checker.environment(self.source, author)
+        env["requirements"]["architecture"] = "amd64"
+        author.write_json(self.source / "environment.json", env)
+        with self.fake_operations():
+            report = author.test_problem(self.source, self.root / "legacy.json")
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["failure_kind"], "unsupported_runtime")
+        self.assertIsNone(self.engine)
+
+    def test_legacy_timeout_has_actionable_migration_error(self):
+        with (patch.object(sys, "argv", ["problem.py", "test", str(self.source),
+                                        "--report", str(self.root / "old.json"), "--timeout", "60"]),
+              patch.object(sys, "stderr", io.StringIO()) as stderr,
+              patch.object(checker, "check") as check):
+            self.assertEqual(author.main(), 1)
+        self.assertIn("environment.json", stderr.getvalue())
+        check.assert_not_called()
+
+    def test_check_rejects_source_changes_during_execution(self):
+        def changed(*_):
+            (self.source / "score.py").write_text("changed during check")
+            return {"status": "invalid"}
+        with self.fake_operations(), patch.object(checker, "score", side_effect=changed):
+            report = checker.check(author, self.source, self.output, runtime="docker", local_only=True)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["failure_kind"], "source_changed")
+        self.assertTrue(self.engine.closed)
 
 
 if __name__ == "__main__":

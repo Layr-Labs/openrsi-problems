@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import urllib.request
 import uuid
 
-from check_contract import CAPABILITIES, MIB, canonical, check_dockerfile, compatibility, dependency_downloads, digest, environment, selected_runtime
+from check_contract import CAPABILITIES, MIB, check_dockerfile, compatibility, dependency_downloads, digest, environment, selected_runtime
 import problem_delivery as delivery
 import local_execution
 

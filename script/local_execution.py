@@ -1,6 +1,5 @@
 """Local source execution. No publication archive or signed VM package is required."""
 import os
-from pathlib import Path
 import time
 
 

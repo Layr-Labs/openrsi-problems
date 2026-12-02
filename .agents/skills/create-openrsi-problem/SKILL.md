@@ -29,8 +29,10 @@ path. Resolve these from authoritative sources or, for a new idea, propose them:
 
 Summarize this contract briefly and continue. Ask only for essential missing or
 contradictory rules, or confirmation of scoring changes. OpenRSI uses a finite,
-nonnegative scalar with lower being better; confirm any mapping from maximization,
-signed or multiple objectives. A run budget limits execution, not the score.
+nonnegative scalar with an explicit `minimize` or `maximize` direction in
+`environment.json`. Preserve the original score and direction; confirm any
+mapping needed for signed or multiple objectives. A run budget limits execution,
+not the score.
 Do not add a generality requirement or require an existing solution unless the
 task calls for it. For Yukon-specific track/manifest interpretation, use the
 `import-yukon-to-openrsi` skill when available.
