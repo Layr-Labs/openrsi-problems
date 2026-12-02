@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "requirements": {
+    "os": "linux",
+    "architecture": ["arm64", "amd64"],
+    "capabilities": ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"],
+    "minimum_free_disk_mib": 1024
+  },
+  "limits": {
+    "harness": {"memory_mib": 128, "timeout_seconds": 60, "cpus": 1},
+    "candidate": {"memory_mib": 128, "timeout_seconds": 30, "cpus": 1},
+    "scorer": {"memory_mib": 128, "timeout_seconds": 30, "cpus": 1}
+  },
+  "artifact": {"format": "Raw answer.txt bytes; the correct answer is 42 followed by a newline", "schema_version": "1", "max_bytes": 8388608},
+  "score": {"name": "Correct answer", "unit": "", "kind": "integer", "direction": "maximize"},
+  "verification_gaps": []
+}

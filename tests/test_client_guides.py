@@ -41,6 +41,6 @@ class ClientGuideTests(unittest.TestCase):
 
     def test_staged_echo_guide_does_not_republish_v1(self):
         definition = json.loads((ROOT / "problems/echo.42/definition.json").read_text())
-        self.assertEqual(definition["release"], "v2")
+        self.assertEqual(definition["release"], "v3")
         bindings = json.loads((ROOT / "catalog/legacy-guides.json").read_text())
         self.assertEqual({p["release"] for p in bindings["packages"] if p["id"] == "echo.42"}, {"v1"})

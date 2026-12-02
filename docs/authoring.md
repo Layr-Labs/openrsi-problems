@@ -174,14 +174,15 @@ After it exits, only that regular data file crosses to the fresh scorer as
 ```
 
 or `{"status": "invalid", "reason": "..."}`. Valid scores are finite,
-nonnegative scalars; **lower is better**. The harness does not supply the
+nonnegative scalars. The problem declares `score.direction` as `minimize` or
+`maximize` in `environment.json`; the default is `minimize`. The harness does not supply the
 trusted score. Optional `metrics` can explain evaluation. Crashes/timeouts of
 the trusted scorer are failures, not expected invalid answers.
 
-Echo 42 retains its existing integration-test convention: correct output
-returns raw score 1, wrong output 0. Its fixtures document that behavior
-without changing an existing release. Use a minimization score for new
-research problems, as the addition-chain example does.
+Echo 42 retains its existing convention: correct output returns score 1,
+wrong output 0. Its v3 metadata declares `maximize`; the scorer and existing
+published releases are unchanged. The addition-chain example declares `minimize`.
+Preserve an imported challenge's score and declare its direction explicitly.
 
 These are **local development checks**, not attested runs. Docker can fetch
 pinned base images; declared dependency downloads are verified by hash. Build

@@ -144,9 +144,9 @@ def environment(folder, author):
     score = value.get("score", {})
     fields(score, [], ["name", "unit", "kind", "direction"])
     score = {"name": "score", "unit": "", "kind": "number", "direction": "minimize", **score}
-    if (score["kind"] not in ("number", "integer") or score["direction"] != "minimize"
+    if (score["kind"] not in ("number", "integer") or score["direction"] not in ("minimize", "maximize")
             or any(not isinstance(score[k], str) or len(score[k]) > 512 for k in ("name", "unit"))):
-        raise ValueError("Current score contract supports integer/number minimization scores.")
+        raise ValueError("Score requires integer/number kind and minimize/maximize direction.")
     gaps = value.get("verification_gaps", [])
     strings(gaps)
     deps = value.get("dependencies")

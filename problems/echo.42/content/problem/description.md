@@ -1,5 +1,9 @@
 # Echo 42
 
-A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.
+A smoke test for harness execution without model calls.
 
 Write `42` followed by a newline to `answer/answer.txt`. The publisher’s evaluator checks the output.
+
+Exact output `42\n` scores **1**; other file contents score **0**. Higher is better.
+A missing or prohibited candidate is rejected without a score. The starting
+workspace contains `0\n`, which scores 0.

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "overview": "A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.",
+  "overview": "An offline smoke test for harness execution. Correct output scores 1; other output scores 0. Higher is better.",
   "links": [
     {
       "label": "Problem statement",
