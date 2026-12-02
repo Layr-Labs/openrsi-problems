@@ -41,6 +41,22 @@ class CheckTests(unittest.TestCase):
         self.assertIsNone(generic["dependencies"])
         self.assertEqual(generic["limits"]["candidate"]["memory_mib"], 512)
 
+    def test_score_direction_is_declared_by_the_problem(self):
+        path = self.source / "environment.json"
+        value = json.loads(path.read_text())
+        for direction in ("minimize", "maximize"):
+            value["score"]["direction"] = direction
+            author.write_json(path, value)
+            self.assertEqual(contract.environment(self.source, author)["score"]["direction"], direction)
+        for direction in ("+", "-", None, True, []):
+            value["score"]["direction"] = direction
+            author.write_json(path, value)
+            with self.subTest(direction=direction), self.assertRaisesRegex(ValueError, "direction"):
+                contract.environment(self.source, author)
+        echo = contract.environment(ROOT / "problems/echo.42", author)
+        self.assertEqual(echo["score"]["direction"], "maximize")
+        self.assertEqual(echo["requirements"]["architecture"], ["arm64", "amd64"])
+
     def image_archive(self, entries, *, extra=()):
         archive = self.root / "image.tar.gz"
         with tarfile.open(archive, "w:gz") as stream:

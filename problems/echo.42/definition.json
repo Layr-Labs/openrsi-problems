@@ -1,8 +1,8 @@
 {
   "id": "echo.42",
-  "release": "v2",
+  "release": "v3",
   "title": "Echo 42",
-  "description": "A dummy problem that checks whether your harness outputs 42. Use it to test the Mac App Attest workflow.",
+  "description": "An offline smoke test: write 42 followed by a newline. Correct output scores 1; other output scores 0. Higher is better.",
   "evaluator": {
     "candidate_path": "answer",
     "build": [

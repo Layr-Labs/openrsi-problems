@@ -212,8 +212,9 @@ or:
   an object.
 - `score.kind: integer` rejects floating-point results. Integer precision is
   preserved; scores above `2^53-1` fail explicitly because current consumers
-  cannot safely represent them. The current publication contract minimizes
-  scores. Do not silently convert or round a challenge's score.
+  cannot safely represent them. `score.direction` declares `minimize` (default)
+  or `maximize`; retain that direction with the raw score when comparing results.
+  Do not silently convert or round a challenge's score.
 - The scorer exits zero for both scored and rejected candidates. Its nonzero
   exit, timeout, malformed result or missing result is an infrastructure failure.
 - A missing/prohibited candidate, candidate build nonzero exit, timeout, memory
