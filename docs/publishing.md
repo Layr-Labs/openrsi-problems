@@ -13,7 +13,7 @@ does not require rebuilding the generic app/VM.
 ECDSA source and its adapter live together under [`problems/ecdsa.fail/`](../problems/ecdsa.fail).
 Its statement, reference papers, scaffolds and research evaluators are in
 `content/problem/`; the package definition and Dockerfiles are alongside `content/`.
-[`problems/echo.42/`](../problems/echo.42) contains the Echo 42 smoke test.
+[`beta/echo.42/`](../beta/echo.42) contains the development-only Echo 42 smoke test.
 Neither problem is authored in the manager or Enchantment repository.
 
 ## Publish
@@ -117,7 +117,7 @@ This workflow targets dev; it does not modify production.
 Build and test its evaluator from this repository:
 
 ```sh
-docker build --platform linux/arm64 -t openrsi-problem-echo-42:dev problems/echo.42
+docker build --platform linux/arm64 -t openrsi-problem-echo-42:dev beta/echo.42
 ```
 
 The definition stages `echo.42` / `v3`, explicitly supporting ARM64 and AMD64

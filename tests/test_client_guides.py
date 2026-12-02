@@ -17,7 +17,7 @@ class ClientGuideTests(unittest.TestCase):
     def test_export_ignores_uncommitted_help_and_records_provenance(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = "problems/new.problem/content/problem/authoring.json"
+            source = "beta/new.problem/content/problem/authoring.json"
             guide = root / source
             guide.parent.mkdir(parents=True)
             guide.write_text('{"schema_version":1,"author_guidance":"Generic fixture"}\n')
@@ -40,7 +40,7 @@ class ClientGuideTests(unittest.TestCase):
             self.assertEqual(result["packages"][0]["snapshot"], "a" * 64)
 
     def test_staged_echo_guide_does_not_republish_v1(self):
-        definition = json.loads((ROOT / "problems/echo.42/definition.json").read_text())
+        definition = json.loads((ROOT / "beta/echo.42/definition.json").read_text())
         self.assertEqual(definition["release"], "v3")
         bindings = json.loads((ROOT / "catalog/legacy-guides.json").read_text())
         self.assertEqual({p["release"] for p in bindings["packages"] if p["id"] == "echo.42"}, {"v1"})

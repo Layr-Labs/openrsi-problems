@@ -9,7 +9,7 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 | --- | --- | --- |
 | ECDSA Fail | [problems/ecdsa.fail](problems/ecdsa.fail) | Research elliptic-curve point-addition circuits |
 | Consensus Fast (beta) | [beta/consensus-fast-full](beta/consensus-fast-full) | Develop proof-certified consensus protocols |
-| Echo 42 | [problems/echo.42](problems/echo.42) | Exercise execution and attestation without model calls |
+| Echo 42 (beta) | [beta/echo.42](beta/echo.42) | Exercise execution and grading without model calls |
 
 Experimental sources live under `beta/<problem-id>/`; other sources live under
 `problems/<problem-id>/`. These folders classify source maturity, not publication

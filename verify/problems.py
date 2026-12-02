@@ -21,7 +21,7 @@ import problem_delivery
 
 ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
-ECHO = ROOT / "problems/echo.42"
+ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
