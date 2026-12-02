@@ -5,7 +5,7 @@
       "id": "echo.42",
       "release": "v1",
       "snapshot": "97a160b19f966e6b73821ade6167ff452eca4e8d30f264d9909cd401f92e4d6d",
-      "source": "problems/echo.42/content/problem/authoring.json"
+      "source": "beta/echo.42/content/problem/authoring.json"
     },
     {
       "id": "ecdsa.fail",

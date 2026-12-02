@@ -4,19 +4,19 @@
   "links": [
     {
       "label": "Problem statement",
-      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/echo.42/content/problem/description.md"
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/beta/echo.42/content/problem/description.md"
     },
     {
       "label": "Package source",
-      "url": "https://github.com/Layr-Labs/openrsi-problems/tree/main/problems/echo.42"
+      "url": "https://github.com/Layr-Labs/openrsi-problems/tree/main/beta/echo.42"
     },
     {
       "label": "Harness author guidance",
-      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/echo.42/content/problem/authoring.md"
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/beta/echo.42/content/problem/authoring.md"
     },
     {
       "label": "Public constraints",
-      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/problems/echo.42/content/problem/constraints.json"
+      "url": "https://github.com/Layr-Labs/openrsi-problems/blob/main/beta/echo.42/content/problem/constraints.json"
     }
   ],
   "author_guidance": "Read authoring.md for harness guidance and constraints.json for the authoritative problem-specific restrictions."

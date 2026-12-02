@@ -53,7 +53,7 @@ class CheckTests(unittest.TestCase):
             author.write_json(path, value)
             with self.subTest(direction=direction), self.assertRaisesRegex(ValueError, "direction"):
                 contract.environment(self.source, author)
-        echo = contract.environment(ROOT / "problems/echo.42", author)
+        echo = contract.environment(ROOT / "beta/echo.42", author)
         self.assertEqual(echo["score"]["direction"], "maximize")
         self.assertEqual(echo["requirements"]["architecture"], ["arm64", "amd64"])
 

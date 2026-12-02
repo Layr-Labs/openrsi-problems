@@ -14,7 +14,7 @@ Include:
 | Element | Files / requirements |
 | --- | --- |
 | Task and identity | `definition.json`, `content/problem/description.md`, starting resources and candidate paths |
-| Trusted grading | Evaluator source and Dockerfile; validity rules and a finite, nonnegative score, lower is better |
+| Trusted grading | Evaluator source and Dockerfile; validity rules and a finite, nonnegative score with an explicit `minimize` or `maximize` direction |
 | Reproducible environment | Pinned dependencies and runtime limits in `environment.json`; upstream sources and licenses |
 | Local evidence | `checks.json`, valid/invalid/missing fixtures and an offline `reference/` harness that produces a candidate |
 
@@ -42,3 +42,8 @@ Merging a beta source PR does not publish a package or approve trusted runs.
 Publication and Sync availability are separate steps. Promotion moves the folder
 to `problems/<id>/` and updates references and any manager registration, preserving
 the problem and project IDs. The directory itself grants no runtime capability.
+
+Production source discovery must use `--stable-only` to exclude this directory.
+Echo 42 is a development smoke test and belongs here, alongside experimental
+research problems. Moving a source does not remove an already published catalog
+entry or an explicitly registered evaluator.

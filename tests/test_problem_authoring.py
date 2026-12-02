@@ -29,7 +29,7 @@ class AuthoringTests(unittest.TestCase):
         path.write_text(json.dumps(value))
 
     def test_examples_validate_and_hash_tracks_every_source_edit(self):
-        for source in (ROOT / "problems/echo.42", ROOT / "examples/addition-chain"):
+        for source in (ROOT / "beta/echo.42", ROOT / "examples/addition-chain"):
             author.validate(source)
         before = author.digest(author.validate(self.source)[2])
         (self.source / "tests/valid/chain.json").write_text("[1,2,4,8,12,14,15]")

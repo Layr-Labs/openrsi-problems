@@ -32,7 +32,7 @@ def export(repository, revision):
         if (set(binding) != {"id", "release", "snapshot", "source"}
                 or not re.fullmatch(r"[0-9a-f]{64}", binding["snapshot"])
                 or binding["snapshot"] in identities
-                or not re.fullmatch(r"problems/[A-Za-z0-9._-]+/content/problem/authoring.json", binding["source"])):
+                or not re.fullmatch(r"(?:problems|beta)/[A-Za-z0-9._-]+/content/problem/authoring.json", binding["source"])):
             raise ValueError("Invalid historical guide binding.")
         identities.add(binding["snapshot"])
         entries.append({**{k: binding[k] for k in ("id", "release", "snapshot")},
