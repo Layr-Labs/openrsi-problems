@@ -162,7 +162,10 @@ class Verification:
             args += ["--local-only", "--target-architecture", target]
         if prepared:
             args += ["--prepared", prepared]
-        code, log = self.run(name, args, env={"TMPDIR": self.scratch})
+        # Delivery/replay exercises the ARM64 v1 package format; local checks
+        # explicitly select their target above.
+        code, log = self.run(name, args, env={"TMPDIR": self.scratch,
+                                            "DOCKER_DEFAULT_PLATFORM": "linux/" + (target or "arm64")})
         require(code == expected_exit, f"{name}: expected exit {expected_exit}, got {code}. {log[-1800:].strip()}")
         report = problem.json_read(output / "report.json", 4 * 1024**2)
         require(report["passed"] == (expected_exit == 0), f"{name} report disagrees with the exit code.")
@@ -318,7 +321,9 @@ raise SystemExit(24)
         problem.copy_files(files, source)
         output = self.directory / "echo-first-build"
         output.mkdir()
-        engine = problem_check.DockerChecks(problem, check_contract.environment(ECHO, problem), output)
+        env = check_contract.environment(ECHO, problem)
+        env["requirements"]["architecture"] = "arm64"
+        engine = problem_check.DockerChecks(problem, env, output)
         engine.verify_scope = self.env["OPENRSI_VERIFY_IMAGE_SCOPE"]
         build = self.evidence["echo_first_build"] = {"logs": self.relative(engine.logs)}
         print("Running echo-first-build", flush=True)
