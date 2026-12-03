@@ -38,22 +38,30 @@ class AuthoringTests(unittest.TestCase):
         path = self.source / "content/problem/presentation.json"
         self.assertIsNone(author.validate_presentation(self.source))
         before = author.digest(author.validate(self.source)[2])
-        value = {"runChart": {"preset": "comparison", "groupBy": "model"},
+        value = {"renderer": "run-chart", "runChart": {"preset": "comparison", "groupBy": "model"},
                  "metricName": "Correctness", "precision": 0}
         path.write_text(json.dumps(value))
         self.assertEqual(author.validate_presentation(self.source), value)
         self.assertNotEqual(before, author.digest(author.validate(self.source)[2]))
         for invalid in (
                 [], {}, {**value, "direction": "minimize"},
+                {**value, "renderer": "unknown"}, {**value, "renderer": "ecdsa"},
+                {"runChart": {"preset": "comparison"}},
+                {"renderer": "ecdsa", "direction": "minimize"},
                 {**value, "precision": True}, {**value, "precision": 9},
                 {**value, "metricName": " "},
-                {"runChart": {"preset": []}}, {"runChart": {"preset": "unknown"}},
-                {"runChart": {"preset": "comparison", "groupBy": "solver"}},
-                {"runChart": {"preset": "comparison", "objective": "other-score"}}):
+                {**value, "runChart": {"preset": []}}, {**value, "runChart": {"preset": "unknown"}},
+                {**value, "runChart": {"preset": "comparison", "groupBy": "solver"}},
+                {**value, "runChart": {"preset": "comparison", "objective": "other-score"}}):
             with self.subTest(value=invalid):
                 path.write_text(json.dumps(invalid))
                 with self.assertRaises(author.CheckError):
                     author.validate(self.source)
+
+    def test_ecdsa_explicitly_selects_its_existing_chart(self):
+        self.assertEqual(
+            author.validate_presentation(ROOT / "problems/ecdsa.fail"),
+            {"renderer": "ecdsa"})
 
     def test_constraints_distinguish_legacy_metadata_from_explicit_empty_rules(self):
         path = self.source / "content/problem/constraints.json"

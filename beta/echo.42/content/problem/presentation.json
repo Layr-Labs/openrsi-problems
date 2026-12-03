@@ -1,4 +1,5 @@
 {
+  "renderer": "run-chart",
   "runChart": {
     "preset": "comparison",
     "groupBy": "model"

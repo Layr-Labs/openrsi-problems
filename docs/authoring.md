@@ -158,6 +158,7 @@ For Echo 42:
 
 ```json
 {
+  "renderer": "run-chart",
   "runChart": { "preset": "comparison", "groupBy": "model" },
   "metricName": "Correctness score",
   "precision": 2
@@ -175,8 +176,11 @@ The authoring CLI validates this file. Repository sync includes it as
 `sources[].presentation` in the public problem catalog, which the OpenRSI
 preview reads to select and format the shared chart. For local editing, set
 `OPENRSI_PROBLEMS_DIR` to this checkout; the preview rereads these files on refresh.
-No problem-specific UI branch is needed. Missing presentation leaves the history
-visible without inventing a chart. ECDSA retains its existing custom chart.
+Missing presentation leaves the history visible without inventing a chart.
+ECDSA explicitly selects its existing chart with `{"renderer":"ecdsa"}` in
+`problems/ecdsa.fail/content/problem/presentation.json`. That renderer uses
+ECDSA's research-progress data and keeps its existing formatting and interactions.
+New scalar problems use `run-chart`; they need no problem-specific UI branch.
 
 For a separately imported Yukon page, these fields map to
 `presentation.results`; a Pareto track additionally binds `runChart.objective`

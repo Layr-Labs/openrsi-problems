@@ -166,9 +166,12 @@ def validate_presentation(folder):
     if path.stat().st_size > 4096:
         raise CheckError("presentation.json exceeds 4096 bytes.")
     value = json_read(path)
-    if (not isinstance(value, dict) or "runChart" not in value
-            or set(value) - {"runChart", "metricName", "precision"}):
-        raise CheckError("presentation.json needs runChart and optional metricName/precision.")
+    if value == {"renderer": "ecdsa"}:
+        return value
+    if (not isinstance(value, dict) or value.get("renderer") != "run-chart"
+            or "runChart" not in value
+            or set(value) - {"renderer", "runChart", "metricName", "precision"}):
+        raise CheckError("presentation.json needs renderer ecdsa, or run-chart with runChart settings.")
     chart = value["runChart"]
     if (not isinstance(chart, dict) or "preset" not in chart
             or set(chart) - {"preset", "groupBy", "format", "scale"}
