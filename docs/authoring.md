@@ -173,19 +173,17 @@ Scores, direction and units still come from the evaluator contract.
 
 The authoring CLI validates this file. Repository sync includes it as
 `sources[].presentation` in the public problem catalog, which the OpenRSI
-preview reads to select and format the shared chart. For local editing, set
-`OPENRSI_PROBLEMS_DIR` to this checkout; the preview rereads these files on refresh.
-Missing presentation leaves the history visible without inventing a chart.
+challenge page reads to format the shared chart. Both local and hosted pages
+read the same catalog. Missing metadata uses the common optimization chart with
+compact labels and a logarithmic score scale (linear for nonpositive scores).
 ECDSA selects `optimization` with a logarithmic score scale and compact numbers
 in `problems/ecdsa.fail/content/problem/presentation.json`. Its trusted research
 curve is normalized to score/cost checkpoints. It uses the same renderer as Echo;
 another optimization problem needs only the same input shape and preset.
 Problem names never select chart code.
 
-For a separately imported Yukon page, these fields map to
-`presentation.results`; a Pareto track additionally binds `runChart.objective`
-to its imported score objective. That page-import step remains separate from the
-OpenRSI catalog preview. Presentation changes never change scoring semantics.
+Separately imported Yukon pages retain their existing page configuration.
+This metadata does not add new Yukon authoring controls or change scoring.
 
 ## 2. Validate and test locally
 
