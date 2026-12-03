@@ -150,6 +150,42 @@ Increment the constraint version when changing its rule or exceptions, and use a
 new problem release when publishing changed content. Existing signed releases
 and their enforcement bindings are not changed by editing source.
 
+### Results display
+
+State the intended chart briefly alongside the score in the problem statement:
+
+- **Optimization progress:** best verified score versus cumulative model cost
+  within a run. Requires trusted graded checkpoints.
+- **Result comparison:** official result versus total model cost, one point
+  per run. Suitable for final-only tasks such as Echo 42.
+
+Group both by model. Preserve existing problem-specific charts, such as ECDSA
+Fail's model curves and budget selector, unless the author requests a replacement.
+Percentage is a score display format, not another chart type or a scoring change.
+Do not invent progress from a final score or infer model identity from run titles.
+
+When importing into Yukon, carry the choice into its existing editable
+`presentation.results.runChart` field. For the Echo 42 track:
+
+```json
+{
+  "preset": "comparison",
+  "objective": "echoCorrect",
+  "groupBy": "model"
+}
+```
+
+The objective must name that track's imported benchmark objective; scalar tracks
+omit it. `format: "fraction-percent"` optionally displays raw fractions as
+percentages. Missing checkpoints fall back to result comparison. Missing model
+attribution is “Model not recorded”; an explicitly empty trusted usage record is
+“No model calls.” Multi-model runs form one model-set group.
+
+This is presentation metadata in the Yukon page, not an evaluator or runtime
+requirement. It does not change the score, direction, eligibility or budget.
+The source statement records the author's intent; the import maps it into that
+existing page configuration. No additional problem JSON file is required.
+
 ## 2. Validate and test locally
 
 ```sh
