@@ -89,6 +89,7 @@ The folder contains:
 
 - `definition.json`: problem identity and the evaluator's build/score commands.
 - `content/problem/description.md`: task statement visible during execution.
+- `content/problem/presentation.json`: optional chart preset and display labels.
 - `content/problem/authoring.md`: guidance for harness authors.
 - `content/problem/constraints.json`: versioned public rules and exceptions.
   New problems should include this file even when its constraint list is empty.
@@ -152,39 +153,35 @@ and their enforcement bindings are not changed by editing source.
 
 ### Results display
 
-State the intended chart briefly alongside the score in the problem statement:
-
-- **Optimization progress:** best verified score versus cumulative model cost
-  within a run. Requires trusted graded checkpoints.
-- **Result comparison:** official result versus total model cost, one point
-  per run. Suitable for final-only tasks such as Echo 42.
-
-Group both by model. Preserve existing problem-specific charts, such as ECDSA
-Fail's model curves and budget selector, unless the author requests a replacement.
-Percentage is a score display format, not another chart type or a scoring change.
-Do not invent progress from a final score or infer model identity from run titles.
-
-When importing into Yukon, carry the choice into its existing editable
-`presentation.results.runChart` field. For the Echo 42 track:
+Declare the chart in `content/problem/presentation.json`, alongside the statement.
+For Echo 42:
 
 ```json
 {
-  "preset": "comparison",
-  "objective": "echoCorrect",
-  "groupBy": "model"
+  "runChart": { "preset": "comparison", "groupBy": "model" },
+  "metricName": "Correctness score",
+  "precision": 2
 }
 ```
 
-The objective must name that track's imported benchmark objective; scalar tracks
-omit it. `format: "fraction-percent"` optionally displays raw fractions as
-percentages. Missing checkpoints fall back to result comparison. Missing model
-attribution is “Model not recorded”; an explicitly empty trusted usage record is
-“No model calls.” Multi-model runs form one model-set group.
+`comparison` plots one official result per run against total model cost.
+`optimization` plots verified checkpoints against cumulative model cost; without
+checkpoints the chart explicitly falls back to comparison. Both group by model.
+Optional `runChart.format` is `number` or `fraction-percent`; `runChart.scale` is
+`linear` or `log`. `metricName` and `precision` (0–8) change labels and formatting.
+Scores, direction and units still come from the evaluator contract.
 
-This is presentation metadata in the Yukon page, not an evaluator or runtime
-requirement. It does not change the score, direction, eligibility or budget.
-The source statement records the author's intent; the import maps it into that
-existing page configuration. No additional problem JSON file is required.
+The authoring CLI validates this file. Repository sync includes it as
+`sources[].presentation` in the public problem catalog, which the OpenRSI
+preview reads to select and format the shared chart. For local editing, set
+`OPENRSI_PROBLEMS_DIR` to this checkout; the preview rereads these files on refresh.
+No problem-specific UI branch is needed. Missing presentation leaves the history
+visible without inventing a chart. ECDSA retains its existing custom chart.
+
+For a separately imported Yukon page, these fields map to
+`presentation.results`; a Pareto track additionally binds `runChart.objective`
+to its imported score objective. That page-import step remains separate from the
+OpenRSI catalog preview. Presentation changes never change scoring semantics.
 
 ## 2. Validate and test locally
 
