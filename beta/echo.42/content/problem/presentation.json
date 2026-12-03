@@ -1,6 +1,6 @@
 {
   "runChart": {
-    "preset": "comparison",
+    "preset": "optimization",
     "groupBy": "model"
   },
   "metricName": "Correctness score",

@@ -172,7 +172,7 @@ def validate_presentation(folder):
     chart = value["runChart"]
     if (not isinstance(chart, dict) or "preset" not in chart
             or set(chart) - {"preset", "groupBy", "format", "scale"}
-            or chart["preset"] not in ("comparison", "optimization")
+            or chart["preset"] != "optimization"
             or chart.get("groupBy", "model") != "model"
             or chart.get("format", "number") not in ("number", "compact", "fraction-percent")
             or chart.get("scale", "linear") not in ("linear", "log")):

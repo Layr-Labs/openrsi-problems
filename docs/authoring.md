@@ -158,15 +158,15 @@ For Echo 42:
 
 ```json
 {
-  "runChart": { "preset": "comparison", "groupBy": "model" },
+  "runChart": { "preset": "optimization", "groupBy": "model" },
   "metricName": "Correctness score",
   "precision": 2
 }
 ```
 
-`comparison` plots one official result per run against total model cost.
-`optimization` plots verified checkpoints against cumulative model cost; without
-checkpoints the chart explicitly falls back to comparison. Both group by model.
+`optimization` plots best-so-far progress from verified checkpoints, grouped by
+model. A run with only a final result appears as one observed point at its total
+model cost. No earlier progress is inferred.
 Optional `runChart.format` is `number`, `compact` or `fraction-percent`; `runChart.scale` is
 `linear` or `log`. `metricName` and `precision` (0–8) change labels and formatting.
 Scores, direction and units still come from the evaluator contract.

@@ -38,7 +38,7 @@ class AuthoringTests(unittest.TestCase):
         path = self.source / "content/problem/presentation.json"
         self.assertIsNone(author.validate_presentation(self.source))
         before = author.digest(author.validate(self.source)[2])
-        value = {"runChart": {"preset": "comparison", "groupBy": "model"},
+        value = {"runChart": {"preset": "optimization", "groupBy": "model"},
                  "metricName": "Correctness", "precision": 0}
         path.write_text(json.dumps(value))
         self.assertEqual(author.validate_presentation(self.source), value)
@@ -50,18 +50,19 @@ class AuthoringTests(unittest.TestCase):
                 {**value, "precision": True}, {**value, "precision": 9},
                 {**value, "metricName": " "},
                 {**value, "runChart": {"preset": []}}, {**value, "runChart": {"preset": "unknown"}},
-                {**value, "runChart": {"preset": "comparison", "groupBy": "solver"}},
-                {**value, "runChart": {"preset": "comparison", "objective": "other-score"}}):
+                {**value, "runChart": {"preset": "comparison"}},
+                {**value, "runChart": {"preset": "optimization", "groupBy": "solver"}},
+                {**value, "runChart": {"preset": "optimization", "objective": "other-score"}}):
             with self.subTest(value=invalid):
                 path.write_text(json.dumps(invalid))
                 with self.assertRaises(author.CheckError):
                     author.validate(self.source)
 
-    def test_problems_select_generic_presets_without_named_renderers(self):
+    def test_problems_share_optimization_without_named_renderers(self):
         ecdsa = author.validate_presentation(ROOT / "problems/ecdsa.fail")
         echo = author.validate_presentation(ROOT / "beta/echo.42")
         self.assertEqual(ecdsa["runChart"]["preset"], "optimization")
-        self.assertEqual(echo["runChart"]["preset"], "comparison")
+        self.assertEqual(echo["runChart"]["preset"], "optimization")
         self.assertNotIn("renderer", ecdsa)
         self.assertNotIn("renderer", echo)
 
