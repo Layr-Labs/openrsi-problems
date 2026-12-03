@@ -38,7 +38,7 @@ class AuthoringTests(unittest.TestCase):
         path = self.source / "content/problem/presentation.json"
         self.assertIsNone(author.validate_presentation(self.source))
         before = author.digest(author.validate(self.source)[2])
-        value = {"renderer": "run-chart", "runChart": {"preset": "comparison", "groupBy": "model"},
+        value = {"runChart": {"preset": "comparison", "groupBy": "model"},
                  "metricName": "Correctness", "precision": 0}
         path.write_text(json.dumps(value))
         self.assertEqual(author.validate_presentation(self.source), value)
@@ -46,7 +46,6 @@ class AuthoringTests(unittest.TestCase):
         for invalid in (
                 [], {}, {**value, "direction": "minimize"},
                 {**value, "renderer": "unknown"}, {**value, "renderer": "ecdsa"},
-                {"runChart": {"preset": "comparison"}},
                 {"renderer": "ecdsa", "direction": "minimize"},
                 {**value, "precision": True}, {**value, "precision": 9},
                 {**value, "metricName": " "},
@@ -58,10 +57,13 @@ class AuthoringTests(unittest.TestCase):
                 with self.assertRaises(author.CheckError):
                     author.validate(self.source)
 
-    def test_ecdsa_explicitly_selects_its_existing_chart(self):
-        self.assertEqual(
-            author.validate_presentation(ROOT / "problems/ecdsa.fail"),
-            {"renderer": "ecdsa"})
+    def test_problems_select_generic_presets_without_named_renderers(self):
+        ecdsa = author.validate_presentation(ROOT / "problems/ecdsa.fail")
+        echo = author.validate_presentation(ROOT / "beta/echo.42")
+        self.assertEqual(ecdsa["runChart"]["preset"], "optimization")
+        self.assertEqual(echo["runChart"]["preset"], "comparison")
+        self.assertNotIn("renderer", ecdsa)
+        self.assertNotIn("renderer", echo)
 
     def test_constraints_distinguish_legacy_metadata_from_explicit_empty_rules(self):
         path = self.source / "content/problem/constraints.json"

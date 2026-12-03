@@ -158,7 +158,6 @@ For Echo 42:
 
 ```json
 {
-  "renderer": "run-chart",
   "runChart": { "preset": "comparison", "groupBy": "model" },
   "metricName": "Correctness score",
   "precision": 2
@@ -168,7 +167,7 @@ For Echo 42:
 `comparison` plots one official result per run against total model cost.
 `optimization` plots verified checkpoints against cumulative model cost; without
 checkpoints the chart explicitly falls back to comparison. Both group by model.
-Optional `runChart.format` is `number` or `fraction-percent`; `runChart.scale` is
+Optional `runChart.format` is `number`, `compact` or `fraction-percent`; `runChart.scale` is
 `linear` or `log`. `metricName` and `precision` (0–8) change labels and formatting.
 Scores, direction and units still come from the evaluator contract.
 
@@ -177,10 +176,11 @@ The authoring CLI validates this file. Repository sync includes it as
 preview reads to select and format the shared chart. For local editing, set
 `OPENRSI_PROBLEMS_DIR` to this checkout; the preview rereads these files on refresh.
 Missing presentation leaves the history visible without inventing a chart.
-ECDSA explicitly selects its existing chart with `{"renderer":"ecdsa"}` in
-`problems/ecdsa.fail/content/problem/presentation.json`. That renderer uses
-ECDSA's research-progress data and keeps its existing formatting and interactions.
-New scalar problems use `run-chart`; they need no problem-specific UI branch.
+ECDSA selects `optimization` with a logarithmic score scale and compact numbers
+in `problems/ecdsa.fail/content/problem/presentation.json`. Its trusted research
+curve is normalized to score/cost checkpoints. It uses the same renderer as Echo;
+another optimization problem needs only the same input shape and preset.
+Problem names never select chart code.
 
 For a separately imported Yukon page, these fields map to
 `presentation.results`; a Pareto track additionally binds `runChart.objective`

@@ -1,3 +1,10 @@
 {
-  "renderer": "ecdsa"
+  "runChart": {
+    "preset": "optimization",
+    "groupBy": "model",
+    "scale": "log",
+    "format": "compact"
+  },
+  "metricName": "Circuit score",
+  "precision": 2
 }
