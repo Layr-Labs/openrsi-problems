@@ -10,6 +10,10 @@ Use an empty list when the challenge adds
 none; do not inherit ECDSA Fail's general-purpose-harness requirement by copying
 its evaluator packaging. Enforcement may live separately in an internal repo.
 
+Declare the [results display](authoring.md#results-display) in
+`content/problem/presentation.json`. Repository sync carries it into the public
+catalog for the dashboard. Group charts by model; preserve an existing custom chart.
+
 Start with a challenge URL, source repository or statement in **Create problem →
 Import a problem**. Save the brief and copy its agent instructions. The project
 ID persists while the agent researches, builds and tests the same source folder.

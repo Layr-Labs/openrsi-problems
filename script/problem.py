@@ -159,9 +159,36 @@ def validate_constraints(folder):
     return constraints
 
 
+def validate_presentation(folder):
+    path = folder / "content/problem/presentation.json"
+    if not path.exists():
+        return None
+    if path.stat().st_size > 4096:
+        raise CheckError("presentation.json exceeds 4096 bytes.")
+    value = json_read(path)
+    if (not isinstance(value, dict) or "runChart" not in value
+            or set(value) - {"runChart", "metricName", "precision"}):
+        raise CheckError("presentation.json needs runChart and optional metricName/precision.")
+    chart = value["runChart"]
+    if (not isinstance(chart, dict) or "preset" not in chart
+            or set(chart) - {"preset", "groupBy", "format", "scale"}
+            or chart["preset"] != "optimization"
+            or chart.get("groupBy", "model") != "model"
+            or chart.get("format", "number") not in ("number", "compact", "fraction-percent")
+            or chart.get("scale", "linear") not in ("linear", "log")):
+        raise CheckError("Invalid presentation.json runChart.")
+    if "metricName" in value and (not isinstance(value["metricName"], str)
+            or not value["metricName"].strip() or len(value["metricName"]) > 120):
+        raise CheckError("presentation.json metricName must be a nonempty label of at most 120 characters.")
+    if "precision" in value and (type(value["precision"]) is not int or not 0 <= value["precision"] <= 8):
+        raise CheckError("presentation.json precision must be an integer from 0 to 8.")
+    return value
+
+
 def validate(folder):
     files = source_files(folder)
     validate_constraints(folder)
+    validate_presentation(folder)
     definition, checks = json_read(folder / "definition.json"), json_read(folder / "checks.json")
     if not isinstance(definition, dict) or set(definition) != {"id", "release", "title", "description", "evaluator"}:
         raise CheckError("definition.json must contain id, release, title, description and evaluator.")

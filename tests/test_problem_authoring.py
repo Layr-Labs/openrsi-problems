@@ -34,6 +34,38 @@ class AuthoringTests(unittest.TestCase):
         (self.source / "tests/valid/chain.json").write_text("[1,2,4,8,12,14,15]")
         self.assertNotEqual(before, author.digest(author.validate(self.source)[2]))
 
+    def test_presentation_is_optional_hashed_and_cannot_override_scoring(self):
+        path = self.source / "content/problem/presentation.json"
+        self.assertIsNone(author.validate_presentation(self.source))
+        before = author.digest(author.validate(self.source)[2])
+        value = {"runChart": {"preset": "optimization", "groupBy": "model"},
+                 "metricName": "Correctness", "precision": 0}
+        path.write_text(json.dumps(value))
+        self.assertEqual(author.validate_presentation(self.source), value)
+        self.assertNotEqual(before, author.digest(author.validate(self.source)[2]))
+        for invalid in (
+                [], {}, {**value, "direction": "minimize"},
+                {**value, "renderer": "unknown"}, {**value, "renderer": "ecdsa"},
+                {"renderer": "ecdsa", "direction": "minimize"},
+                {**value, "precision": True}, {**value, "precision": 9},
+                {**value, "metricName": " "},
+                {**value, "runChart": {"preset": []}}, {**value, "runChart": {"preset": "unknown"}},
+                {**value, "runChart": {"preset": "comparison"}},
+                {**value, "runChart": {"preset": "optimization", "groupBy": "solver"}},
+                {**value, "runChart": {"preset": "optimization", "objective": "other-score"}}):
+            with self.subTest(value=invalid):
+                path.write_text(json.dumps(invalid))
+                with self.assertRaises(author.CheckError):
+                    author.validate(self.source)
+
+    def test_problems_share_optimization_without_named_renderers(self):
+        ecdsa = author.validate_presentation(ROOT / "problems/ecdsa.fail")
+        echo = author.validate_presentation(ROOT / "beta/echo.42")
+        self.assertEqual(ecdsa["runChart"]["preset"], "optimization")
+        self.assertEqual(echo["runChart"]["preset"], "optimization")
+        self.assertNotIn("renderer", ecdsa)
+        self.assertNotIn("renderer", echo)
+
     def test_constraints_distinguish_legacy_metadata_from_explicit_empty_rules(self):
         path = self.source / "content/problem/constraints.json"
         self.assertEqual(author.validate_constraints(self.source), [])

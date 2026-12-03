@@ -89,6 +89,7 @@ The folder contains:
 
 - `definition.json`: problem identity and the evaluator's build/score commands.
 - `content/problem/description.md`: task statement visible during execution.
+- `content/problem/presentation.json`: optional chart preset and display labels.
 - `content/problem/authoring.md`: guidance for harness authors.
 - `content/problem/constraints.json`: versioned public rules and exceptions.
   New problems should include this file even when its constraint list is empty.
@@ -149,6 +150,40 @@ does not establish compliance with harness constraints.
 Increment the constraint version when changing its rule or exceptions, and use a
 new problem release when publishing changed content. Existing signed releases
 and their enforcement bindings are not changed by editing source.
+
+### Results display
+
+Declare the chart in `content/problem/presentation.json`, alongside the statement.
+For Echo 42:
+
+```json
+{
+  "runChart": { "preset": "optimization", "groupBy": "model" },
+  "metricName": "Correctness score",
+  "precision": 2
+}
+```
+
+`optimization` plots best-so-far progress from verified checkpoints, grouped by
+model. A run with only a final result appears as one observed point at its total
+model cost. No earlier progress is inferred.
+Optional `runChart.format` is `number`, `compact` or `fraction-percent`; `runChart.scale` is
+`linear` or `log`. `metricName` and `precision` (0–8) change labels and formatting.
+Scores, direction and units still come from the evaluator contract.
+
+The authoring CLI validates this file. Repository sync includes it as
+`sources[].presentation` in the public problem catalog, which the OpenRSI
+challenge page reads to format the shared chart. Both local and hosted pages
+read the same catalog. Missing metadata uses the common optimization chart with
+compact labels and a logarithmic score scale (linear for nonpositive scores).
+ECDSA selects `optimization` with a logarithmic score scale and compact numbers
+in `problems/ecdsa.fail/content/problem/presentation.json`. Its trusted research
+curve is normalized to score/cost checkpoints. It uses the same renderer as Echo;
+another optimization problem needs only the same input shape and preset.
+Problem names never select chart code.
+
+Separately imported Yukon pages retain their existing page configuration.
+This metadata does not add new Yukon authoring controls or change scoring.
 
 ## 2. Validate and test locally
 

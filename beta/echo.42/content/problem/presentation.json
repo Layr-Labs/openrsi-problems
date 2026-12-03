@@ -1,0 +1,8 @@
+{
+  "runChart": {
+    "preset": "optimization",
+    "groupBy": "model"
+  },
+  "metricName": "Correctness score",
+  "precision": 2
+}
