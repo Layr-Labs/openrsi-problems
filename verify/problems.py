@@ -29,6 +29,8 @@ ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
 # Prevent clean-tree checks from running a host fsmonitor daemon.
 GIT_SAFE = ["git", "-c", "core.fsmonitor=false"]
+CONSENSUS_SKIP_TEST = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
+CONSENSUS_SKIP_REASON = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
 
 
 class VerificationError(ValueError):
@@ -38,6 +40,21 @@ class VerificationError(ValueError):
 def require(condition, message):
     if not condition:
         raise VerificationError(message)
+
+
+def parse_suite_log(log, upstream_present):
+    summary = re.search(r"(?:^|\n)Ran (\d+) tests? in \d+(?:\.\d+)?s\n+OK(?: \(skipped=(\d+)\))?\n*\Z", log, re.ASCII)
+    skipped = re.findall(r"^(\w+) \(([^)\n]+)\) \.\.\. skipped (.+)$", log, re.M | re.ASCII)
+    require(summary and int(summary[1]) > 0 and int(summary[2] or 0) == len(skipped),
+            "Expected unittest success with all skips identified.")
+    skips = {}
+    for method, identity, explanation in skipped:
+        identity = identity if identity.endswith("." + method) else identity + "." + method
+        require(identity == CONSENSUS_SKIP_TEST and explanation == repr(CONSENSUS_SKIP_REASON)
+                and not upstream_present, f"Unexpected skipped test: {identity}: {explanation}")
+        require(identity not in skips, f"Duplicate skipped test: {identity}")
+        skips[identity] = CONSENSUS_SKIP_REASON
+    return int(summary[1]), skips
 
 
 def native_architecture():
@@ -204,23 +221,12 @@ class Verification:
         return report
 
     def suite(self, protected):
-        log = self.must_run("make-check", ["make", "check", "TEST_ARGS=-v"],
-                            env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
-        count = re.search(r"Ran (\d+) tests? in [\d.]+s", log)
-        success = re.search(r"^OK(?: \(skipped=(\d+)\))?$", log, re.M)
-        skipped = re.findall(r"^(\w+) \(([^)]+)\) \.\.\. skipped (.+)$", log, re.M)
-        require(count and success and int(success[1] or 0) == len(skipped),
-                "Expected unittest success with all skips identified.")
-        optional = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
-        reason = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
-        for method, identity, explanation in skipped:
-            identity = identity if identity.endswith("." + method) else identity + "." + method
-            require(identity == optional and explanation == repr(reason)
-                    and not (ROOT / "beta/consensus-fast-full/content/problem/resources/upstream").is_dir(),
-                    f"Unexpected skipped test: {identity}: {explanation}")
-            self.evidence["skips"][identity] = reason
-        self.evidence["counts"]["unit_tests"] = int(count[1])
-        self.evidence["counts"]["unit_tests_skipped"] = len(skipped)
+        log = self.must_run("make-check", ["make", "--no-print-directory", "check", "TEST_ARGS=-v"],
+                            env={"OPENRSI_STAGE_TEST_DELIVERY": protected, "PYTHONUNBUFFERED": "1"})
+        unit_tests, skips = parse_suite_log(
+            log, upstream_present=(ROOT / "beta/consensus-fast-full/content/problem/resources/upstream").is_dir())
+        self.evidence["skips"].update(skips)
+        self.evidence["counts"].update(unit_tests=unit_tests, unit_tests_skipped=len(skips))
 
     def sign_and_read(self, scratch, echo_delivery):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
@@ -296,8 +302,25 @@ class Verification:
         self.proof(name, error == f"HEAD changed during verification (end) from {probe.start_head} to {head}.",
                    "Verification rejected the clean checkout and named both commits.")
 
+    def prove_duplicate_authorized_skip(self):
+        name = "duplicate-authorized-skip"
+        test_class, method = CONSENSUS_SKIP_TEST.rsplit(".", 1)
+        log = (
+            f"{method} ({CONSENSUS_SKIP_TEST}) ... skipped {CONSENSUS_SKIP_REASON!r}\n"
+            f"{method} ({test_class}) ... skipped {CONSENSUS_SKIP_REASON!r}\n"
+            "\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n"
+        )
+        error = ""
+        try:
+            parse_suite_log(log, upstream_present=False)
+        except VerificationError as failure:
+            error = str(failure)
+        self.proof(name, error == f"Duplicate skipped test: {CONSENSUS_SKIP_TEST}",
+                   "Verification rejected the repeated Consensus skip and named the test.")
+
     def prove(self, scratch, arch, catalog):
         self.prove_head_drift(scratch)
+        self.prove_duplicate_authorized_skip()
         self.prove_corrupt_gzip_manifest(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
