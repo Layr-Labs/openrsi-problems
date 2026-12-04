@@ -1,13 +1,10 @@
 """Local source execution. No publication archive or signed VM package is required."""
-import os
 import time
 
 
 def progress(author, output, phase, detail=""):
     value = {"phase": phase, "detail": detail, "updated_at": time.time()}
-    temporary = output / "progress.tmp"
-    author.write_json(temporary, value)
-    os.replace(temporary, output / "progress.json")
+    author.write_json(output / "progress.json", value)
     print(phase + (": " + detail if detail else ""), flush=True)
 
 
