@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Publish Enchantment-compatible releases from operator-reviewed inputs."""
 import argparse
-import fcntl
-import hashlib
 import json
 from pathlib import Path
 import stat
@@ -44,9 +42,18 @@ def main():
     for arg in ('key', 'store', 'delivery', 'problem'):
         prepared.add_argument('--' + arg, required=True, type=Path)
     check = sub.add_parser('verify')
-    check.add_argument('--store', required=True, type=Path)
-    check.add_argument('--source', required=True, type=Path)
+    retired = sub.add_parser('retire', help='Take a release out of the catalog. Its record stays in history.json.')
+    for command in (check, retired):
+        command.add_argument('--store', required=True, type=Path)
+        command.add_argument('--source', required=True, type=Path)
+    retired.add_argument('--id', required=True)
+    retired.add_argument('--release', required=True)
     args = parser.parse_args()
+    if args.command == 'retire':
+        from release_history import retire
+        public = strict_json(args.source.read_bytes())['public_key']
+        print(json.dumps(retire(args.store, public, args.id, args.release)))
+        return
     if args.command == 'release-prepared':
         import problem as author
         from problem_delivery import publish
@@ -92,29 +99,22 @@ def main():
         mode = path.lstat().st_mode
         if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             raise ValueError('Publisher content must contain only regular files and directories.')
-    args.store.mkdir(parents=True, exist_ok=True)
-    with (args.store / '.publish.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        catalog = args.store / 'catalog.json'
-        if catalog.exists():
-            current = strict_json(catalog.read_bytes())
-            if len(current['packages']) >= 100 or len(catalog.read_bytes()) > 4 * 1024**2 - 128 * 1024:
-                raise ValueError('App v1 catalog limit reached; retain archives and retire old catalog entries explicitly.')
-            for item in current['packages']: verify(item, public)
-        with tempfile.TemporaryDirectory() as tmp:
-            content = Path(tmp) / 'content'
-            shutil.copytree(args.content, content, symlinks=True)
-            problem = content / 'problem'
-            if problem.is_symlink() or not problem.is_dir(): raise ValueError('Missing regular problem directory.')
-            provenance = problem / 'source-revisions.json'
-            if provenance.exists() or provenance.is_symlink(): raise ValueError('Source revision file is publisher-owned.')
-            provenance.write_bytes(canonical(record) + b'\n')
-            subprocess.run([*publisher, 'release', '--key', str(args.key), '--definition', str(args.definition),
-                            '--content', str(content), '--store', str(args.store), '--image', args.image], check=True)
-        envelope = strict_json(catalog.read_bytes())['packages'][-1]
-        import base64
-        manifest_hash = hashlib.sha256(base64.b64decode(envelope['document'])).hexdigest()
-        print(json.dumps({'problem_sha256': manifest_hash, 'publisher_public_key': public}))
+    with tempfile.TemporaryDirectory() as tmp:
+        content = Path(tmp) / 'content'
+        shutil.copytree(args.content, content, symlinks=True)
+        problem = content / 'problem'
+        if problem.is_symlink() or not problem.is_dir():
+            raise ValueError('Missing regular problem directory.')
+        provenance = problem / 'source-revisions.json'
+        if provenance.exists() or provenance.is_symlink():
+            raise ValueError('Source revision file is publisher-owned.')
+        provenance.write_bytes(canonical(record) + b'\n')
+        # The publisher holds the store lock itself. Holding it here as well would block that process forever.
+        released = subprocess.run([*publisher, 'release', '--key', str(args.key), '--definition', str(args.definition),
+                                   '--content', str(content), '--store', str(args.store), '--image', args.image],
+                                  check=True, stdout=subprocess.PIPE, text=True).stdout
+    sys.stdout.write(released)
+    print(json.dumps({'problem_sha256': json.loads(released)['problem_sha256'], 'publisher_public_key': public}))
 
 
 if __name__ == '__main__':

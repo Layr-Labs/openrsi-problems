@@ -412,7 +412,6 @@ def _checked_catalog(store, manifest, public, author, api):
 
 def publish(directory, folder, key_path, store, author):
     """Operator action: sign verified bytes without Docker, builds, or repackaging."""
-    import fcntl
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     manifest, report = verified_delivery(directory, folder, author)
@@ -425,22 +424,22 @@ def publish(directory, folder, key_path, store, author):
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
     raw = canonical(manifest)
     api = package_api()
+    import release_history  # Beside problem_package, which package_api() made importable.
     envelope = {"document": base64.b64encode(raw).decode(), "signature": key.sign(api.DOMAIN + raw).hex()}
     api.verify(envelope, public)
     if store.resolve() == directory.resolve() or store.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Keep the publication store separate from delivery and source.")
     store.mkdir(parents=True, exist_ok=True)
-    lock_path = store / ".publish.lock"
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        _checked_catalog(store, manifest, public, author, api)
+    with release_history.locked(store):
+        catalog = _checked_catalog(store, manifest, public, author, api)
+        release_history.claimed(store, public, catalog["packages"], envelope)
     with tempfile.TemporaryDirectory(dir=store) as temporary:
         stage = Path(temporary)
         shutil.copyfile(directory / "package.tar", stage / "package.tar")
         api.extract(stage / "package.tar", stage / "check", manifest)
-        with lock_path.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with release_history.locked(store):
             catalog = _checked_catalog(store, manifest, public, author, api)
+            published = release_history.claimed(store, public, catalog["packages"], envelope)
             target = store / (manifest["archive"]["sha256"] + ".tar")
             if target.exists():
                 if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
@@ -450,6 +449,7 @@ def publish(directory, folder, key_path, store, author):
             catalog["packages"].append(envelope)
             if len(canonical(catalog)) > 4 * 1024**2:
                 raise ValueError("Catalog exceeds the v1 size limit.")
+            release_history.save(store, published)  # First, so a release the catalog lists is always on record.
             author.write_json(store / "catalog.json", catalog)
     return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
             "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,

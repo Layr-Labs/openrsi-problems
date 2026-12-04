@@ -2,8 +2,13 @@
   "repository": "https://github.com/Layr-Labs/enchantment",
   "commit": "8bb96269867588b7ab7c4f7cccf0401b02a99f27",
   "files": {
-    "publisher/publish.py": "61e94d0a079dd76dc52e4694eca2a199dee7b892a7e7e4bee2a8e794f7b65a97",
+    "publisher/publish.py": "508adb2611ce230baa4de22c4b24333dac45d36862e4d6b8b2bdd7ffc5785a0b",
     "shared/openrsi_contract.py": "23f8d647e02f5f84ded744500bbf0e90e2cca754e37a61f5e6e8259c6a146fcd",
-    "shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2"
+    "shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2",
+    "shared/release_history.py": "9828a336475aa57e6634eba8f4f00a623de7c082c66d0ad3bf7998b40f483541"
+  },
+  "local_changes": {
+    "publisher/publish.py": "61e94d0a079dd76dc52e4694eca2a199dee7b892a7e7e4bee2a8e794f7b65a97",
+    "shared/release_history.py": null
   }
 }

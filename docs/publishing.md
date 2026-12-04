@@ -79,6 +79,19 @@ catalog. Its provenance contains full Git revisions only. Duplicate id/release
 pairs are rejected; change the release identifier for an update. Different bytes
 produce different archive and manifest hashes, which official challenges bind.
 
+The store keeps `history.json` beside `catalog.json`. It holds the signed row of
+every release the store has published, including retired ones. Both publishers
+save a release there before the catalog lists it, and both refuse an id/release
+pair that the history records with a different manifest. A retired release can
+therefore return only with the bytes it had. Keep `history.json` with the
+archives and back it up. Do not edit or delete it: a damaged file stops
+publication, and a deleted one forgets the retired releases. Like the catalog, it
+verifies only under the store's signing key.
+
+A store without `history.json` starts it from the live catalog rows on its next
+publication or retirement. A release that was removed from the catalog by hand
+before then is not on record.
+
 ## Static delivery and app handoff
 
 Serve only `source.json`, `catalog.json`, and `<64-hex-sha256>.tar` over HTTPS:
@@ -87,6 +100,7 @@ Serve only `source.json`, `catalog.json`, and `<64-hex-sha256>.tar` over HTTPS:
 - Archives: `Cache-Control: public, max-age=31536000, immutable` and range requests.
 - No directory listing, publisher keys, staging files or redirects.
 - Preserve old archives when updating the catalog; monitor available disk.
+- Do not serve `history.json` or `.publish.lock`. Only the publisher reads them.
 
 Give the app developer the trusted source configuration through the operator
 handoff. Enchantment verifies signatures and hashes before using downloaded
@@ -106,8 +120,26 @@ limits accommodate 20 problems but include historical releases. Retire old
 catalog entries deliberately if needed, retaining archives and approval records.
 Larger catalogs require a versioned app contract, not silently truncated lists.
 
+Retire a release with the publisher, not by editing `catalog.json`:
+
+```sh
+uv run --locked python script/publish-problem.py retire \
+  --store /PUBLIC --source /PUBLIC/source.json --id ecdsa.fail --release v3
+```
+
+`retire` takes the same store lock as the publishers, so it cannot lose a
+concurrent publication and a publisher cannot restore the retired row. It
+removes the row from `catalog.json` and keeps it in `history.json`. The archive
+stays in the store. The retired id/release pair can be published again only
+with the same manifest. Any other bytes need a new release identifier.
+
 The pinned publisher helpers in `tools/problem-publisher/` are pinned to the
 Enchantment revision and file hashes recorded in `UPSTREAM.json`. Changes to Enchantment itself belong in a separate PR.
+`publisher/publish.py` and `shared/release_history.py` hold the store lock and
+the release history, which Enchantment does not have yet. `local_changes` in
+`UPSTREAM.json` lists both with their hash in Enchantment at the pinned
+revision. Remove an entry once Enchantment has the change and the file matches
+it again.
 Proof submission and approval policy are documented in
 [verifier-dev](https://github.com/Layr-Labs/openrsi-space-verifier-dev/blob/main/docs/attested-local.md).
 This workflow targets dev; it does not modify production.

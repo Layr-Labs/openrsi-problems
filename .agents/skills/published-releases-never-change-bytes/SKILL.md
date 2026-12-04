@@ -9,7 +9,7 @@ Once the catalog publishes a release for a problem, that release must always poi
 
 If the bytes change, consumers can hold valid signed receipts for different packages under the same problem and release.
 
-The TLC model checker explores the order of publication and retirement in `PublishedReleasesNeverChangeBytes.tla`. The checker reads the duplicate checks and lock boundaries from the Python source.
+The TLC model checker explores the order of publication and retirement in `PublishedReleasesNeverChangeBytes.tla`. The checker reads the duplicate checks, the history check and the lock boundaries from the Python source.
 
 ## Run the checks
 
@@ -24,72 +24,90 @@ uv run --locked --python 3.12 python .agents/skills/published-releases-never-cha
 
 The real-code modes use the repo's locked dependencies and create a disposable Ed25519 key and a local store. They do not need Docker or a catalog server.
 
-On the current code, `--repro` and the default run exit `1` and report the known findings. `--prove` exits `0` when those findings match and every deliberate break is caught.
+On the current code, all four commands exit `0`.
 
-- Exit 0 means the selected check passed. For `--repro`, it means the real code kept the release bytes and printed `HOLDS`.
+- Exit 0 means the selected check passed. For `--repro`, it means the real code kept the release bytes and printed `HOLDS`. For `--prove`, it also means every deliberate break was caught.
 - Exit 1 means a rule broke: TLC found a trace, `--repro` printed `VIOLATED`, or `--prove` saw a result it did not expect.
 - Exit 2 means setup failed, `DRIFT`, `OUT OF SYNC`, or a `VACUOUS` pass.
-- Use `--only no-retirement` or another configuration name to run one case. Use `--out DIR` with a new scratch directory to retain TLC configurations and logs. `--out` cannot be combined with `--facts` or `--repro`, which do not run TLC.
+- Use `--out DIR` with a new scratch directory to retain TLC configurations and logs. `--out` cannot be combined with `--facts` or `--repro`, which do not run TLC.
 
 ## Code the checks cover
 
 | Source | Modeled step |
 | --- | --- |
-| [`problem_delivery.publish`](../../../script/problem_delivery.py#L413-L456) | Checks the catalog under the store lock and releases the lock to copy and unpack the package. It then locks again, checks the catalog again, appends a signed row and replaces the catalog. |
+| [`problem_delivery.publish`](../../../script/problem_delivery.py#L413-L456) | Checks the catalog and the history under the store lock and releases the lock to copy and unpack the package. It then locks again, checks both again, saves the history and replaces the catalog. |
 | [`problem_delivery._checked_catalog`](../../../script/problem_delivery.py#L401-L410) | Reads the live catalog and rejects the pair if a verified live row already has it. |
-| [Vendored `publish.main`](../../../tools/problem-publisher/publisher/publish.py#L135-L136) | Checks the verified live rows at lines 83–87 and appends and replaces at lines 135–136. A direct call takes no store lock. |
-| [`publish-problem.main`](../../../script/publish-problem.py#L96-L113) | Holds the same lock while the vendored subprocess reads and replaces the catalog. |
+| [Vendored `publish.main`](../../../tools/problem-publisher/publisher/publish.py#L85-L142) | Holds the store lock from the catalog read at line 86 through the history save and the catalog replacement at lines 141–142. |
+| [`release_history.locked`](../../../tools/problem-publisher/shared/release_history.py#L18-L23) | Takes the exclusive `.publish.lock` that both writers and retirement share. |
+| [`release_history.claimed`](../../../tools/problem-publisher/shared/release_history.py#L46-L63) | Verifies every row in `history.json`, adds the live rows, and rejects a pair that is on record with another manifest. |
+| [`release_history.retire`](../../../tools/problem-publisher/shared/release_history.py#L71-L86) | Under the lock, saves the history and replaces the catalog without the retired row. |
 | [`problem.write_json`](../../../script/problem.py#L54-L58) | Replaces the catalog with a prepared snapshot. |
-| [`problem_package.verify`](../../../tools/problem-publisher/shared/problem_package.py#L16) | Verifies the signed live rows that both duplicate checks compare. |
-| [Retirement policy](../../../docs/publishing.md#L105-L106) | The operator removes a live row and keeps the archive and approval records. The CLI has no retirement command. |
+| [`problem_package.verify`](../../../tools/problem-publisher/shared/problem_package.py#L16) | Verifies the signed rows that every check compares. |
+| [`publish-problem.main`](../../../script/publish-problem.py#L52-L56) | Runs `retire` and starts the vendored publisher at lines 113–115. It takes no lock, because the publisher it starts would wait for that lock forever. |
+| [Retirement policy](../../../docs/publishing.md#L118-L134) | The operator retires with the `retire` command, which keeps the archive and the history row. |
 
-`--facts` reads five Boolean facts. Both writers check only the live catalog for a duplicate `(id, release)`. The prepared writer and legacy wrapper each hold the exclusive `.publish.lock` from the catalog read through replacement. The direct legacy writer takes no lock. The checker also matches both atomic replacement paths.
+`--facts` reads six Boolean facts. Both writers reject a duplicate `(id, release)` in the live catalog. Both hold the exclusive `.publish.lock` from the catalog read through replacement, and so does retirement. The history check rejects a pair that was ever published with another manifest. The checker also matches the lock itself, the history save and the three atomic replacement paths.
 
-The prepared writer takes the lock twice. The first hold only fails fast before the package copy, and another writer can publish while the lock is free. `PreparedStoreLock` is TRUE because the second hold reads and checks the catalog again before it replaces it.
+The prepared writer takes the lock twice. The first hold only fails fast before the package copy, and another writer can publish while the lock is free. `PreparedStoreLock` is TRUE because the second hold reads and checks the catalog and the history again before it replaces the catalog.
 
-The checker reads each fact from the current code. A fact is TRUE only when the exact safe statements are present. `_checked_catalog` must match the copy in `check.py`, with or without its duplicate loop. Any other shape reads as FALSE or returns `OUT OF SYNC`.
+The checker reads each fact from the current code. A fact is TRUE only when the exact safe statements are present. `_checked_catalog` must match the copy in `check.py`, with or without its duplicate loop. The legacy writer's steps and the retirement steps must each appear once and in order, all inside the one lock or with no lock at all. Any other shape returns `OUT OF SYNC`. `LegacyLiveGuard` is always TRUE, because a legacy writer without its live check is `OUT OF SYNC`.
 
 `check.py` also pins the SHA-256 of every file in the table. `shasum -a 256 FILE` prints the same value. A changed file returns `DRIFT` and prints its new hash. Read the change, then update the pin or pass `--allow-drift` for that run. `--allow-drift` skips only the pin comparison. The pins hold file contents rather than a commit, so a squash merge or an unrelated commit does not move them.
 
-## What the model checks and finds
+## What the model checks
 
-One store, one target identity, two distinct candidate digests, and one in-flight publish per writer. Either writer can retry. One unrelated live row lets TLC check retirement during a write for another identity. There is no bound on the number of times a state can recur.
+One store, one target identity, two distinct candidate digests, and one in-flight publish per writer. Either writer can retry. One unrelated live row lets TLC check retirement during a write for another identity. Retirement can remove any live row at any time the lock allows. There is no bound on the number of times a state can recur.
 
-The model treats a successful catalog replacement as the publication point. It records every issued mapping at that point because a consumer can keep a signed receipt. Retirement removes a row from the current snapshot and leaves that history intact. The model assumes a valid signing key and package, collision-free digests, and atomic file replacement. It omits filesystem and crash failures, staging-file collisions, catalog size limits, and retirement based on an already stale operator snapshot.
+The model treats a successful catalog replacement as the publication point. It records every issued mapping at that point because a consumer can keep a signed receipt. Retirement removes a row from the current snapshot and leaves that history intact. A digest stands for one signed manifest. The code compares whole manifests, which is at least as strict.
 
-| Configuration | Environment | Does the release keep its bytes? | Generated / distinct, depth |
-| --- | --- | --- | --- |
-| `retire-republish` | Both CLI writers share the lock. The operator can retire the target row. | Breaks in a 6-state trace | 46 / 36, 6 |
-| `no-retirement` | Both CLI writers share the lock. All live rows stay in the catalog. | Holds | 21 / 11, 4 |
-| `fix` | Both writers consult durable digest history and the operator holds the same lock during retirement. | Holds | 270 / 114, 9 |
-| `unlocked-writers` | The legacy writer runs directly. Live rows stay in the catalog. | Breaks in a 5-state trace | 35 / 27, 5 |
-| `unlocked-retirement` | Both CLI writers share the lock. The operator can retire the unrelated row without it. | Holds for the target pair | 74 / 32, 5 |
+The model assumes a valid signing key and package, collision-free digests, atomic file replacement, and that `history.json` holds every release the store has published. It omits filesystem and crash failures, staging-file collisions, catalog and history size limits, and a store that someone edits without the publisher. A release that was removed by hand before the store had a history is therefore outside the model. So is a deleted `history.json`, which the next publication starts again from the live rows.
 
-The unrelated release stays retired in `fix` with the same counts. It reappears in `unlocked-retirement` in a 4-state trace after 22 generated and 20 distinct states. `--prove` runs `no-retirement` once for each deliberate break, and the release changes bytes in a 5-state trace both times. Without the duplicate check, TLC generates 17 states and finds 14 distinct. Without the second catalog check, it generates 35 and finds 27. TLC stops at the first break, so a broken run's depth equals its trace length. The `no-retirement` witnesses each take 4 states. The `fix` witnesses take 2 to 6 states. These counts come from TLC 1.7.4 with one worker on the pinned files. The default run and `--prove` each take about 11 seconds.
+| Run | Does the release keep its bytes? | Does the unrelated release stay retired? |
+| --- | --- | --- |
+| Current code | Holds: 270 generated, 114 distinct, depth 9 | Holds: 270 / 114, depth 9 |
+| Without the history check | Breaks in a 6-state trace: 77 / 51 | Holds: 413 / 200, depth 12 |
+| Prepared writer reuses its first read | Breaks in a 5-state trace: 66 / 50 | Breaks in a 4-state trace: 35 / 29 |
+| Legacy writer without the lock | Breaks in a 5-state trace: 66 / 50 | Breaks in a 4-state trace: 37 / 31 |
+| Retirement without the lock | Holds: 500 / 198, depth 9 | Breaks in a 4-state trace: 23 / 21 |
+| Without the live duplicate check | Holds: 284 / 122, depth 9 | Holds: 284 / 122, depth 9 |
 
-In `fix`, the retired pair can return with the same digest. A different digest is rejected. The same lock must cover the history check, the publication, and retirement. This configuration models the proposed fix.
+The default run checks only the first row. `--prove` runs all six. TLC stops at the first break, so a broken run's depth equals its trace length. These counts come from TLC 1.7.4 with one worker on the pinned files. The default run takes about 5 seconds and `--prove` about 12.
 
-The passing `no-retirement` run must reach a live conflict rejected by each writer. The passing `fix` run must also reach retirement of either row, a history conflict rejected by each writer, and same-digest republication. Each witness is an intentionally false invariant in a separate TLC run. A witness that TLC cannot reach produces `VACUOUS`.
+The passing run of the current code must reach seven witnesses: a live conflict rejected by each writer, a history conflict rejected by each writer, retirement of the target row, retirement of the unrelated row, and republication of a retired release with the same digest. Each witness is an intentionally false invariant in a separate TLC run and takes 2 to 6 states. A witness that TLC cannot reach produces `VACUOUS`.
 
-## How a release can change bytes
+The last row is not a break. The history holds every live row, so the history check also rejects other bytes for a live release. The live check stays as a second guard with a clearer message.
 
-Read the `State N:` lines that a failing run prints, or the `.out` logs that `--out DIR` retains. Follow the shortest trace through the source before calling a rule break a code finding.
+## How a release could change bytes
+
+Read the `State N:` lines that a failing run prints, or the `.out` logs that `--out DIR` retains. Follow the shortest trace through the source before calling a rule break a code finding. Without the history check, the trace is:
 
 1. A publisher reads the live catalog and sees no matching pair.
 2. The publisher appends the row for digest A and replaces the live catalog.
-3. The operator removes A's row. The archive and signed receipt for A still exist.
+3. The operator retires A's row. The archive and signed receipt for A still exist.
 4. A publisher reads the live catalog and sees no matching pair.
 5. The publisher appends the row for digest B and replaces the catalog. The two receipts now bind one pair to different bytes.
 
-`--repro` checks this sequence with the real prepared publisher. It starts B first and publishes A while B copies its package between the two lock holds. B's second check must reject it with the live duplicate error. After retirement the publisher accepts B, and the replay prints `VIOLATED` and exits `1`. The replay prints `HOLDS` only when B fails with that same duplicate error, the catalog stays empty, and the store holds only A's archive. Any other rejection is a `FAIL`. It verifies the old signed envelope, the new live envelope, and both exact stored archives. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, duplicate detection, and catalog replacement use the real code.
+`--repro` runs this sequence with the real prepared publisher and the real `retire`:
 
-With a direct legacy call, both writers can pass the live check before either replaces the catalog. The second replacement can publish a different digest even without retirement. With an unlocked retirement, a writer can read the unrelated row before the operator removes it. The writer's later catalog replacement restores that row while the target release keeps its bytes.
+1. It starts B and publishes A while B copies its package between the two lock holds. B's second check must reject it.
+2. It retires A. B must then fail with the history error, the catalog must stay as it was, and the store must hold no archive for B.
+3. It publishes A again, which must restore the row that was signed before.
+4. While that write holds the lock, it retires an unrelated release. The retirement must wait for the lock, and the release must stay retired afterwards.
+
+The replay prints `HOLDS` only when all four steps end that way. An accepted B prints `VIOLATED` and exits `1`, and so does an unrelated release that is live again. Any other outcome is a `FAIL`. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, both checks, the history and catalog replacement use the real code.
+
+The replay does not run the legacy writer. `tests/test_problem_publisher.py` runs it through the CLI: it retires a release, refuses other bytes, and checks that the publisher holds the lock itself.
+
+A writer that does not hold the lock from its read through its replacement can pass both checks before another writer replaces the catalog. Its own replacement then publishes a different digest even without retirement, and it restores any row that was retired since its read. With an unlocked retirement, a writer can read the unrelated row before the operator removes it. The writer's later catalog replacement restores that row while the target release keeps its bytes.
 
 ## Update the checks
 
-When a covered step changes, map it to the model before updating the pins. Run the baseline and `--prove` on the intended code shape. The proof command checks the real retirement sequence and every baseline configuration. It then makes two deliberate breaks, each in its own scratch copy:
+When a covered step changes, map it to the model before updating the pins. Run the baseline and `--prove` on the intended code shape. The proof command checks that the replay and the model hold on the current code. It then makes five deliberate edits, each in its own scratch copy, and each must turn exactly one fact FALSE:
 
-- It removes the duplicate loop from `_checked_catalog`, which must turn only `PreparedLiveGuard` FALSE.
-- It makes `publish` reuse the catalog it read before the package copy, which must turn only `PreparedStoreLock` FALSE.
-
-For each break, the seeded publisher must accept B while A is live, and the seeded `no-retirement` run must show that the release changes bytes.
+| Edit | Fact | Replay must end at | Rules TLC must break |
+| --- | --- | --- | --- |
+| Remove the history check from `claimed` | `RetainDigestHistory` | B accepted after retirement | The release keeps its bytes |
+| Make `publish` read the catalog and the history only before the package copy | `PreparedStoreLock` | B accepted while A is live | Both |
+| Remove the lock from the legacy `main` | `LegacyDirectStoreLock` | Not replayed | Both |
+| Remove the lock from `retire` | `RetirementUsesLock` | The unrelated release is live again | The unrelated release stays retired |
+| Remove the duplicate loop from `_checked_catalog` | `PreparedLiveGuard` | `HOLDS` | Neither |
