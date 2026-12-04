@@ -10,9 +10,7 @@ import threading
 import time
 import uuid
 
-from openrsi_stages import (
-    FAST_POLL_WINDOW, MAX_ENVELOPE_BYTES, MAX_POLL_DELAY, MIN_POLL_DELAY, file_stamp, wire_bytes,
-)
+from openrsi_stages import MAX_ENVELOPE_BYTES, PollBackoff, file_stamp, wire_bytes
 
 MIB = 1024**2
 
@@ -325,10 +323,9 @@ class Broker:
         response_path = self.channel / "response.json"
         last_request = None
         delay = 0
-        fast_until = 0
+        backoff = PollBackoff()
         while not self.stop_event.wait(delay):
-            if time.monotonic() >= fast_until:
-                delay = min(max(delay * 2, MIN_POLL_DELAY), MAX_POLL_DELAY)
+            delay = backoff.next_delay()
             try:
                 stamp = file_stamp(request_path.lstat())
                 if stamp == last_request:
@@ -358,12 +355,14 @@ class Broker:
                     self.failure = "Protected-stage response exceeds 16 MiB."
                     raw = wire_bytes({"sequence": sequence, "error": self.failure})
                 temporary = self.channel / (uuid.uuid4().hex + ".tmp")
-                temporary.write_bytes(raw)
-                temporary.chmod(0o644)
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                with os.fdopen(fd, "wb") as stream:
+                    os.fchmod(fd, 0o644)
+                    stream.write(raw)
                 temporary.replace(response_path)
-                if sequence == self.sequence:
+                if self.failure is None:
+                    backoff.reset()
                     delay = 0
-                    fast_until = time.monotonic() + FAST_POLL_WINDOW
             except OSError as error:
                 self.failure = str(error)
                 return

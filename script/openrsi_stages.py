@@ -11,6 +11,22 @@ MAX_POLL_DELAY = .02
 FAST_POLL_WINDOW = .0005
 
 
+class PollBackoff:
+    def __init__(self):
+        self.fast_until, self.delay = 0, MIN_POLL_DELAY
+
+    def reset(self, now=None):
+        self.fast_until = (time.monotonic() if now is None else now) + FAST_POLL_WINDOW
+        self.delay = MIN_POLL_DELAY
+
+    def next_delay(self, now=None):
+        if (time.monotonic() if now is None else now) < self.fast_until:
+            return 0
+        delay = self.delay
+        self.delay = min(delay * 2, MAX_POLL_DELAY)
+        return delay
+
+
 def file_stamp(info):
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
 
@@ -47,37 +63,30 @@ class Stages:
         temporary.write_bytes(raw)
         temporary.replace(self.root / "request.json")
         response_path = self.root / "response.json"
-        last_response = self._response_stamp
-        delay = MIN_POLL_DELAY
-        fast_until = time.monotonic() + FAST_POLL_WINDOW
+        backoff = PollBackoff()
+        backoff.reset()
         while time.monotonic() < self.deadline:
             try:
-                stamp = file_stamp(response_path.stat())
-                if stamp != last_response:
+                if file_stamp(response_path.stat()) != self._response_stamp:
                     with response_path.open("rb") as stream:
+                        stamp = file_stamp(os.fstat(stream.fileno()))
                         raw = stream.read(MAX_ENVELOPE_BYTES + 1)
                     if len(raw) > MAX_ENVELOPE_BYTES:
                         raise InfrastructureError("Stage response exceeds 16 MiB.")
                     response = json.loads(raw)
+                    self._response_stamp = stamp
                     if response.get("sequence") == self.sequence:
-                        self._response_stamp = stamp
                         if response.get("error"):
                             raise InfrastructureError(response["error"])
                         return response["result"]
-                    last_response = stamp
-            except FileNotFoundError:
-                last_response = None
-            except json.JSONDecodeError:
-                pass
+            except (FileNotFoundError, json.JSONDecodeError):
+                self._response_stamp = None
             now = time.monotonic()
             remaining = self.deadline - now
             if remaining <= 0:
                 break
-            if now < fast_until:
-                time.sleep(0)
-                continue
+            delay = backoff.next_delay(now)
             time.sleep(min(delay, remaining))
-            delay = min(delay * 2, MAX_POLL_DELAY)
         raise InfrastructureError("Protected-stage broker timed out.")
 
     def run(self, stage, inputs=None):
