@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -36,6 +37,7 @@ CONTEXT_FILES = {  # the retirement policy and the receipt verifier the model re
     "tools/problem-publisher/shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2",
 }
 TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+JAR_READ_LIMIT = 16 * 1024**2  # the pinned jar is 2.2 MB
 
 RULE = "PublishedReleaseKeepsItsBytes"
 RETIREMENT_RULE = "UnrelatedRetirementPersists"
@@ -346,7 +348,7 @@ def replay(scratch, seeded=None):
     print("  HOLDS: the retired release cannot come back with different bytes")
 
 
-def tools():
+def tools(work):
     java_home = os.environ.get("JAVA_HOME")
     java = Path(java_home).expanduser() / "bin/java" if java_home else None
     if java is None:
@@ -354,12 +356,19 @@ def tools():
         java = brew_java if brew_java.is_file() else shutil.which("java")
     if not java or not Path(java).is_file():
         raise RuntimeError("Set JAVA_HOME or put an existing JDK on PATH")
-    jar = Path(os.environ.get("TLA2TOOLS_JAR") or "~/.local/share/tlaplus/tla2tools-1.7.4.jar").expanduser().resolve()
-    with jar.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    jar = Path(os.environ.get("TLA2TOOLS_JAR") or "~/.local/share/tlaplus/tla2tools-1.7.4.jar").expanduser()
+    # O_NONBLOCK: opening a FIFO must fail the regular-file check below, not wait for a writer.
+    with os.fdopen(os.open(jar, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise RuntimeError(f"TLC jar is not a regular file: {jar}")
+        contents = stream.read(JAR_READ_LIMIT)  # a longer file cannot match the pinned digest
+    digest = hashlib.sha256(contents).hexdigest()
     if digest != TLA2TOOLS_SHA256:
         raise RuntimeError(f"TLC jar SHA-256 mismatch for {jar}: {digest}")
-    return Path(java).resolve(), jar
+    # Java runs the bytes that were hashed, from a private directory with no sibling jars.
+    verified_jar = work / "tla2tools.jar"
+    verified_jar.write_bytes(contents)
+    return Path(java).resolve(), verified_jar
 
 
 def run_tlc(work, toolchain, label, constants, rule):
@@ -369,7 +378,7 @@ def run_tlc(work, toolchain, label, constants, rule):
                               "    TypeOK", f"    {rule}", "CHECK_DEADLOCK FALSE", ""]))
     java, jar = toolchain
     result = subprocess.run(
-        [str(java), "-Xmx512m", "-XX:+UseParallelGC", "-cp", str(jar), "tlc2.TLC", "-workers", "1",
+        [str(java), "-Xmx512m", "-XX:+UseParallelGC", "-jar", str(jar), "-workers", "1",
          "-metadir", str(work / "meta" / label), "-config", cfg.name, SPEC.name],
         cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
     )
@@ -420,11 +429,11 @@ def run(args, facts, work):
         if args.repro:
             return int(broken is not None)
 
-    toolchain = tools()
+    toolchain = tools(work)
     out = work
     if args.out:
-        out = args.out.resolve()
-        out.mkdir()
+        args.out.mkdir()  # before resolve: mkdir refuses an existing path or a dangling symlink
+        out = args.out.resolve(strict=True)
         print(f"TLC configurations and logs: {out}")
     shutil.copyfile(SPEC, out / SPEC.name)
     outcomes = {
