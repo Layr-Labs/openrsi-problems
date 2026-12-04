@@ -3,7 +3,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS PreparedLiveGuard, LegacyLiveGuard, PreparedStoreLock,
           LegacyDirectStoreLock, LegacyWrapperStoreLock,
-          LegacyViaCLI, RetireTarget, RetireOther, RetirementUsesLock, Tombstones
+          LegacyViaCLI, RetireTarget, RetireOther, RetirementUsesLock, RetainDigestHistory
 
 VARIABLES live, issued, pending, otherRetired, last
 
@@ -51,7 +51,7 @@ Conflicts(rows, d) == \E old \in Digests \ {d} : <<Target, old>> \in rows
 CheckLiveCatalog(w, d) ==
     /\ CanCheck(w)
     /\ ~LiveRejects(w)
-    /\ ~(Tombstones /\ Conflicts(issued, d))
+    /\ ~(RetainDigestHistory /\ Conflicts(issued, d))
     /\ pending' = [pending EXCEPT ![w] = [digest |-> d, snapshot |-> live]]
     /\ UNCHANGED <<live, issued, otherRetired, last>>
 
@@ -65,7 +65,7 @@ RejectLiveConflict(w, d) ==
 RejectHistoricalConflict(w, d) ==
     /\ CanCheck(w)
     /\ ~LiveRejects(w)
-    /\ Tombstones
+    /\ RetainDigestHistory
     /\ Conflicts(issued, d)
     /\ last' = Outcome("history-conflict", w)
     /\ UNCHANGED <<live, issued, pending, otherRetired>>

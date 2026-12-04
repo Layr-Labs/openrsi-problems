@@ -29,7 +29,7 @@ On the current code, `--repro` and the default run exit `1` and report the known
 - Exit 0 means the selected check passed. For `--repro`, it means the real code kept the release bytes and printed `HOLDS`.
 - Exit 1 means a rule broke: TLC found a trace, `--repro` printed `VIOLATED`, or `--prove` saw a result it did not expect.
 - Exit 2 means setup failed, `DRIFT`, `OUT OF SYNC`, or a `VACUOUS` pass.
-- Use `--only no-retirement` or another configuration name to run one case. Use `--out DIR` with a new scratch directory to retain TLC configurations and logs.
+- Use `--only no-retirement` or another configuration name to run one case. Use `--out DIR` with a new scratch directory to retain TLC configurations and logs. `--out` cannot be combined with `--facts` or `--repro`, which do not run TLC.
 
 ## Code the checks cover
 
@@ -81,7 +81,7 @@ Use `/statechart` to read the TLC results. It keeps exploring after a break, so 
 4. A publisher reads the live catalog and sees no matching pair.
 5. The publisher appends the row for digest B and replaces the catalog. The two receipts now bind one pair to different bytes.
 
-`--repro` checks this sequence with the real prepared publisher. It starts B first and publishes A while B copies its package between the two lock holds. B's second check must reject it with the live duplicate error. After retirement the publisher accepts B, and the replay prints `VIOLATED` and exits `1`. It verifies the old signed envelope, the new live envelope, and both exact stored archives. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, duplicate detection, and catalog replacement use the real code.
+`--repro` checks this sequence with the real prepared publisher. It starts B first and publishes A while B copies its package between the two lock holds. B's second check must reject it with the live duplicate error. After retirement the publisher accepts B, and the replay prints `VIOLATED` and exits `1`. The replay prints `HOLDS` only when B fails with that same duplicate error, the catalog stays empty, and the store holds only A's archive. Any other rejection is a `FAIL`. It verifies the old signed envelope, the new live envelope, and both exact stored archives. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, duplicate detection, and catalog replacement use the real code.
 
 With a direct legacy call, both writers can pass the live check before either replaces the catalog. The second replacement can publish a different digest even without retirement. With an unlocked retirement, a writer can read the unrelated row before the operator removes it. The writer's later catalog replacement restores that row while the target release keeps its bytes.
 

@@ -52,7 +52,7 @@ CONFIGS = {
         "seeded_expected": {RULE: False},
     },
     "fix": {
-        "overrides": {"RetireTarget": True, "RetireOther": True, "RetirementUsesLock": True, "Tombstones": True},
+        "overrides": {"RetireTarget": True, "RetireOther": True, "RetirementUsesLock": True, "RetainDigestHistory": True},
         "expected": {RULE: True, RETIREMENT_RULE: True},
         "witnesses": [
             *LIVE_REACH,
@@ -86,7 +86,7 @@ existing = [verify(item, public) for item in catalog["packages"]]
 if any((v["id"], v["release"]) == (definition["id"], definition["release"]) for v in existing):
     raise ValueError("Release already exists; publish a new release identifier.")
 """
-OVERWRITTEN, RETIRED = "publish B over A", "publish B after retirement"  # replay steps that change bytes
+OVERWRITTEN, RETIRED = "publish B while A is live", "publish B after retirement"  # replay steps that change bytes
 
 
 class OutOfSync(Exception):
@@ -125,8 +125,9 @@ def code(node):
 
 
 def lock_blocks(node, opened):
-    return [item for item in ast.walk(node)
-            if isinstance(item, ast.With) and ast.unparse(item.items[0]) == f"{opened}.open('a') as lock"]
+    blocks = [item for item in ast.walk(node)
+              if isinstance(item, ast.With) and ast.unparse(item.items[0]) == f"{opened}.open('a') as lock"]
+    return sorted(blocks, key=lambda item: (item.lineno, item.col_offset))  # ast.walk is not in source order
 
 
 def read_facts(source_root):
@@ -178,7 +179,8 @@ def drop_duplicate_check(delivery):
 
 def reuse_first_catalog(delivery):
     blocks = lock_blocks(function(delivery, "publish"), "lock_path")
-    require(len(blocks) == 2, "The seed expects a first check and a lock hold that replaces the catalog")
+    require(len(blocks) == 2 and len(blocks[0].body) == 2 and code(blocks[1])[1:2] == [RECHECK],
+            "The seed expects a first check, then a lock hold that checks the catalog again before replacing it")
     blocks[0].body[1] = blocks[1].body.pop(1)
 
 
@@ -223,20 +225,23 @@ def copy_image(delivery, image, target):
     return delivery.exported_image_id(target)
 
 
-def replay(scratch, seeded=None):
-    """Return the step that makes one release point to two packages, or None when the release keeps its bytes."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
+def load_publisher(seeded=None):
+    """Return the author and delivery modules and publish, taken from the seeded copy when one is given."""
     import problem as author
     import problem_delivery as delivery
 
-    publish = delivery.publish
-    if seeded is not None:
-        module = ast.parse(seeded.read_text())
-        module.body = [function(module, name) for name in ("_checked_catalog", "publish")]
-        namespace = vars(delivery).copy()
-        exec(compile(module, str(seeded), "exec"), namespace)
-        publish = namespace["publish"]
+    if seeded is None:
+        return author, delivery, delivery.publish
+    module = ast.parse(seeded.read_text())
+    module.body = [function(module, name) for name in ("_checked_catalog", "publish")]
+    namespace = vars(delivery).copy()
+    exec(compile(module, str(seeded), "exec"), namespace)
+    return author, delivery, namespace["publish"]
+
+
+def build_fixtures(scratch, author, delivery):
+    """Create a signing key and two deliveries, A and B, of one release with different bytes."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     scratch.mkdir()
     key = scratch / "signing.key"
@@ -265,7 +270,13 @@ def replay(scratch, seeded=None):
         sources.append(source)
         packages.append(package)
         manifests.append(make_delivery(author, delivery, source, package, image))
+    return key, public, sources, packages, manifests
 
+
+def replay(scratch, seeded=None):
+    """Return the step that makes one release point to two packages, or None when the release keeps its bytes."""
+    author, delivery, publish = load_publisher(seeded)
+    key, public, sources, packages, manifests = build_fixtures(scratch, author, delivery)
     first, second = manifests
     identity = first["id"], first["release"]
     expect(identity == (second["id"], second["release"]), "Replay packages must share the same release identity")
@@ -300,8 +311,14 @@ def replay(scratch, seeded=None):
             raise CheckFailure(f"Publish A: {error}") from error
         receipts.extend(author.json_read(catalog_path)["packages"])
 
+    def rejected(step, refused, rows):
+        expect(refused == DUPLICATE and live() == rows
+               and [path.name for path in store.glob("*.tar")] == [f"{digest_a}.tar"],
+               f"{step} must fail the duplicate check, leave the catalog as it was, and store only A's archive: {refused}")
+        print(f"  {step}: rejected ({refused})")
+
     def changed(step):
-        expect(live()[-1] == second and verified(receipts[0]) == first,
+        expect(live()[-1:] == [second] and verified(receipts[0]) == first,
                "The saved receipt and the live catalog must bind A and B to the same release")
         for package, digest in zip(packages, (digest_a, digest_b), strict=True):
             expect((store / f"{digest}.tar").read_bytes() == (package / "package.tar").read_bytes(),
@@ -317,8 +334,7 @@ def replay(scratch, seeded=None):
     print(f"  publish A while B copies its package: {identity[0]}/{identity[1]} -> {digest_a}")
     if refused is None:
         return changed(OVERWRITTEN)
-    expect(refused == DUPLICATE and live() == [first], f"Publish B failed outside the duplicate check: {refused}")
-    print(f"  publish B, checked again under the lock: rejected ({refused})")
+    rejected("publish B, checked again under the lock", refused, [first])
     catalog = author.json_read(catalog_path)
     catalog["packages"].clear()
     author.write_json(catalog_path, catalog)
@@ -326,7 +342,7 @@ def replay(scratch, seeded=None):
     refused = publish_b()
     if refused is None:
         return changed(RETIRED)
-    print(f"  publish B after retirement: rejected ({refused})")
+    rejected(RETIRED, refused, [])
     print("  HOLDS: the retired release cannot come back with different bytes")
 
 
@@ -358,18 +374,18 @@ def run_tlc(work, toolchain, label, constants, rule):
         cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
     )
     output = result.stdout
-    log = cfg.with_suffix(".out")
-    log.write_text(output)
+    cfg.with_suffix(".out").write_text(output)
     broken = re.findall(r"^Error: Invariant (\w+) is violated", output, re.MULTILINE)
     if result.returncode == 12 and broken == [rule]:
         return False, output
     if result.returncode == 0 and not broken and "Model checking completed. No error has been found." in output:
         return True, output
-    raise RuntimeError(f"TLC exited {result.returncode} for {label} ({log})\n{output[-1600:]}")
+    # No log path here: without --out the directory is temporary, and with --out run() already printed it.
+    raise RuntimeError(f"TLC exited {result.returncode} for {label}\n{output[-1600:]}")
 
 
 def run_case(work, toolchain, name, facts, *, seeded=""):
-    settings = dict(LegacyViaCLI=True, RetireTarget=False, RetireOther=False, RetirementUsesLock=False, Tombstones=False)
+    settings = dict(LegacyViaCLI=True, RetireTarget=False, RetireOther=False, RetirementUsesLock=False, RetainDigestHistory=False)
     config = CONFIGS[name]
     constants = {**facts, **settings, **config.get("overrides", {})}
     label = f"{name}-without-{seeded}" if seeded else name
@@ -385,13 +401,13 @@ def run_case(work, toolchain, name, facts, *, seeded=""):
               f" ({counts[1]} generated, {counts[2]} distinct)")
         if not held:
             print("\n".join(line for line in output.splitlines() if line.startswith("State ")))
-    guards = config.get("witnesses", [])
-    if guards and not seeded and all(outcomes.values()):
-        for guard in guards:
-            unreachable, _ = run_tlc(work, toolchain, f"{label}-{guard}", constants, guard)
+    witnesses = config.get("witnesses", [])
+    if witnesses and not seeded and all(outcomes.values()):
+        for witness in witnesses:
+            unreachable, _ = run_tlc(work, toolchain, f"{label}-{witness}", constants, witness)
             if unreachable:
-                raise RuntimeError(f"VACUOUS: {label} never reaches the witness for {guard}")
-        print(f"  {label}: reached all {len(guards)} witnesses")
+                raise RuntimeError(f"VACUOUS: {label} never reaches the witness for {witness}")
+        print(f"  {label}: reached all {len(witnesses)} witnesses")
     return outcomes
 
 
@@ -444,6 +460,8 @@ def main():
     parser.add_argument("--allow-drift", action="store_true", help="continue after reviewing changes to the pinned files")
     parser.add_argument("--out", type=Path, help="retain TLC configurations and logs in a new directory")
     args = parser.parse_args()
+    if args.out and (args.facts or args.repro):
+        parser.error("--out cannot be combined with --facts or --repro, which do not run TLC")
     try:
         facts = read_facts(ROOT)
         print("Code facts: " + ", ".join(f"{name}={str(value).upper()}" for name, value in facts.items()))
@@ -463,7 +481,8 @@ def main():
     except CheckFailure as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    except (ImportError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+    # ValueError: the real author and delivery code rejected the replay's own fixtures.
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
 
