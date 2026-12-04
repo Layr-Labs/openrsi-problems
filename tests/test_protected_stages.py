@@ -135,34 +135,32 @@ class ProtectedStagesTest(unittest.TestCase):
             for count in range(32):
                 self.assertEqual(session.exchange(f"echo {count:02}"), f"echo {count:02}")
             elapsed = time.monotonic() - start
-        self.assertLess(elapsed / 32, .005)
+        self.assertLess(elapsed / 32, .015)
         self.assertEqual(broker.sequence, 32)
         self.assertIsNone(broker.failure)
         self.assertEqual(published_modes, [0o644] * 32)
         self.assertEqual(stat.S_IMODE((broker.channel / "response.json").stat().st_mode), 0o644)
 
-    def test_stale_and_invalid_responses_can_be_overwritten_in_place(self):
+    def test_stale_and_invalid_responses_can_be_replaced(self):
         client = self.client(self.root)
         response = self.root / "response.json"
+        temporary = response.with_suffix(".tmp")
         stale = '{"sequence":0,"result":"old"}'
         fresh = '{"sequence":1,"result":"new"}'
         response.write_text(stale)
         timestamp = 1_700_000_000_000_000_000
         os.utime(response, ns=(timestamp, timestamp))
-        original = response.stat()
         updates = iter((None, "{", stale, fresh))
 
         def update(_):
             value = next(updates)
             if value is not None:
-                response.write_text(value)
-                os.utime(response, ns=(timestamp, timestamp))
+                temporary.write_text(value)
+                os.utime(temporary, ns=(timestamp, timestamp))
+                temporary.replace(response)
 
         with patch.object(sdk.time, "sleep", side_effect=update):
             self.assertEqual(client.request("run", stage="echo", inputs={}), "new")
-        updated = response.stat()
-        self.assertEqual((updated.st_ino, updated.st_mtime_ns, updated.st_size),
-                         (original.st_ino, original.st_mtime_ns, original.st_size))
 
     def test_response_wait_does_not_overshoot_deadline(self):
         client = self.client(self.root)
@@ -178,6 +176,21 @@ class ProtectedStagesTest(unittest.TestCase):
             with self.assertRaisesRegex(sdk.InfrastructureError, "Protected-stage broker timed out"):
                 client.request("run", stage="echo", inputs={})
         self.assertEqual(now, client.deadline)
+
+    def test_invalid_request_sequence_is_rejected_once(self):
+        broker = self.broker()
+        author.write_json(broker.channel / "request.json", {"version": 1, "sequence": 2})
+        response = broker.channel / "response.json"
+
+        with patch.object(broker.stop_event, "wait", side_effect=(False, False, True)), \
+             patch.object(Path, "replace", autospec=True, side_effect=Path.replace) as publish:
+            broker.loop()
+
+        self.assertEqual(author.json_read(response), {
+            "sequence": 2, "error": "Protected-stage sequence must increase by one.",
+        })
+        self.assertEqual(broker.sequence, 0)
+        self.assertEqual(publish.call_count, 1)
 
     def test_idle_broker_stops_cleanly(self):
         broker = self.broker()

@@ -340,15 +340,14 @@ class Broker:
             except (OSError, ValueError) as error:
                 self.failure = str(error)
                 return
+            last_request = stamp
             sequence = request.get("sequence") if isinstance(request, dict) else None
             if sequence == self.sequence:
-                last_request = stamp
                 continue
             try:
                 if type(sequence) is not int or sequence != self.sequence + 1:
                     raise ValueError("Protected-stage sequence must increase by one.")
                 self.sequence = sequence
-                last_request = stamp
                 response = {"sequence": sequence, "result": self.dispatch(request)}
             except Exception as error:
                 self.failure = str(error)
