@@ -20,11 +20,21 @@ from unittest.mock import patch
 
 SPEC = Path(__file__).resolve().with_name("PublishedReleasesNeverChangeBytes.tla")
 ROOT = SPEC.parents[3]
-SYNC = "5e18fc5cf1c1ebb5ec8d41e7c6a015ff8ba7c297"
-COVERED_FILES = ["script/problem_delivery.py", "tools/problem-publisher/publisher/publish.py"]
+DELIVERY = "script/problem_delivery.py"
+LEGACY = "tools/problem-publisher/publisher/publish.py"
 WRAPPER = "script/publish-problem.py"
 AUTHOR = "script/problem.py"
-CONTEXT_FILES = [WRAPPER, AUTHOR, "docs/publishing.md", "tools/problem-publisher/shared/problem_package.py"]
+# SHA-256 of each file as last reviewed. `shasum -a 256 FILE` prints the same value.
+COVERED_FILES = {  # the code the facts are read from
+    DELIVERY: "aa663b1d708bb3e3d5043accfb1c9da979b415587929777b3042690ff99af47c",
+    LEGACY: "61e94d0a079dd76dc52e4694eca2a199dee7b892a7e7e4bee2a8e794f7b65a97",
+    WRAPPER: "822efd1faa699dba63480d217db424d474e0694fdb09071b65ac12912c0beb39",
+    AUTHOR: "37af58f3ae8fcf9dcbfc80ec351e6298c04e8f8d127938da047662fe69b90c23",
+}
+CONTEXT_FILES = {  # the retirement policy and the receipt verifier the model relies on
+    "docs/publishing.md": "684c370f8f06149d6c8512180b4646474279a9115656606c450c8490fd879dd3",
+    "tools/problem-publisher/shared/problem_package.py": "1ba049730663d2865a6e5d6992a00d9e4462b37c7ec00009a3e3608c33b832d2",
+}
 TLA2TOOLS_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 RULE = "PublishedReleaseKeepsItsBytes"
@@ -56,17 +66,27 @@ CONFIGS = {
     "unlocked-writers": {"overrides": {"LegacyViaCLI": False}, "expected": {RULE: False}},
     "unlocked-retirement": {"overrides": {"RetireOther": True}, "expected": {RULE: True, RETIREMENT_RULE: False}},
 }
-PREPARED_GUARD = """
-for item in catalog["packages"]:
-    previous = api.verify(item, public)
-    if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
-        raise ValueError("Release already exists; choose a new release identifier.")
+DUPLICATE = "Release already exists; choose a new release identifier."
+CHECKED_CATALOG = f"""
+def _checked_catalog(store, manifest, public, author, api):
+    path = store / "catalog.json"
+    catalog = author.json_read(path, 4 * 1024**2) if path.exists() else {{"version": 1, "packages": []}}
+    if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
+        raise ValueError("Invalid or full v1 catalog.")
+    for item in catalog["packages"]:
+        previous = api.verify(item, public)
+        if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
+            raise ValueError("{DUPLICATE}")
+    return catalog
 """
+LOCK = "fcntl.flock(lock, fcntl.LOCK_EX)"
+RECHECK = "catalog = _checked_catalog(store, manifest, public, author, api)"
 LEGACY_GUARD = """
 existing = [verify(item, public) for item in catalog["packages"]]
 if any((v["id"], v["release"]) == (definition["id"], definition["release"]) for v in existing):
     raise ValueError("Release already exists; publish a new release identifier.")
 """
+OVERWRITTEN, RETIRED = "publish B over A", "publish B after retirement"  # replay steps that change bytes
 
 
 class OutOfSync(Exception):
@@ -87,8 +107,11 @@ def expect(condition, message):
         raise CheckFailure(message)
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True, text=True).stdout
+def parse(source_root, path):
+    try:
+        return ast.parse((source_root / path).read_text())
+    except OSError as error:
+        raise OutOfSync(f"Cannot read {path}: {error}") from error
 
 
 def function(module, name):
@@ -97,84 +120,83 @@ def function(module, name):
     return matches[0]
 
 
-def prepared_lock(node):
-    matches = [
-        item for item in node.body
-        if isinstance(item, ast.With) and ast.unparse(item.items[0]) == "(store / '.publish.lock').open('a') as lock"
-    ]
-    require(len(matches) == 1, "Expected prepared publication to open .publish.lock")
-    return matches[0]
+def code(node):
+    return [ast.unparse(item) for item in node.body]
 
 
-def ast_equal(left, right):
-    return ast.dump(left) == ast.dump(right)
-
-
-def prepared_guard(lock):
-    expected = ast.parse(PREPARED_GUARD).body[0]
-    matches = [node for node in lock.body if ast_equal(node, expected)]
-    return matches[0] if len(matches) == 1 else None
-
-
-def pinned_function(source_root, path, name):
-    try:
-        source = (source_root / path).read_text()
-    except OSError as error:
-        raise OutOfSync(f"Cannot read {path}: {error}") from error
-    return function(ast.parse(source), name), function(ast.parse(git("show", f"{SYNC}:{path}")), name)
+def lock_blocks(node, opened):
+    return [item for item in ast.walk(node)
+            if isinstance(item, ast.With) and ast.unparse(item.items[0]) == f"{opened}.open('a') as lock"]
 
 
 def read_facts(source_root):
-    prepared, pinned = pinned_function(source_root, COVERED_FILES[0], "publish")
-    lock, pinned_lock = prepared_lock(prepared), prepared_lock(pinned)
-    guard, pinned_guard = prepared_guard(lock), prepared_guard(pinned_lock)
-    require(pinned_guard is not None, "Pinned prepared guard shape changed")
-    if guard is None:
-        pinned_lock.body.remove(pinned_guard)
-    require(ast_equal(prepared, pinned), f"{COVERED_FILES[0]}: unrecognized publish path")
+    """A fact is TRUE only for the exact safe code. Any other shape is FALSE or OUT OF SYNC."""
+    delivery = parse(source_root, DELIVERY)
+    checked, expected = function(delivery, "_checked_catalog"), ast.parse(CHECKED_CATALOG).body[0]
+    prepared_guard = ast.dump(checked) == ast.dump(expected)
+    if not prepared_guard:
+        del expected.body[-2]
+        require(ast.dump(checked) == ast.dump(expected), f"{DELIVERY}: unrecognized catalog check")
 
-    legacy, pinned = pinned_function(source_root, COVERED_FILES[1], "main")
-    require(ast_equal(legacy, pinned), f"{COVERED_FILES[1]}: unrecognized release path")
-    legacy_body = {ast.dump(node) for node in legacy.body}
-    legacy_guard = all(ast.dump(node) in legacy_body for node in ast.parse(LEGACY_GUARD).body)
-    require(legacy_guard, "Expected the legacy guard to verify live catalog rows and compare both identity fields")
+    # publish locks twice. The first hold only fails fast. The lock protects the release only when
+    # the hold that replaces the catalog also reads and checks it again.
+    prepared = function(delivery, "publish")
+    replacing = [block for block in lock_blocks(prepared, "lock_path")
+                 if "author.write_json(store / 'catalog.json', catalog)" in code(block)]
+    require(len(replacing) == 1 and ast.unparse(prepared).count("write_json") == 1
+            and "lock_path = store / '.publish.lock'" in code(prepared),
+            f"{DELIVERY}: expected one catalog replacement, inside a .publish.lock block")
+    prepared_lock = code(replacing[0])[:2] == [LOCK, RECHECK]
 
-    wrapper, pinned = pinned_function(source_root, WRAPPER, "main")
-    require(ast_equal(wrapper, pinned), f"{WRAPPER}: unrecognized legacy wrapper path")
-    wrapper_lock = next((node for node in wrapper.body if isinstance(node, ast.With)
-                         and ast.unparse(node.items[0]) == "(args.store / '.publish.lock').open('a') as lock"), None)
-    for node in (lock, wrapper_lock):
-        require(node is not None and ast.unparse(node.body[0]) == "fcntl.flock(lock, fcntl.LOCK_EX)",
-                "Expected the shared exclusive publication lock before catalog access")
-
-    for path, name in ((COVERED_FILES[1], "write"), (AUTHOR, "write_json")):
-        writer, pinned = pinned_function(source_root, path, name)
-        require(ast_equal(writer, pinned) and ast.unparse(writer.body[-1]) == "temporary.replace(path)",
-                f"{path}: unrecognized catalog replacement")
-
-    legacy_direct_lock = any(isinstance(node, ast.Attribute) and node.attr == "flock" for node in ast.walk(legacy))
+    legacy_module = parse(source_root, LEGACY)
+    legacy = function(legacy_module, "main")
+    legacy_guard = all(ast.unparse(node) in code(legacy) for node in ast.parse(LEGACY_GUARD).body)
+    require(legacy_guard and ast.unparse(legacy).count("write(catalog_path, catalog)") == 1,
+            f"{LEGACY}: expected one catalog replacement after a check of both identity fields on verified live rows")
+    legacy_direct_lock = "flock" in ast.unparse(legacy)
     require(not legacy_direct_lock, "Expected the direct legacy writer to rely on the CLI wrapper for locking")
+
+    held = lock_blocks(function(parse(source_root, WRAPPER), "main"), "(args.store / '.publish.lock')")
+    require(len(held) == 1 and code(held[0])[0] == LOCK
+            and any(ast.unparse(node).startswith("subprocess.run([*publisher, 'release',") for node in ast.walk(held[0])),
+            f"{WRAPPER}: expected the legacy release to run while the wrapper holds .publish.lock")
+
+    for module, path, name in ((legacy_module, LEGACY, "write"), (parse(source_root, AUTHOR), AUTHOR, "write_json")):
+        require(code(function(module, name))[-1] == "temporary.replace(path)", f"{path}: unrecognized catalog replacement")
     return {
-        "PreparedLiveGuard": guard is not None,
+        "PreparedLiveGuard": prepared_guard,
         "LegacyLiveGuard": legacy_guard,
-        "PreparedStoreLock": True,
+        "PreparedStoreLock": prepared_lock,
         "LegacyDirectStoreLock": legacy_direct_lock,
         "LegacyWrapperStoreLock": True,
     }
 
 
-def seed_break(scratch):
-    for name in [*COVERED_FILES, WRAPPER, AUTHOR]:
+def drop_duplicate_check(delivery):
+    del function(delivery, "_checked_catalog").body[-2]
+
+
+def reuse_first_catalog(delivery):
+    blocks = lock_blocks(function(delivery, "publish"), "lock_path")
+    require(len(blocks) == 2, "The seed expects a first check and a lock hold that replaces the catalog")
+    blocks[0].body[1] = blocks[1].body.pop(1)
+
+
+SEEDS = {  # deliberate break -> (the one fact it must turn FALSE, the edit)
+    "drop the duplicate check": ("PreparedLiveGuard", drop_duplicate_check),
+    "reuse the catalog read before the copy": ("PreparedStoreLock", reuse_first_catalog),
+}
+
+
+def seed_break(scratch, edit):
+    for name in COVERED_FILES:
         copy = scratch / name
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, copy)
-    copy = scratch / COVERED_FILES[0]
-    source = copy.read_text()
-    guard = prepared_guard(prepared_lock(function(ast.parse(source), "publish")))
-    require(guard is not None, "The seed requires the prepared live duplicate guard")
-    lines = source.splitlines(keepends=True)
-    del lines[guard.lineno - 1:guard.end_lineno]
-    copy.write_text("".join(lines))
+    copy = scratch / DELIVERY
+    delivery = ast.parse(copy.read_text())
+    edit(delivery)
+    copy.write_text(ast.unparse(delivery))
     return copy
 
 
@@ -202,6 +224,7 @@ def copy_image(delivery, image, target):
 
 
 def replay(scratch, seeded=None):
+    """Return the step that makes one release point to two packages, or None when the release keeps its bytes."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     import problem as author
@@ -210,15 +233,17 @@ def replay(scratch, seeded=None):
     publish = delivery.publish
     if seeded is not None:
         module = ast.parse(seeded.read_text())
-        module.body = [function(module, "publish")]
+        module.body = [function(module, name) for name in ("_checked_catalog", "publish")]
         namespace = vars(delivery).copy()
         exec(compile(module, str(seeded), "exec"), namespace)
         publish = namespace["publish"]
 
     scratch.mkdir()
     key = scratch / "signing.key"
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes_raw().hex()
     with os.fdopen(os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-        stream.write(Ed25519PrivateKey.generate().private_bytes_raw())
+        stream.write(private.private_bytes_raw())
 
     image = scratch / "evaluator.tar.gz"
     config = b'{"os":"linux","architecture":"arm64"}'
@@ -248,54 +273,61 @@ def replay(scratch, seeded=None):
     expect(digest_a != digest_b, "Replay packages must have distinct digests")
     store = scratch / "store"
     catalog_path = store / "catalog.json"
-
-    def must_succeed(operation, call, *args):
-        try:
-            return call(*args)
-        except ValueError as error:
-            raise CheckFailure(f"{operation}: {error}") from error
-
-    first_result = must_succeed("Publish A", publish, packages[0], sources[0], key, store, author)
-    public = first_result["publisher_public_key"]
     api = delivery.package_api()
+    extract, receipts = api.extract, []
 
-    def catalog_rows(expected):
-        catalog = author.json_read(catalog_path)
-        actual = [must_succeed("Verify live receipt", api.verify, envelope, public) for envelope in catalog["packages"]]
-        expect(actual == expected, "The signed live catalog differs from the expected release mapping")
-        return catalog
+    def verified(envelope):
+        try:
+            return api.verify(envelope, public)
+        except ValueError as error:
+            raise CheckFailure(f"Verify receipt: {error}") from error
 
-    catalog = catalog_rows([first])
-    receipt = catalog["packages"][0]
-    print(f"  publish A: {identity[0]}/{identity[1]} -> {digest_a}")
-    if seeded is not None:
-        must_succeed("Publish B with the guard removed", publish, packages[1], sources[1], key, store, author)
-        catalog_rows([first, second])
-        print(f"  seeded publish B while live: same identity now has two signed rows ({digest_b})")
-        return
+    def live():
+        return [verified(envelope) for envelope in author.json_read(catalog_path)["packages"]]
 
-    try:
-        publish(packages[1], sources[1], key, store, author)
-    except ValueError as error:
-        expect(str(error) == "Release already exists; choose a new release identifier.",
-               f"Live republish failed outside the duplicate guard: {error}")
-        print(f"  publish B while live: rejected ({error})")
-    else:
-        raise CheckFailure("Live republish unexpectedly succeeded")
-    catalog_rows([first])
+    def publish_b():
+        try:
+            publish(packages[1], sources[1], key, store, author)
+        except ValueError as error:
+            return str(error)
+
+    def extract_then_publish_a(*args):
+        api.extract = extract  # only once: publishing A extracts as well
+        extract(*args)
+        try:
+            publish(packages[0], sources[0], key, store, author)
+        except ValueError as error:
+            raise CheckFailure(f"Publish A: {error}") from error
+        receipts.extend(author.json_read(catalog_path)["packages"])
+
+    def changed(step):
+        expect(live()[-1] == second and verified(receipts[0]) == first,
+               "The saved receipt and the live catalog must bind A and B to the same release")
+        for package, digest in zip(packages, (digest_a, digest_b), strict=True):
+            expect((store / f"{digest}.tar").read_bytes() == (package / "package.tar").read_bytes(),
+                   "The store did not preserve the exact package bytes")
+        print(f"  {step}: {identity[0]}/{identity[1]} -> {digest_b}")
+        print("  VIOLATED: the saved receipt and the live catalog point to different bytes for the same release")
+        return step
+
+    # publish copies its package between two lock holds. A is published in that gap.
+    with patch.object(api, "extract", extract_then_publish_a):
+        refused = publish_b()
+    expect(len(receipts) == 1, f"Publish A did not run between publish B's two lock holds: {refused}")
+    print(f"  publish A while B copies its package: {identity[0]}/{identity[1]} -> {digest_a}")
+    if refused is None:
+        return changed(OVERWRITTEN)
+    expect(refused == DUPLICATE and live() == [first], f"Publish B failed outside the duplicate check: {refused}")
+    print(f"  publish B, checked again under the lock: rejected ({refused})")
+    catalog = author.json_read(catalog_path)
     catalog["packages"].clear()
     author.write_json(catalog_path, catalog)
-    catalog_rows([])
     print("  retire A: live row removed, archive and signed receipt retained")
-    must_succeed("Publish B after retirement", publish, packages[1], sources[1], key, store, author)
-    catalog_rows([second])
-    retained = must_succeed("Verify retained receipt", api.verify, receipt, public)
-    expect(retained == first, "The retained receipt binds a different package")
-    for package, digest in zip(packages, (digest_a, digest_b), strict=True):
-        expect((store / f"{digest}.tar").read_bytes() == (package / "package.tar").read_bytes(),
-               "The store did not preserve the exact package bytes")
-    print(f"  publish B after retirement: {identity[0]}/{identity[1]} -> {digest_b}")
-    print("  Reproduced: the saved receipt and live catalog point to different bytes for the same release")
+    refused = publish_b()
+    if refused is None:
+        return changed(RETIRED)
+    print(f"  publish B after retirement: rejected ({refused})")
+    print("  HOLDS: the retired release cannot come back with different bytes")
 
 
 def tools():
@@ -336,11 +368,11 @@ def run_tlc(work, toolchain, label, constants, rule):
     raise RuntimeError(f"TLC exited {result.returncode} for {label} ({log})\n{output[-1600:]}")
 
 
-def run_case(work, toolchain, name, facts, *, seeded=False):
+def run_case(work, toolchain, name, facts, *, seeded=""):
     settings = dict(LegacyViaCLI=True, RetireTarget=False, RetireOther=False, RetirementUsesLock=False, Tombstones=False)
     config = CONFIGS[name]
     constants = {**facts, **settings, **config.get("overrides", {})}
-    label = f"seeded-{name}" if seeded else name
+    label = f"{name}-without-{seeded}" if seeded else name
     outcomes = {}
     for rule in config["expected"]:
         run_label = label if rule == RULE else f"{label}-{rule}"
@@ -368,9 +400,9 @@ def run(args, facts, work):
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(ROOT / "script"))
         print("[repro] Publish, retire, and republish in a temporary store")
-        replay(work / "repro")
+        broken = replay(work / "repro")
         if args.repro:
-            return 0
+            return int(broken is not None)
 
     toolchain = tools()
     out = work
@@ -385,16 +417,19 @@ def run(args, facts, work):
     }
     if args.prove:
         expected = {name: config["expected"] for name, config in CONFIGS.items()}
-        expect(outcomes == expected, "PROVE FAILED: baseline TLC results differ from the pinned findings")
-        seeded = seed_break(work / "seeded")
-        seeded_facts = read_facts(work / "seeded")
-        expect(seeded_facts == {**facts, "PreparedLiveGuard": False},
-               "PROVE FAILED: the seed must remove only PreparedLiveGuard")
-        replay(work / "seeded-repro", seeded)
+        expect(broken == RETIRED and outcomes == expected,
+               "PROVE FAILED: the replay or the baseline TLC results differ from the pinned findings")
         name = "no-retirement"
-        expect(run_case(out, toolchain, name, seeded_facts, seeded=True) == CONFIGS[name]["seeded_expected"],
-               f"PROVE FAILED: {name} did not catch the removed guard")
-        print("PROVE PASSED: the baseline matched and removing the duplicate check made the model fail")
+        for label, (fact, edit) in SEEDS.items():
+            print(f"[seeded] {label}")
+            seeded = seed_break(work / fact, edit)
+            seeded_facts = read_facts(work / fact)
+            expect(seeded_facts == {**facts, fact: False}, f"PROVE FAILED: the seed must turn only {fact} FALSE")
+            expect(replay(work / f"{fact}-repro", seeded) == OVERWRITTEN,
+                   f"PROVE FAILED: the seeded publisher still kept the release bytes ({label})")
+            expect(run_case(out, toolchain, name, seeded_facts, seeded=fact) == CONFIGS[name]["seeded_expected"],
+                   f"PROVE FAILED: {name} did not catch the seed ({label})")
+        print(f"PROVE PASSED: the baseline matched and all {len(SEEDS)} deliberate breaks failed the replay and the model")
         return 0
     return int(any(not all(result.values()) for result in outcomes.values()))
 
@@ -403,18 +438,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--facts", action="store_true", help="show which duplicate checks and locks the publishers use")
-    modes.add_argument("--repro", action="store_true", help="replay retirement and republication through the prepared writer")
-    modes.add_argument("--prove", action="store_true", help="check that removing the duplicate check makes the test fail")
+    modes.add_argument("--repro", action="store_true", help="replay racing, retiring, and republishing with the prepared writer")
+    modes.add_argument("--prove", action="store_true", help="check that each deliberate break makes the checks fail")
     modes.add_argument("--only", choices=CONFIGS, help="run one model configuration")
-    parser.add_argument("--allow-drift", action="store_true", help="continue after reviewing changes to covered code")
+    parser.add_argument("--allow-drift", action="store_true", help="continue after reviewing changes to the pinned files")
     parser.add_argument("--out", type=Path, help="retain TLC configurations and logs in a new directory")
     args = parser.parse_args()
     try:
         facts = read_facts(ROOT)
         print("Code facts: " + ", ".join(f"{name}={str(value).upper()}" for name, value in facts.items()))
-        changed = git("diff", "--name-only", SYNC, "--", *COVERED_FILES, *CONTEXT_FILES).strip()
+        changed = [f"  {path} is now {digest}" for path, pin in {**COVERED_FILES, **CONTEXT_FILES}.items()
+                   if (digest := hashlib.sha256((ROOT / path).read_bytes()).hexdigest()) != pin]
         if changed:
-            print(f"DRIFT: files differ from {SYNC}\n{changed}")
+            print("DRIFT: these files changed since their SHA-256 was pinned in check.py\n" + "\n".join(changed))
             if not args.allow_drift:
                 return 2
         if args.facts:

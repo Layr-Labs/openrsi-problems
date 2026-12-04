@@ -33,7 +33,9 @@ Init ==
     /\ otherRetired = FALSE
     /\ last = Outcome("none", "none")
 
-\* problem_delivery.py:403-427 and publish-problem.py:91-112 share an exclusive lock.
+\* problem_delivery.py:441-453 and publish-problem.py:96-113 share an exclusive lock.
+\* problem_delivery.py:434-436 also checks before the package copy, only to fail fast.
+\* That check changes nothing, so the model starts at the lock hold that writes.
 \* publisher/publish.py:135-136 relies on the caller for serialization.
 UsesLock(w) ==
     IF w = "prepared" THEN PreparedStoreLock

@@ -24,29 +24,32 @@ uv run --locked --python 3.12 python .agents/skills/published-releases-never-cha
 
 The real-code modes use the repo's locked dependencies and create a disposable Ed25519 key and a local store. They do not need Docker or a catalog server.
 
-On the current code, the default run exits `1` and reports the known findings, while `--prove` exits `0` when the findings match and the seeded fault is caught.
+On the current code, `--repro` and the default run exit `1` and report the known findings. `--prove` exits `0` when those findings match and every deliberate break is caught.
 
-- Exit 0 means the selected check passed. For `--repro`, it means the real code reproduced the bug.
-- Exit 1 means TLC broke a rule or the real or seeded result differed from the expected result.
+- Exit 0 means the selected check passed. For `--repro`, it means the real code kept the release bytes and printed `HOLDS`.
+- Exit 1 means a rule broke: TLC found a trace, `--repro` printed `VIOLATED`, or `--prove` saw a result it did not expect.
 - Exit 2 means setup failed, `DRIFT`, `OUT OF SYNC`, or a `VACUOUS` pass.
 - Use `--only no-retirement` or another configuration name to run one case. Use `--out DIR` with a new scratch directory to retain TLC configurations and logs.
 
 ## Code the checks cover
 
-Sync commit `5e18fc5cf1c1ebb5ec8d41e7c6a015ff8ba7c297`.
-
 | Source | Modeled step |
 | --- | --- |
-| [`problem_delivery.publish`](../../../script/problem_delivery.py#L383-L430) | Opens the store lock, checks verified live rows for the pair, then appends a signed row and replaces the catalog. |
+| [`problem_delivery.publish`](../../../script/problem_delivery.py#L413-L456) | Checks the catalog under the store lock and releases the lock to copy and unpack the package. It then locks again, checks the catalog again, appends a signed row and replaces the catalog. |
+| [`problem_delivery._checked_catalog`](../../../script/problem_delivery.py#L401-L410) | Reads the live catalog and rejects the pair if a verified live row already has it. |
 | [Vendored `publish.main`](../../../tools/problem-publisher/publisher/publish.py#L135-L136) | Checks the verified live rows at lines 83–87 and appends and replaces at lines 135–136. A direct call takes no store lock. |
-| [`publish-problem.main`](../../../script/publish-problem.py#L91-L112) | Holds the same lock while the vendored subprocess reads and replaces the catalog. |
+| [`publish-problem.main`](../../../script/publish-problem.py#L96-L113) | Holds the same lock while the vendored subprocess reads and replaces the catalog. |
 | [`problem.write_json`](../../../script/problem.py#L54-L58) | Replaces the catalog with a prepared snapshot. |
 | [`problem_package.verify`](../../../tools/problem-publisher/shared/problem_package.py#L16) | Verifies the signed live rows that both duplicate checks compare. |
 | [Retirement policy](../../../docs/publishing.md#L105-L106) | The operator removes a live row and keeps the archive and approval records. The CLI has no retirement command. |
 
 `--facts` reads five Boolean facts. Both writers check only the live catalog for a duplicate `(id, release)`. The prepared writer and legacy wrapper each hold the exclusive `.publish.lock` from the catalog read through replacement. The direct legacy writer takes no lock. The checker also matches both atomic replacement paths.
 
-The checker matches the ASTs of the publication and replacement functions at the sync commit. It also recognizes the exact removal of the prepared duplicate guard for the seed. Other shapes return `OUT OF SYNC`. The checker compares each file in the table with the sync commit to detect drift. Use `--allow-drift` only after reading their changes. It does not bypass AST matching.
+The prepared writer takes the lock twice. The first hold only fails fast before the package copy, and another writer can publish while the lock is free. `PreparedStoreLock` is TRUE because the second hold reads and checks the catalog again before it replaces it.
+
+The checker reads each fact from the current code. A fact is TRUE only when the exact safe statements are present. `_checked_catalog` must match the copy in `check.py`, with or without its duplicate loop. Any other shape reads as FALSE or returns `OUT OF SYNC`.
+
+`check.py` also pins the SHA-256 of every file in the table. `shasum -a 256 FILE` prints the same value. A changed file returns `DRIFT` and prints its new hash. Read the change, then update the pin or pass `--allow-drift` for that run. `--allow-drift` skips only the pin comparison. The pins hold file contents rather than a commit, so a squash merge or an unrelated commit does not move them.
 
 ## What the model checks and finds
 
@@ -62,7 +65,7 @@ The model treats a successful catalog replacement as the publication point. It r
 | `unlocked-writers` | The legacy writer runs directly. Live rows stay in the catalog. | Breaks in a 5-state trace | 35 / 27, 5 |
 | `unlocked-retirement` | Both CLI writers share the lock. The operator can retire the unrelated row without it. | Holds for the target pair | 74 / 32, 5 |
 
-The unrelated release stays retired in `fix` with the same counts. It reappears in `unlocked-retirement` in a 4-state trace after 22 generated and 20 distinct states. The release changes bytes in the seeded `no-retirement` run in `--prove`, in a 5-state trace after 17 generated and 14 distinct states. TLC stops at the first break, so a broken run's depth equals its trace length. The `no-retirement` witnesses each take 4 states. The `fix` witnesses take 2 to 6 states. These counts come from TLC 1.7.4 with one worker at the sync commit. The default run and `--prove` each take about 11 seconds.
+The unrelated release stays retired in `fix` with the same counts. It reappears in `unlocked-retirement` in a 4-state trace after 22 generated and 20 distinct states. `--prove` runs `no-retirement` once for each deliberate break, and the release changes bytes in a 5-state trace both times. Without the duplicate check, TLC generates 17 states and finds 14 distinct. Without the second catalog check, it generates 35 and finds 27. TLC stops at the first break, so a broken run's depth equals its trace length. The `no-retirement` witnesses each take 4 states. The `fix` witnesses take 2 to 6 states. These counts come from TLC 1.7.4 with one worker on the pinned files. The default run and `--prove` each take about 11 seconds.
 
 In `fix`, the retired pair can return with the same digest. A different digest is rejected. The same lock must cover the history check, the publication, and retirement. This configuration models the proposed fix.
 
@@ -78,10 +81,15 @@ Use `/statechart` to read the TLC results. It keeps exploring after a break, so 
 4. A publisher reads the live catalog and sees no matching pair.
 5. The publisher appends the row for digest B and replaces the catalog. The two receipts now bind one pair to different bytes.
 
-`--repro` checks this sequence with the real prepared publisher. It submits B before retirement as well and expects the live duplicate error. After retirement, the replay verifies the old signed envelope, the new live envelope, and both exact stored archives. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, duplicate detection, and catalog replacement use the real code.
+`--repro` checks this sequence with the real prepared publisher. It starts B first and publishes A while B copies its package between the two lock holds. B's second check must reject it with the live duplicate error. After retirement the publisher accepts B, and the replay prints `VIOLATED` and exits `1`. It verifies the old signed envelope, the new live envelope, and both exact stored archives. The fixture supplies a tiny image export and a synthetic passing report. Signing, report checks, archive extraction, duplicate detection, and catalog replacement use the real code.
 
 With a direct legacy call, both writers can pass the live check before either replaces the catalog. The second replacement can publish a different digest even without retirement. With an unlocked retirement, a writer can read the unrelated row before the operator removes it. The writer's later catalog replacement restores that row while the target release keeps its bytes.
 
 ## Update the checks
 
-Use `/maintain-formal-verification-skill` when a covered step changes. Map it to the model before changing the sync commit. Run the baseline and `--prove` on the intended code shape. The proof command checks the real retirement sequence and every baseline configuration. It then removes only the prepared publisher's live duplicate check in a scratch copy. The seeded publisher must accept two signed rows while the first is live. The seeded `no-retirement` run must show that the release changes bytes.
+Use `/maintain-formal-verification-skill` when a covered step changes. Map it to the model before updating the pins. Run the baseline and `--prove` on the intended code shape. The proof command checks the real retirement sequence and every baseline configuration. It then makes two deliberate breaks, each in its own scratch copy:
+
+- It removes the duplicate loop from `_checked_catalog`, which must turn only `PreparedLiveGuard` FALSE.
+- It makes `publish` reuse the catalog it read before the package copy, which must turn only `PreparedStoreLock` FALSE.
+
+For each break, the seeded publisher must accept B while A is live, and the seeded `no-retirement` run must show that the release changes bytes.
