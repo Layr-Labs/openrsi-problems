@@ -1,5 +1,6 @@
 """Run the model-free Problems verification loop and retain replay evidence."""
 import argparse
+import gzip
 import json
 import os
 from pathlib import Path
@@ -226,7 +227,33 @@ class Verification:
         self.evidence["catalog"] = signed
         return args, store, archive.name
 
+    def prove_corrupt_gzip_manifest(self, scratch):
+        name = "corrupt-gzip-manifest"
+        source = scratch / name
+        shutil.copytree(ADDITION_CHAIN, source)
+        manifest = source / "dependencies.json.gz"
+        compressed = gzip.compress(b"[]", mtime=0)
+        # Set the first DEFLATE byte to reserved block type 3.
+        manifest.write_bytes(compressed[:10] + b"\x07" + compressed[11:])
+        environment = source / "environment.json"
+        value = problem.json_read(environment)
+        value["dependencies"]["downloads"] = [{"manifest": manifest.name}]
+        problem.write_json(environment, value)
+        output = self.directory / f"fault-{name}"
+        code, log = self.run(
+            f"fault-{name}",
+            [PYTHON, "script/problem.py", "check", source.relative_to(ROOT),
+             "--runtime", "docker", "--no-register", "--local-only", "--output", output],
+            env={"PATH": "", "TMPDIR": scratch})
+        report = problem.json_read(output / "report.json", 4 * 1024**2) \
+            if (output / "report.json").is_file() else {}
+        error = report.get("error") or ""
+        self.proof(name, code != 0 and report.get("passed") is False
+                   and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
+                   "The child check reported the corrupt dependency manifest cleanly.")
+
     def prove(self, scratch, arch, catalog):
+        self.prove_corrupt_gzip_manifest(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
         fake = bin_dir / "docker"

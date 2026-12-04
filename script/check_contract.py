@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 import urllib.request
+import zlib
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"[a-zA-Z0-9./_:-]+@sha256:[0-9a-f]{64}\Z")
@@ -71,7 +72,7 @@ def dependency_downloads(recipe, folder):
                 if len(data) > 8 * MIB:
                     raise ValueError("exceeds 8 MiB uncompressed")
                 nested = json.loads(data)
-            except (OSError, EOFError, ValueError) as error:
+            except (OSError, EOFError, ValueError, zlib.error) as error:
                 raise ValueError(f"Invalid dependency manifest {name}: {error}") from error
             if not isinstance(nested, list):
                 raise ValueError("Dependency manifest must contain a list of downloads.")
