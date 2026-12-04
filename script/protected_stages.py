@@ -10,7 +10,9 @@ import threading
 import time
 import uuid
 
-from openrsi_stages import MAX_ENVELOPE_BYTES, wire_bytes
+from openrsi_stages import (
+    FAST_POLL_WINDOW, MAX_ENVELOPE_BYTES, MAX_POLL_DELAY, MIN_POLL_DELAY, file_stamp, wire_bytes,
+)
 
 MIB = 1024**2
 
@@ -319,21 +321,34 @@ class Broker:
                     self.events[-1]["status"] = "cancelled"
 
     def loop(self):
-        while not self.stop_event.wait(.02):
+        request_path = self.channel / "request.json"
+        response_path = self.channel / "response.json"
+        last_request = None
+        delay = 0
+        fast_until = 0
+        while not self.stop_event.wait(delay):
+            if time.monotonic() >= fast_until:
+                delay = min(max(delay * 2, MIN_POLL_DELAY), MAX_POLL_DELAY)
             try:
-                request = self.author.json_read(self.channel / "request.json", MAX_ENVELOPE_BYTES)
+                stamp = file_stamp(request_path.lstat())
+                if stamp == last_request:
+                    continue
+                request = self.author.json_read(request_path, MAX_ENVELOPE_BYTES)
             except FileNotFoundError:
+                last_request = None
                 continue
             except (OSError, ValueError) as error:
                 self.failure = str(error)
                 return
             sequence = request.get("sequence") if isinstance(request, dict) else None
             if sequence == self.sequence:
+                last_request = stamp
                 continue
             try:
                 if type(sequence) is not int or sequence != self.sequence + 1:
                     raise ValueError("Protected-stage sequence must increase by one.")
                 self.sequence = sequence
+                last_request = stamp
                 response = {"sequence": sequence, "result": self.dispatch(request)}
             except Exception as error:
                 self.failure = str(error)
@@ -345,8 +360,11 @@ class Broker:
                     raw = wire_bytes({"sequence": sequence, "error": self.failure})
                 temporary = self.channel / (uuid.uuid4().hex + ".tmp")
                 temporary.write_bytes(raw)
-                temporary.replace(self.channel / "response.json")
-                (self.channel / "response.json").chmod(0o644)
+                temporary.chmod(0o644)
+                temporary.replace(response_path)
+                if sequence == self.sequence:
+                    delay = 0
+                    fast_until = time.monotonic() + FAST_POLL_WINDOW
             except OSError as error:
                 self.failure = str(error)
                 return

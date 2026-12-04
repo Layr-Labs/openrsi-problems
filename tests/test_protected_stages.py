@@ -3,8 +3,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import tempfile
+import threading
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "script"))
 author = importlib.import_module("problem")
 contract = importlib.import_module("check_contract")
+sdk = importlib.import_module("openrsi_stages")
 stages = importlib.import_module("protected_stages")
 handoff = importlib.import_module("draft_handoff")
 
@@ -101,6 +106,105 @@ class ProtectedStagesTest(unittest.TestCase):
                    "stage": "candidate", "inputs": {}, "command": ["sh"]}
         with self.assertRaisesRegex(ValueError, "fields"):
             broker.dispatch(request)
+
+    def test_sequential_file_exchanges(self):
+        broker = self.broker()
+        broker.session = SimpleNamespace(exchange=lambda value: value, remove=lambda: None)
+        broker.session_id = "echo"
+        client = self.client(broker.channel)
+        session = sdk.Session(client, broker.session_id)
+        replace = Path.replace
+        write_bytes = Path.write_bytes
+        published_modes = []
+        timestamp = 1_700_000_000_000_000_000
+
+        def write_private(path, data):
+            written = write_bytes(path, data)
+            path.chmod(0o600)
+            return written
+
+        def publish(source, target):
+            if target.name == "request.json":
+                os.utime(source, ns=(timestamp, timestamp))
+            if target.name == "response.json":
+                published_modes.append(stat.S_IMODE(source.stat().st_mode))
+            return replace(source, target)
+
+        with patch.object(Path, "write_bytes", write_private), patch.object(Path, "replace", publish), broker:
+            start = time.monotonic()
+            for count in range(32):
+                self.assertEqual(session.exchange(f"echo {count:02}"), f"echo {count:02}")
+            elapsed = time.monotonic() - start
+        self.assertLess(elapsed / 32, .005)
+        self.assertEqual(broker.sequence, 32)
+        self.assertIsNone(broker.failure)
+        self.assertEqual(published_modes, [0o644] * 32)
+        self.assertEqual(stat.S_IMODE((broker.channel / "response.json").stat().st_mode), 0o644)
+
+    def test_stale_and_invalid_responses_can_be_overwritten_in_place(self):
+        client = self.client(self.root)
+        response = self.root / "response.json"
+        stale = '{"sequence":0,"result":"old"}'
+        fresh = '{"sequence":1,"result":"new"}'
+        response.write_text(stale)
+        timestamp = 1_700_000_000_000_000_000
+        os.utime(response, ns=(timestamp, timestamp))
+        original = response.stat()
+        updates = iter((None, "{", stale, fresh))
+
+        def update(_):
+            value = next(updates)
+            if value is not None:
+                response.write_text(value)
+                os.utime(response, ns=(timestamp, timestamp))
+
+        with patch.object(sdk.time, "sleep", side_effect=update):
+            self.assertEqual(client.request("run", stage="echo", inputs={}), "new")
+        updated = response.stat()
+        self.assertEqual((updated.st_ino, updated.st_mtime_ns, updated.st_size),
+                         (original.st_ino, original.st_mtime_ns, original.st_size))
+
+    def test_response_wait_does_not_overshoot_deadline(self):
+        client = self.client(self.root)
+        now = 0.0
+        client.deadline = .025
+
+        def advance(delay):
+            nonlocal now
+            now += delay or .00001
+
+        with patch.object(sdk.time, "monotonic", side_effect=lambda: now), \
+             patch.object(sdk.time, "sleep", side_effect=advance):
+            with self.assertRaisesRegex(sdk.InfrastructureError, "Protected-stage broker timed out"):
+                client.request("run", stage="echo", inputs={})
+        self.assertEqual(now, client.deadline)
+
+    def test_idle_broker_stops_cleanly(self):
+        broker = self.broker()
+        waiting = threading.Event()
+        wait = broker.stop_event.wait
+
+        def observe_wait(delay):
+            if delay >= .02:
+                waiting.set()
+            return wait(delay)
+
+        with patch.object(broker.stop_event, "wait", side_effect=observe_wait), broker:
+            self.assertTrue(waiting.wait(.5))
+            broker.stop_event.set()
+            broker.thread.join(timeout=.1)
+            self.assertFalse(broker.thread.is_alive())
+        self.assertIsNone(broker.failure)
+
+    def broker(self):
+        engine = SimpleNamespace(logs=self.root / "logs", env={
+            "protected_stages": {}, "limits": {"scorer": {"timeout_seconds": 10}},
+        })
+        return stages.Broker(author, engine, "echo", self.root, self.root, self.root)
+
+    def client(self, channel):
+        with patch.dict(os.environ, {"OPENRSI_STAGES": str(channel), "OPENRSI_STAGES_TIMEOUT": "10"}):
+            return sdk.Stages()
 
     def test_file_handoff_never_uses_network_and_preserves_request_identity(self):
         path = self.root / "handoff.json"
