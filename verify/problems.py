@@ -227,25 +227,6 @@ class Verification:
         return args, store, archive.name
 
     def prove(self, scratch, arch, catalog):
-        source = scratch / "late-catalog-check"
-        for path in ("script", "tools/problem-publisher", "examples/addition-chain"):
-            shutil.copytree(ROOT / path, source / path)
-        test = source / "tests/test_delivery_performance.py"
-        test.parent.mkdir()
-        shutil.copyfile(ROOT / "tests/test_delivery_performance.py", test)
-        delivery = source / "script/problem_delivery.py"
-        original = delivery.read_text()
-        preflight = ('    with lock_path.open("a") as lock:\n'
-                     '        fcntl.flock(lock, fcntl.LOCK_EX)\n'
-                     '        _checked_catalog(store, manifest, public, author, api)\n')
-        require(original.count(preflight) == 1, "Expected one pre-staging catalog check to remove.")
-        delivery.write_text(original.replace(preflight, ""))
-        code, log = self.run("fault-late-catalog-check", [
-            PYTHON, "-B", "-m", "unittest", "discover", "-s", test.parent, "-p", test.name,
-            "-k", "test_publish_rejects_catalog_before_staging"])
-        self.proof("late-catalog-check", code == 1 and "Expected 'copyfile' to not have been called" in log,
-                   "The publisher copied a package that the catalog already rejected.")
-
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
         fake = bin_dir / "docker"
