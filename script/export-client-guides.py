@@ -23,17 +23,13 @@ def export(repository, revision):
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
         def read_blob(path):
             name = f"{commit}:{path}"
-            request = name.encode()
-            batch.stdin.write(request + b"\n")
+            batch.stdin.write(name.encode() + b"\n")
             batch.stdin.flush()
             header = batch.stdout.readline()
-            fields = re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) ([0-9]+)\n", header)
-            if header == request + b" missing\n" or (fields and fields[1] != b"blob"):
-                # Preserve git show's diagnostic and exception on invalid paths.
-                json.loads(git("show", name))
-            if not fields or fields[1] != b"blob":
-                raise ValueError("Invalid Git blob response.")
-            size = int(fields[2])
+            fields = re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64}) blob ([0-9]+)\n", header)
+            if not fields:
+                return git("show", name)
+            size = int(fields[1])
             raw = batch.stdout.read(size)
             if len(raw) != size or batch.stdout.read(1) != b"\n":
                 raise ValueError("Invalid Git blob response.")

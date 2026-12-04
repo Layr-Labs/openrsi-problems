@@ -91,6 +91,14 @@ class DeliveryPerformanceTests(unittest.TestCase):
         with patch.object(delivery, "export_image", side_effect=export_image):
             return delivery.prepare(author, self.folder, self.definition, "fixture", self.output)
 
+    def test_hashing_writer_counts_only_bytes_written(self):
+        stream = io.BytesIO()
+        writer = delivery._HashingWriter(stream)
+        with patch.object(stream, "write", side_effect=lambda data: io.BytesIO.write(stream, data[:3])):
+            self.assertEqual(writer.write(b"abcdef"), 3)
+        self.assertEqual(writer.tell(), len(stream.getvalue()))
+        self.assertEqual(writer.digest.digest(), hashlib.sha256(stream.getvalue()).digest())
+
     def test_prepare_writes_legacy_tar_and_manifest_without_rereading(self):
         legacy = self.root / self.package.name
         with tarfile.open(legacy, "w", format=tarfile.USTAR_FORMAT) as archive:
@@ -189,6 +197,26 @@ class DeliveryPerformanceTests(unittest.TestCase):
                 self.assertEqual(json.loads(self.catalog.read_bytes()), expected)
                 self.assertFalse(any(path.is_dir() for path in self.store.iterdir()))
 
+    def test_publish_rejects_catalog_before_staging(self):
+        manifest = self.prepare()
+        signed = sign(self.key, manifest)
+        result = (manifest, {"verification_gaps": []})
+        for packages, kind, message in [
+            ([signed], ValueError, "Release already exists; choose a new release identifier."),
+            ([signed] * 100, ValueError, "Invalid or full v1 catalog."),
+            ([{**signed, "signature": "ff" * 64}], api.Rejected, "Problem publisher signature or manifest is invalid."),
+        ]:
+            with self.subTest(message=message):
+                author.write_json(self.catalog, {"version": 1, "packages": packages})
+                with (patch.object(delivery, "verified_delivery", return_value=result),
+                      patch.object(shutil, "copyfile", wraps=shutil.copyfile) as copied,
+                      patch.object(api, "extract", wraps=api.extract) as extracted):
+                    with self.assertRaises(kind) as error:
+                        delivery.publish(self.output, self.folder, self.key_path, self.store, author)
+                    self.assertEqual(str(error.exception), message)
+                    copied.assert_not_called()
+                    extracted.assert_not_called()
+
     def test_publish_reports_existing_release_before_staging_error(self):
         manifest = self.prepare()
         author.write_json(self.catalog, {"version": 1, "packages": [sign(self.key, manifest)]})
@@ -264,17 +292,28 @@ class DeliveryPerformanceTests(unittest.TestCase):
     def test_guides_preserve_missing_and_non_blob_errors(self):
         missing = "beta/missing/content/problem/authoring.json"
         non_blob = "beta/tree/content/problem/authoring.json"
+        empty = "beta/empty/content/problem/authoring.json"
+        gitlink = "beta/gitlink/content/problem/authoring.json"
         tree = self.root / non_blob
         tree.mkdir(parents=True)
         (tree / "member").write_text("file")
+        (self.root / empty).parent.mkdir(parents=True)
+        (self.root / empty).touch()
         git = guide_fixture(self.root, [missing])
         path = self.root / "catalog/legacy-guides.json"
-        for source, kind in [(missing, subprocess.CalledProcessError), (non_blob, json.JSONDecodeError)]:
+        for source, kind in [
+            (missing, subprocess.CalledProcessError),
+            (non_blob, json.JSONDecodeError),
+            (empty, json.JSONDecodeError),
+            (gitlink, subprocess.CalledProcessError),
+        ]:
             with self.subTest(source=source):
                 value = author.json_read(path)
                 value["packages"][0]["source"] = source
                 author.write_json(path, value)
                 git("add", ".")
+                if source == gitlink:
+                    git("update-index", "--add", "--cacheinfo", f"160000,{'1' * len(git('rev-parse', 'HEAD').strip())},{gitlink}")
                 git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                     "-c", "commit.gpgsign=false", "commit", "--amend", "--no-edit", "-q")
                 commit = git("rev-parse", "HEAD").decode().strip()

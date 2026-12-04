@@ -1,6 +1,6 @@
 """Immutable payload preparation and publication; signatures stay outside the payload."""
 import base64
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 import gzip
 import hashlib
 import os
@@ -46,7 +46,7 @@ class _HashingWriter:
 
     def write(self, data):
         written = self.stream.write(data)
-        self.digest.update(data)
+        self.digest.update(memoryview(data)[:written])
         self.size += written
         return written
 
@@ -398,6 +398,18 @@ def verified_delivery(directory, folder, author):
     return manifest, report
 
 
+def _checked_catalog(store, manifest, public, author, api):
+    path = store / "catalog.json"
+    catalog = author.json_read(path, 4 * 1024**2) if path.exists() else {"version": 1, "packages": []}
+    if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
+        raise ValueError("Invalid or full v1 catalog.")
+    for item in catalog["packages"]:
+        previous = api.verify(item, public)
+        if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
+            raise ValueError("Release already exists; choose a new release identifier.")
+    return catalog
+
+
 def publish(directory, folder, key_path, store, author):
     """Operator action: sign verified bytes without Docker, builds, or repackaging."""
     import fcntl
@@ -418,26 +430,17 @@ def publish(directory, folder, key_path, store, author):
     if store.resolve() == directory.resolve() or store.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Keep the publication store separate from delivery and source.")
     store.mkdir(parents=True, exist_ok=True)
-    with ExitStack() as cleanup:
-        stage_error = None
-        try:
-            stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=store)))
-            shutil.copyfile(directory / "package.tar", stage / "package.tar")
-            api.extract(stage / "package.tar", stage / "check", manifest)
-        except Exception as error:
-            stage_error = error
-        with (store / ".publish.lock").open("a") as lock:
+    lock_path = store / ".publish.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _checked_catalog(store, manifest, public, author, api)
+    with tempfile.TemporaryDirectory(dir=store) as temporary:
+        stage = Path(temporary)
+        shutil.copyfile(directory / "package.tar", stage / "package.tar")
+        api.extract(stage / "package.tar", stage / "check", manifest)
+        with lock_path.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            catalog_path = store / "catalog.json"
-            catalog = author.json_read(catalog_path, 4 * 1024**2) if catalog_path.exists() else {"version": 1, "packages": []}
-            if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
-                raise ValueError("Invalid or full v1 catalog.")
-            for item in catalog["packages"]:
-                previous = api.verify(item, public)
-                if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
-                    raise ValueError("Release already exists; choose a new release identifier.")
-            if stage_error is not None:
-                raise stage_error
+            catalog = _checked_catalog(store, manifest, public, author, api)
             target = store / (manifest["archive"]["sha256"] + ".tar")
             if target.exists():
                 if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
@@ -447,7 +450,7 @@ def publish(directory, folder, key_path, store, author):
             catalog["packages"].append(envelope)
             if len(canonical(catalog)) > 4 * 1024**2:
                 raise ValueError("Catalog exceeds the v1 size limit.")
-            author.write_json(catalog_path, catalog)
+            author.write_json(store / "catalog.json", catalog)
     return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
             "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,
             "qualification_backend": report["runtime"]["backend"]}
