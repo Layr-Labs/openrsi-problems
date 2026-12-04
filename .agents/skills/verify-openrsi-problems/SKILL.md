@@ -34,12 +34,13 @@ make verify
 - The `head-drift-during-verify` fault uses Git alone to check that verification rejects a clean checkout after a commit change and names both commits.
 - The test suite sets Git environment variables that point at a second clean repository and checks that verification still rejects edits and commit changes in the checkout under test.
 - The `duplicate-authorized-skip` fault uses synthetic unittest output. It checks that verification rejects a repeated Consensus skip and names the test.
+- The `final-sweep-failure` fault calls the verifier's final sweep-and-discard step in a disposable directory and simulates a sweep failure. It checks that the run fails, records the sweep error, and keeps the diagnostic archive byte for byte. This fault runs without Docker.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
 
 ## Evidence
 
 - Read `.verify/evidence.json` for the latest verify or prove run. Read the linked run directory for exact commands, source and tool pins, image IDs, limits, grades, file hashes, skips and logs.
-- A pass prints one provenance line. Read the child log when a check fails. Passing runs retain archive hashes, reports and logs, then discard the large archives.
+- A pass prints one provenance line. Read the child log when a check fails. After all checks and the final image sweep succeed, the verifier discards the large archives and retains their hashes, reports and logs.
 
 ## Cleanup
 
