@@ -27,6 +27,8 @@ PROTECTED = ROOT / "examples/protected-stages"
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
+# Prevent clean-tree checks from running a host fsmonitor daemon.
+GIT_SAFE = ["git", "-c", "core.fsmonitor=false"]
 
 
 class VerificationError(ValueError):
@@ -69,9 +71,13 @@ def fixture_base_image():
 
 
 class Verification:
-    def __init__(self, directory):
+    def __init__(self, directory, *, cwd=None):
         self.directory = directory
-        self.env = dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
+        self.cwd = ROOT if cwd is None else cwd
+        self.start_head = None
+        # Prevent inherited GIT_DIR or GIT_WORK_TREE from redirecting verification to another repository.
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
                         OPENRSI_VERIFY_IMAGE_SCOPE=uuid.uuid4().hex)
         self.evidence = {"version": 1, "passed": False, "commands": [], "checks": {},
                          "skips": {}, "faults": {}, "counts": {"fixtures": 0, "grades": 0}}
@@ -89,7 +95,7 @@ class Verification:
         print(f"Running {name}", flush=True)
         started = time.monotonic()
         with log.open("wb") as stream:
-            result = subprocess.run(argv, cwd=ROOT, env={**self.env, **record.get("environment", {})},
+            result = subprocess.run(argv, cwd=self.cwd, env={**self.env, **record.get("environment", {})},
                                     stdout=stream, stderr=subprocess.STDOUT)
         record.update(exit_code=result.returncode, wall_seconds=round(time.monotonic() - started, 3))
         return result.returncode, log.read_text(errors="replace")
@@ -100,8 +106,18 @@ class Verification:
         return output
 
     def clean_tree(self, phase):
-        status = self.must_run(f"git-status-{phase}", ["git", "status", "--porcelain", "--untracked-files=all"])
+        toplevel = self.must_run(f"git-toplevel-{phase}", [*GIT_SAFE, "rev-parse", "--show-toplevel"]).removesuffix("\n")
+        require(Path(toplevel).resolve() == self.cwd.resolve(),
+                f"Verification requires the checkout root ({phase}). Git found {toplevel}, expected {self.cwd}.")
+        status = self.must_run(f"git-status-{phase}", [*GIT_SAFE, "status", "--porcelain", "--untracked-files=all"])
         require(not status, f"Verification requires a clean checkout ({phase}).\n{status.rstrip()}")
+        head = self.must_run(f"git-head-{phase}", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip()
+        if phase == "start":
+            self.start_head = head
+        else:
+            require(self.start_head is not None, f"Verification has no starting HEAD ({phase}).")
+            require(head == self.start_head,
+                    f"HEAD changed during verification ({phase}) from {self.start_head} to {head}.")
 
     def doctor(self, scratch):
         arch = native_architecture()
@@ -118,7 +134,8 @@ class Verification:
         require(runtime["daemon_architecture"] == arch and runtime["os"] == "linux",
                 "Verification requires a local Linux Docker engine on the host architecture.")
         self.evidence["pins"] = {
-            "problems_commit": self.must_run("git-head", ["git", "rev-parse", "HEAD"]).strip(),
+            "problems_commit": self.start_head or self.must_run(
+                "git-head", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip(),
             "working_tree": "",
             "authoring_tools_sha256": problem_delivery.tools_hash(),
             "uv_lock_sha256": problem_delivery.file_hash(ROOT / "uv.lock"),
@@ -252,7 +269,35 @@ class Verification:
                    and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
                    "The child check reported the corrupt dependency manifest cleanly.")
 
+    def prove_head_drift(self, scratch):
+        name = "head-drift-during-verify"
+        repo = scratch / name
+        repo.mkdir()
+        logs = self.directory / f"fault-{name}"
+        logs.mkdir()
+        probe = Verification(logs, cwd=repo)
+        probe.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                         GIT_CEILING_DIRECTORIES=str(scratch))
+        commit = ["git", "-c", "user.name=Verification Probe", "-c", "user.email=verify@example.invalid",
+                  "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m"]
+        error = ""
+        try:
+            probe.must_run("git-init", ["git", "init", "--quiet", "--template="])
+            probe.must_run("git-commit-start", [*commit, "Start verification"])
+            probe.clean_tree("start")
+            probe.must_run("git-commit-end", [*commit, "Advance HEAD during verification"])
+            head = probe.must_run("git-head-advanced", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip()
+            try:
+                probe.clean_tree("end")
+            except VerificationError as failure:
+                error = str(failure)
+        finally:
+            self.evidence["commands"].extend(probe.evidence["commands"])
+        self.proof(name, error == f"HEAD changed during verification (end) from {probe.start_head} to {head}.",
+                   "Verification rejected the clean checkout and named both commits.")
+
     def prove(self, scratch, arch, catalog):
+        self.prove_head_drift(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
