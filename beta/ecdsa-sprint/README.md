@@ -46,11 +46,13 @@ and model access. Smaller caps are allowed. Local evidence must match the harnes
 and cover the requested remote budget. Authenticate with the **dev** service;
 this track does not change production.
 
-The dev server rejects requests over either cap before queueing. Its active run
-feed includes only the exact problem contract and runs requested within both
-caps, so a long research run that stopped early cannot qualify. Historical
-records remain available through their evaluation URLs and
-[`/public/runs?scope=all`](https://3.21.93.126/public/runs?scope=all).
+The original ECDSA track keeps its rules and full history. Sprint is a separate
+comparison track: [`/public/runs?track=ecdsa-sprint`](https://3.21.93.126/public/runs?track=ecdsa-sprint)
+includes only runs against the exact contract requested within both caps. A
+larger-cap run that stopped early cannot qualify. Eligible runs can appear on
+both boards. The server derives eligibility from the recorded request; no
+harness-supplied track label is needed. The original feed remains at
+[`/public/runs`](https://3.21.93.126/public/runs).
 
 `track.json` is an operator deployment policy that reuses a published problem.
 It is not a standalone `definition.json` package or a second source for the
