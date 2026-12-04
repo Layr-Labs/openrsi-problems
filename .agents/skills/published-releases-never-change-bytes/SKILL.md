@@ -73,7 +73,7 @@ The passing `no-retirement` run must reach a live conflict rejected by each writ
 
 ## How a release can change bytes
 
-Use `/statechart` to read the TLC results. It keeps exploring after a break, so it reports more states than the table above. Follow the shortest trace through the source before calling a rule break a code finding.
+Read the `State N:` lines that a failing run prints, or the `.out` logs that `--out DIR` retains. Follow the shortest trace through the source before calling a rule break a code finding.
 
 1. A publisher reads the live catalog and sees no matching pair.
 2. The publisher appends the row for digest A and replaces the live catalog.
@@ -87,7 +87,7 @@ With a direct legacy call, both writers can pass the live check before either re
 
 ## Update the checks
 
-Use `/maintain-formal-verification-skill` when a covered step changes. Map it to the model before updating the pins. Run the baseline and `--prove` on the intended code shape. The proof command checks the real retirement sequence and every baseline configuration. It then makes two deliberate breaks, each in its own scratch copy:
+When a covered step changes, map it to the model before updating the pins. Run the baseline and `--prove` on the intended code shape. The proof command checks the real retirement sequence and every baseline configuration. It then makes two deliberate breaks, each in its own scratch copy:
 
 - It removes the duplicate loop from `_checked_catalog`, which must turn only `PreparedLiveGuard` FALSE.
 - It makes `publish` reuse the catalog it read before the package copy, which must turn only `PreparedStoreLock` FALSE.

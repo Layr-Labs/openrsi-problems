@@ -116,6 +116,13 @@ def parse(source_root, path):
         raise OutOfSync(f"Cannot read {path}: {error}") from error
 
 
+def file_sha256(path):
+    try:
+        return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+    except OSError as error:
+        raise OutOfSync(f"Cannot read {path}: {error}") from error
+
+
 def function(module, name):
     matches = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == name]
     require(len(matches) == 1, f"Expected one top-level {name} function")
@@ -361,7 +368,9 @@ def tools(work):
     with os.fdopen(os.open(jar, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise RuntimeError(f"TLC jar is not a regular file: {jar}")
-        contents = stream.read(JAR_READ_LIMIT)  # a longer file cannot match the pinned digest
+        contents = stream.read(JAR_READ_LIMIT + 1)
+    if len(contents) > JAR_READ_LIMIT:
+        raise RuntimeError(f"TLC jar is larger than {JAR_READ_LIMIT} bytes: {jar}")
     digest = hashlib.sha256(contents).hexdigest()
     if digest != TLA2TOOLS_SHA256:
         raise RuntimeError(f"TLC jar SHA-256 mismatch for {jar}: {digest}")
@@ -378,8 +387,9 @@ def run_tlc(work, toolchain, label, constants, rule):
                               "    TypeOK", f"    {rule}", "CHECK_DEADLOCK FALSE", ""]))
     java, jar = toolchain
     result = subprocess.run(
+        # TLC's scratch states go beside the private jar, which is deleted on exit, never into --out.
         [str(java), "-Xmx512m", "-XX:+UseParallelGC", "-jar", str(jar), "-workers", "1",
-         "-metadir", str(work / "meta" / label), "-config", cfg.name, SPEC.name],
+         "-metadir", str(jar.parent / "meta" / label), "-config", cfg.name, SPEC.name],
         cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
     )
     output = result.stdout
@@ -475,15 +485,18 @@ def main():
         facts = read_facts(ROOT)
         print("Code facts: " + ", ".join(f"{name}={str(value).upper()}" for name, value in facts.items()))
         changed = [f"  {path} is now {digest}" for path, pin in {**COVERED_FILES, **CONTEXT_FILES}.items()
-                   if (digest := hashlib.sha256((ROOT / path).read_bytes()).hexdigest()) != pin]
+                   if (digest := file_sha256(path)) != pin]
         if changed:
-            print("DRIFT: these files changed since their SHA-256 was pinned in check.py\n" + "\n".join(changed))
+            sys.stdout.flush()  # keep the facts line ahead of DRIFT when both streams share a pipe
+            print("DRIFT: these files changed since their SHA-256 was pinned in check.py\n" + "\n".join(changed),
+                  file=sys.stderr)
             if not args.allow_drift:
                 return 2
         if args.facts:
             return 0
         with tempfile.TemporaryDirectory(prefix="published-releases-never-change-bytes-") as temporary:
-            return run(args, facts, Path(temporary))
+            # resolve: TLC runs from another directory, so a relative TMPDIR would break -jar.
+            return run(args, facts, Path(temporary).resolve())
     except (OutOfSync, SyntaxError) as error:
         print(f"OUT OF SYNC: {error}", file=sys.stderr)
         return 2
