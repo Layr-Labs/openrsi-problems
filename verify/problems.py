@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -515,24 +516,38 @@ raise SystemExit(24)
                           ["docker", "image", "rm", "--no-prune", *images])
 
     def discard_archives(self):
-        run_root = self.directory.resolve()
+        run_root = self.directory.resolve(strict=True)
         archives = []
+        seen = set()
         for check in self.evidence["checks"].values():
             files = check.get("files")
             require(isinstance(files, dict), "Archive cleanup requires a report file map.")
+            names = [name for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz") if name in files]
+            if not names:
+                continue
+            require(isinstance(check.get("report"), str), "Archive cleanup requires a report path.")
             report = ROOT / check["report"]
             require(report.name == "report.json", f"Unexpected archive report path: {report}")
-            for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz"):
-                if name in files:
-                    archive = report.with_name(name)
-                    require(not archive.is_symlink(), f"Refusing to discard a symlinked archive: {archive}")
-                    parent = archive.parent.resolve(strict=True)
-                    require(parent.is_relative_to(run_root), f"Archive is outside this verification run: {archive}")
-                    archives.append((archive, parent / name))
+            try:
+                parent = report.parent.resolve(strict=True)
+            except OSError as error:
+                raise VerificationError(f"Cannot resolve archive directory for {report}: {error}") from error
+            require(parent.is_relative_to(run_root), f"Archive report is outside this verification run: {report}")
+            for name in names:
+                resolved = parent / name
+                try:
+                    info = os.lstat(resolved)
+                except OSError as error:
+                    raise VerificationError(f"Cannot inspect archive {resolved}: {error}") from error
+                require(not stat.S_ISLNK(info.st_mode), f"Refusing to discard a symlinked archive: {resolved}")
+                require(stat.S_ISREG(info.st_mode), f"Archive is not a regular file: {resolved}")
+                require(resolved not in seen, f"Duplicate archive target: {resolved}")
+                seen.add(resolved)
+                archives.append(resolved)
         discarded = self.evidence["discarded_archives"] = []
-        for archive, resolved in archives:
-            resolved.unlink()
-            discarded.append(self.relative(archive) if archive.is_relative_to(ROOT) else str(archive))
+        for path in archives:
+            path.unlink()
+            discarded.append(self.relative(path))
 
     def finish_run(self, checks_passed):
         try:
@@ -587,14 +602,11 @@ def main():
                         raise
                     verify.evidence["cleanup_error"] = str(error)
                     print(f"Scratch cleanup failed: {error}", file=sys.stderr)
+            verify.clean_tree("end")
             if options.doctor:
                 verify.evidence["passed"] = True
-                return 0
-            verify.clean_tree("end")
-            checks_passed = True
-        except RUN_ERRORS as error:
-            verify.evidence["error"] = str(error)
-            print(f"FAIL {error}", file=sys.stderr)
+            else:
+                checks_passed = True
         finally:
             if not options.doctor:
                 verify.finish_run(checks_passed)

@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -7,23 +7,63 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify import problems
 
 REPORT_BYTES = b'{"result": "passed"}\n'
+PINS = {
+    "problems_commit": "commit", "base_image": "image", "enchantment": "reader",
+    "python": "3", "uv": "uv", "docker": "docker",
+}
 
 
 class KeepArchiveOnSweepFailureTests(unittest.TestCase):
+    def test_doctor_reports_pass_only_after_end_check(self):
+        def record_pins(verify, scratch):
+            verify.evidence["pins"] = PINS.copy()
+            return "arm64"
+
+        for end_error in (None, problems.VerificationError("checkout changed during doctor")):
+            with (self.subTest(end_error=end_error),
+                  tempfile.TemporaryDirectory() as temporary,
+                  patch.object(problems, "ROOT", Path(temporary).resolve()),
+                  patch.object(sys, "argv", ["verify/problems.py", "--doctor"]),
+                  redirect_stdout(io.StringIO()) as stdout,
+                  redirect_stderr(io.StringIO()) as stderr,
+                  patch.object(problems.Verification, "clean_tree", side_effect=[None, end_error]) as clean_tree,
+                  patch.object(problems.Verification, "doctor", autospec=True, side_effect=record_pins) as doctor,
+                  patch.object(problems.Verification, "drive") as drive,
+                  patch.object(problems.Verification, "sweep_scoped_images") as sweep,
+                  patch.object(problems.Verification, "discard_archives") as discard):
+                exit_code = problems.main()
+
+                self.assertEqual(clean_tree.call_args_list, [call("start"), call("end")])
+                doctor.assert_called_once()
+                drive.assert_not_called()
+                sweep.assert_not_called()
+                discard.assert_not_called()
+                evidence_path, = (problems.ROOT / ".verify/runs").glob("doctor-*/evidence.json")
+                evidence = json.loads(evidence_path.read_text())
+                if end_error is None:
+                    self.assertEqual(exit_code, 0)
+                    self.assertIs(evidence["passed"], True)
+                    self.assertRegex(stdout.getvalue(), r"^PASS commit=commit ")
+                    self.assertTrue(stdout.getvalue().endswith(f" evidence={evidence_path.relative_to(problems.ROOT)}\n"))
+                    self.assertEqual(stderr.getvalue(), "")
+                else:
+                    self.assertEqual(exit_code, 1)
+                    self.assertIs(evidence["passed"], False)
+                    self.assertEqual(evidence["error"], str(end_error))
+                    self.assertNotIn("PASS ", stdout.getvalue())
+                    self.assertEqual(stderr.getvalue(), f"FAIL {end_error}\n")
+
     def run_verification(self, archives, *, sweep_error=None, drive_error=None, expected_exception=None):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
 
         def doctor(verify, scratch):
-            verify.evidence["pins"] = {
-                "problems_commit": "commit", "base_image": "image", "enchantment": "reader",
-                "python": "3", "uv": "uv", "docker": "docker",
-            }
+            verify.evidence["pins"] = PINS.copy()
             return "arm64"
 
         def drive(verify, scratch, arch, prove):
@@ -159,9 +199,13 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                     self.assert_archives_intact(run, archives)
 
     def test_discard_refuses_outside_reports_and_archive_symlinks(self):
-        for location in ("outside report", "linked directory", "linked archive"):
+        for location in (
+            "outside report", "linked directory", "linked archive", "relative traversal",
+            "wrong report name", "non-string report", "non-dict files", "missing archive",
+            "directory archive", "duplicate archive",
+        ):
             with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
+                root = Path(temporary).resolve()
                 run = root / "run"
                 run.mkdir()
                 outside = root / "outside"
@@ -170,6 +214,15 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                 archive.write_bytes(b"outside archive")
                 report = outside / "report.json"
                 report.write_bytes(REPORT_BYTES)
+                valid = run / "valid"
+                valid.mkdir()
+                valid_archive = valid / archive.name
+                valid_archive.write_bytes(b"earlier archive")
+                valid_report = valid / report.name
+                valid_report.write_bytes(REPORT_BYTES)
+                files = {archive.name: {}}
+                if location == "relative traversal":
+                    report = Path("run/../outside") / report.name
                 if location == "linked directory":
                     link = run / "linked"
                     link.symlink_to(outside, target_is_directory=True)
@@ -178,12 +231,30 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                     report = run / report.name
                     report.write_bytes(REPORT_BYTES)
                     report.with_name(archive.name).symlink_to(archive)
+                if location == "wrong report name":
+                    report = run / "wrong.json"
+                if location == "non-dict files":
+                    files = [archive.name]
+                if location in ("missing archive", "directory archive"):
+                    report = run / "report.json"
+                    report.write_bytes(REPORT_BYTES)
+                    if location == "directory archive":
+                        report.with_name(archive.name).mkdir()
+                if location == "duplicate archive":
+                    report = run / "valid/../valid" / report.name
                 verify = problems.Verification(run)
-                verify.evidence["checks"]["fixture"] = {"report": str(report), "files": {archive.name: {}}}
+                verify.evidence["checks"]["valid"] = {
+                    "report": str(valid_report.relative_to(root)), "files": {archive.name: {}},
+                }
+                verify.evidence["checks"]["fixture"] = {
+                    "report": None if location == "non-string report" else str(report), "files": files,
+                }
 
-                with self.assertRaises(problems.VerificationError):
+                with patch.object(problems, "ROOT", root), self.assertRaises(problems.VerificationError):
                     verify.discard_archives()
 
+                self.assertEqual(valid_archive.read_bytes(), b"earlier archive")
+                self.assertNotIn("discarded_archives", verify.evidence)
                 self.assertEqual(archive.read_bytes(), b"outside archive")
                 if location == "linked archive":
                     self.assertTrue(report.with_name(archive.name).is_symlink())
