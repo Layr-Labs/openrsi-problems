@@ -252,8 +252,52 @@ class Verification:
                    and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
                    "The child check reported the corrupt dependency manifest cleanly.")
 
-    def prove(self, scratch, arch, catalog):
+    def prove_republish_retired(self, scratch, echo_delivery):
+        name = "republish-retired-release"
+        directory = scratch / "republish-retired"
+        directory.mkdir()
+        store, key, source = directory / "catalog", directory / "test.key", directory / "source.json"
+        publisher = [PYTHON, "script/publish-problem.py"]
+        release = [*publisher, "release-prepared", "--key", key, "--store", store, "--problem", ECHO, "--delivery"]
+        try:
+            self.must_run(f"fault-{name}-init", [*publisher, "init", "--key", key, "--source", source,
+                                                 "--url", "http://127.0.0.1/catalog.json"])
+            signed = json.loads(self.must_run(f"fault-{name}-publish", [*release, echo_delivery]))
+            self.must_run(f"fault-{name}-retire", [*publisher, "retire", "--store", store, "--source", source,
+                                                   "--id", signed["id"], "--release", signed["release"]])
+            history = (store / "history.json").read_bytes()
+            rows = json.loads(history)["packages"]
+            manifest = problem.json_read(echo_delivery / "manifest.json", 128 * 1024)
+            require(problem.json_read(store / "catalog.json")["packages"] == [] and len(rows) == 1
+                    and problem_delivery.package_api().verify(rows[0], problem.json_read(source)["public_key"])
+                    == manifest, "Retirement must empty the catalog and keep the signed release in history.json.")
+            # Same id and release, other bytes: the package gains one empty file. The manifest and the
+            # report name the new archive, so the delivery checks pass and only the history can refuse it.
+            changed = directory / "delivery"
+            shutil.copytree(echo_delivery, changed)
+            package = changed / "package.tar"
+            with tarfile.open(package, "a", format=tarfile.USTAR_FORMAT) as archive:
+                archive.addfile(tarfile.TarInfo("problem/republished"))
+            digest = problem_delivery.file_hash(package)
+            manifest["archive"] = {"sha256": digest, "bytes": package.stat().st_size}
+            (changed / "manifest.json").write_bytes(check_contract.canonical(manifest))
+            report = problem.json_read(changed / "report.json", 4 * 1024**2)
+            report["payload_sha256"] = report["files"]["package.tar"] = digest
+            report["files"]["manifest.json"] = problem_delivery.file_hash(changed / "manifest.json")
+            problem.write_json(changed / "report.json", report)
+            code, log = self.run(f"fault-{name}", [*release, changed])
+        finally:
+            key.unlink(missing_ok=True)
+        refusal = "ValueError: Release was already published with different contents; choose a new release identifier."
+        self.proof(name, code == 1 and log.rstrip().endswith(refusal)
+                   and problem.json_read(store / "catalog.json")["packages"] == []
+                   and (store / "history.json").read_bytes() == history
+                   and [path.name for path in store.glob("*.tar")] == [signed["package_sha256"] + ".tar"],
+                   "The publisher refused other bytes for a retired release and left its history as signed.")
+
+    def prove(self, scratch, arch, catalog, echo_delivery):
         self.prove_corrupt_gzip_manifest(scratch)
+        self.prove_republish_retired(scratch, echo_delivery)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
         fake = bin_dir / "docker"
@@ -404,7 +448,7 @@ raise SystemExit(24)
         require(grade_rows(prepared) == grade_rows(echo), "Native and package Echo grades differ.")
         catalog = self.sign_and_read(scratch, echo_delivery)
         if prove:
-            self.prove(scratch, arch, catalog)
+            self.prove(scratch, arch, catalog, echo_delivery)
 
     def sweep_scoped_images(self, sweep_name="final"):
         label = f"{problem_check.DockerChecks.VERIFY_IMAGE_LABEL}={self.env['OPENRSI_VERIFY_IMAGE_SCOPE']}"

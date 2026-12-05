@@ -34,6 +34,7 @@ def load_script(name):
 publisher = load_script("publish-problem")
 guides = load_script("export-client-guides")
 api = delivery.package_api()
+import release_history  # noqa: E402
 EVALUATOR = gzip.compress(b"Fixture evaluator", mtime=0)
 IMAGE = "sha256:" + "a" * 64
 
@@ -131,7 +132,7 @@ class DeliveryPerformanceTests(unittest.TestCase):
         target = self.store / (manifest["archive"]["sha256"] + ".tar")
         lock_path = self.store / ".publish.lock"
         real_copy, real_extract = shutil.copyfile, api.extract
-        real_read, real_hash = author.json_read, delivery.file_hash
+        real_read, real_hash = release_history._rows, delivery.file_hash
 
         def assert_unlocked():
             with lock_path.open("a") as lock:
@@ -147,7 +148,7 @@ class DeliveryPerformanceTests(unittest.TestCase):
 
         for conflict, message in [
             ("duplicate", "Release already exists; choose a new release identifier."),
-            ("full", "Invalid or full v1 catalog."),
+            ("full", "The v1 catalog is full; retire a release first."),
             ("archive", "Existing content-addressed archive is corrupt."),
             ("none", None),
         ]:
@@ -177,7 +178,7 @@ class DeliveryPerformanceTests(unittest.TestCase):
                 with (patch.object(delivery, "verified_delivery", return_value=(manifest, report)),
                       patch.object(shutil, "copyfile", side_effect=copy) as copied,
                       patch.object(api, "extract", side_effect=extract) as extracted,
-                      patch.object(author, "json_read", side_effect=read),
+                      patch.object(release_history, "_rows", side_effect=read),
                       patch.object(delivery, "file_hash", side_effect=hash_archive)):
                     if message is None:
                         delivery.publish(self.output, self.folder, self.key_path, self.store, author)
@@ -203,7 +204,7 @@ class DeliveryPerformanceTests(unittest.TestCase):
         result = (manifest, {"verification_gaps": []})
         for packages, kind, message in [
             ([signed], ValueError, "Release already exists; choose a new release identifier."),
-            ([signed] * 100, ValueError, "Invalid or full v1 catalog."),
+            ([signed] * 100, ValueError, "The v1 catalog is full; retire a release first."),
             ([{**signed, "signature": "ff" * 64}], api.Rejected, "Problem publisher signature or manifest is invalid."),
         ]:
             with self.subTest(message=message):

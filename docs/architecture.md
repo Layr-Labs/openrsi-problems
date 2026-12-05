@@ -11,7 +11,9 @@ solver UI. Enchantment owns the generic package contract and publisher;
 Dungeness owns sandbox execution. The small publisher implementation under
 `tools/problem-publisher/` is the existing pinned Enchantment distribution,
 with byte hashes in `UPSTREAM.json`. Update it from its source rather than
-editing a separate implementation here.
+editing a separate implementation here. The files that differ from that source
+are listed under `local_changes` in `UPSTREAM.json`, as
+[publishing](publishing.md#static-delivery-and-app-handoff) explains.
 
 Evaluator images and signed package archives are release artifacts. The
 publishing service retains its private signing key. Neither keys nor large

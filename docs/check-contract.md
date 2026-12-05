@@ -297,8 +297,10 @@ uv run --locked python script/publish-problem.py release-prepared \
 This validates current source/tools, all delivery hashes, successful checks and
 absence of declared verification gaps. It signs the canonical manifest, copies
 and revalidates the exact payload, and updates the catalog under the existing
-publisher lock. Signatures and catalog metadata stay outside the immutable
-payload. A changed package must be tested again.
+publisher lock. It first records the release in the store's
+[`history.json`](publishing.md#publish), so the same id and release can never
+be published with other bytes, even after retirement. Signatures and catalog
+metadata stay outside the immutable payload. A changed package must be tested again.
 
 Reports are author-controlled evidence, not cryptographic execution attestations.
 Publisher review is still required, as is separate approval of the app/runtime
