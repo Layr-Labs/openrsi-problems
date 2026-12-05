@@ -120,7 +120,7 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
 
     def seeded_archives(self, seed):
         rng = random.Random(seed)
-        names = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
+        names = problems.ARCHIVE_NAMES
         archives = {}
         for index in range(rng.randint(1, 6)):
             directory = Path(f"check-{index}-{rng.getrandbits(32):08x}")
@@ -199,11 +199,20 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                     self.assert_archives_intact(run, archives)
 
     def test_discard_refuses_outside_reports_and_archive_symlinks(self):
-        for location in (
-            "outside report", "linked directory", "linked archive", "relative traversal",
-            "wrong report name", "non-string report", "non-dict files", "missing archive",
-            "directory archive", "duplicate archive",
-        ):
+        cases = {
+            "outside report": r"^Archive report is outside this verification run:",
+            "linked directory": r"^Archive report is outside this verification run:",
+            "linked archive": r"^Refusing to discard a symlinked archive:",
+            "relative traversal": r"^Archive report is outside this verification run:",
+            "wrong report name": r"^Unexpected archive report path:",
+            "non-string report": r"^Archive cleanup requires a report path\.$",
+            "non-dict files": r"^Archive cleanup requires a report file map\.$",
+            "missing archive": r"^Cannot inspect archive ",
+            "directory archive": r"^Archive is not a regular file:",
+            "duplicate archive": r"^Duplicate archive target:",
+            "run outside repository": r"^Archive path is outside repository root:",
+        }
+        for location, pattern in cases.items():
             with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve()
                 run = root / "run"
@@ -242,15 +251,21 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                         report.with_name(archive.name).mkdir()
                 if location == "duplicate archive":
                     report = run / "valid/../valid" / report.name
+                valid_report_path = valid_report.relative_to(root)
+                if location == "run outside repository":
+                    root = root / "repository"
+                    root.mkdir()
+                    valid_report_path = valid_report
                 verify = problems.Verification(run)
                 verify.evidence["checks"]["valid"] = {
-                    "report": str(valid_report.relative_to(root)), "files": {archive.name: {}},
+                    "report": str(valid_report_path), "files": {archive.name: {}},
                 }
-                verify.evidence["checks"]["fixture"] = {
-                    "report": None if location == "non-string report" else str(report), "files": files,
-                }
+                if location != "run outside repository":
+                    verify.evidence["checks"]["fixture"] = {
+                        "report": None if location == "non-string report" else str(report), "files": files,
+                    }
 
-                with patch.object(problems, "ROOT", root), self.assertRaises(problems.VerificationError):
+                with patch.object(problems, "ROOT", root), self.assertRaisesRegex(problems.VerificationError, pattern):
                     verify.discard_archives()
 
                 self.assertEqual(valid_archive.read_bytes(), b"earlier archive")
@@ -258,6 +273,45 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
                 self.assertEqual(archive.read_bytes(), b"outside archive")
                 if location == "linked archive":
                     self.assertTrue(report.with_name(archive.name).is_symlink())
+
+    def test_discard_records_repo_relative_paths_through_symlinks(self):
+        for linked_root, linked_verify in ((True, False), (False, True), (True, True)):
+            with (self.subTest(linked_root=linked_root, linked_verify=linked_verify),
+                  tempfile.TemporaryDirectory() as temporary):
+                parent = Path(temporary).resolve()
+                repository = parent / "repository"
+                repository.mkdir()
+                root = repository
+                if linked_root:
+                    root = parent / "linked-repository"
+                    root.symlink_to(repository, target_is_directory=True)
+                verify_directory = root / ".verify"
+                if linked_verify:
+                    storage = parent / "storage"
+                    storage.mkdir()
+                    verify_directory.symlink_to(storage, target_is_directory=True)
+                run = verify_directory / "runs" / "run"
+                fixture = run / "fixture"
+                fixture.mkdir(parents=True)
+                report = fixture / "report.json"
+                report.write_bytes(REPORT_BYTES)
+                names = problems.ARCHIVE_NAMES
+                for name in names:
+                    (fixture / name).write_bytes(b"archive")
+                verify = problems.Verification(run)
+                verify.evidence["checks"] = {
+                    "archive-free": {"files": {}},
+                    "fixture": {"report": str(report.relative_to(root)), "files": {name: {} for name in names}},
+                }
+
+                with patch.object(problems, "ROOT", root):
+                    verify.discard_archives()
+
+                self.assertEqual(list(fixture.iterdir()), [report])
+                self.assertEqual(report.read_bytes(), REPORT_BYTES)
+                self.assertEqual(verify.evidence["discarded_archives"], [
+                    str(fixture.relative_to(root) / name) for name in names
+                ])
 
     def test_earlier_failure_runs_sweep_and_keeps_archives(self):
         archives = {Path("fixture/reference.tar.gz"): b"archive from earlier check"}

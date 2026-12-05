@@ -27,6 +27,7 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+ARCHIVE_NAMES = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
@@ -517,12 +518,11 @@ raise SystemExit(24)
 
     def discard_archives(self):
         run_root = self.directory.resolve(strict=True)
-        archives = []
-        seen = set()
+        archives = {}
         for check in self.evidence["checks"].values():
             files = check.get("files")
             require(isinstance(files, dict), "Archive cleanup requires a report file map.")
-            names = [name for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz") if name in files]
+            names = [name for name in ARCHIVE_NAMES if name in files]
             if not names:
                 continue
             require(isinstance(check.get("report"), str), "Archive cleanup requires a report path.")
@@ -541,13 +541,16 @@ raise SystemExit(24)
                     raise VerificationError(f"Cannot inspect archive {resolved}: {error}") from error
                 require(not stat.S_ISLNK(info.st_mode), f"Refusing to discard a symlinked archive: {resolved}")
                 require(stat.S_ISREG(info.st_mode), f"Archive is not a regular file: {resolved}")
-                require(resolved not in seen, f"Duplicate archive target: {resolved}")
-                seen.add(resolved)
-                archives.append(resolved)
+                require(resolved not in archives, f"Duplicate archive target: {resolved}")
+                try:
+                    label = self.relative(self.directory / resolved.relative_to(run_root))
+                except ValueError as error:
+                    raise VerificationError(f"Archive path is outside repository root: {resolved}") from error
+                archives[resolved] = label
         discarded = self.evidence["discarded_archives"] = []
-        for path in archives:
+        for path, label in archives.items():
             path.unlink()
-            discarded.append(self.relative(path))
+            discarded.append(label)
 
     def finish_run(self, checks_passed):
         try:
