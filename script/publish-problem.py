@@ -67,13 +67,18 @@ def main():
         catalog = strict_json((args.store / 'catalog.json').read_bytes())
         if catalog.get('version') != 1 or len(catalog['packages']) > 100: raise ValueError('Invalid catalog.')
         identities = set()
+        extracted = set()
         for envelope in catalog['packages']:
             manifest = verify(envelope, public)
             identity = (manifest['id'], manifest['release'])
             if identity in identities: raise ValueError('Duplicate release.')
             identities.add(identity)
-            with tempfile.TemporaryDirectory() as tmp:
-                extract(args.store / (manifest['archive']['sha256'] + '.tar'), Path(tmp), manifest)
+            archive = manifest['archive']
+            content = (archive['sha256'], archive['bytes'])
+            if content not in extracted:
+                with tempfile.TemporaryDirectory() as tmp:
+                    extract(args.store / (archive['sha256'] + '.tar'), Path(tmp), manifest)
+                extracted.add(content)
         print(json.dumps({'verified_packages': len(identities)}))
         return
     public = public_key(args.key)
