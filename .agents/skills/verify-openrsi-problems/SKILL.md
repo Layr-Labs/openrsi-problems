@@ -9,7 +9,7 @@ description: Run the Problems source checks, Docker grading, signed package repl
 
 Run from the repository root on Apple Silicon macOS or x86-64 Linux. Use a local Docker daemon. Prepare the Python environment from `uv.lock` with `uv sync --locked`.
 
-Start with a clean checkout. Verification reads the pinned base image from the fixture Dockerfiles. Preload it into the local daemon if it is missing. The Linux CI job preloads both architectures.
+Start with a clean checkout. Do not commit or switch branches during verification. Verification reads the pinned base image from the fixture Dockerfiles. Preload it into the local daemon if it is missing. The Linux CI job preloads both architectures.
 
 ```sh
 base=$(uv run --offline --locked python verify/problems.py --base-image)
@@ -31,12 +31,16 @@ make verify
 - The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
 - Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons, and a child check whose `docker info` prints a cannot-connect reason before its JSON object to save that reason under `Docker info --format failed:` instead of a JSON decode error.
 - The `corrupt-gzip-manifest` fault checks that the CLI exits with a failure, saves the invalid manifest error in `report.json`, and prints no traceback before Docker starts.
+- The `head-drift-during-verify` fault uses Git alone to check that verification rejects a clean checkout after a commit change and names both commits.
+- The test suite sets Git environment variables that point at a second clean repository and checks that verification still rejects edits and commit changes in the checkout under test.
+- The `duplicate-authorized-skip` fault uses synthetic unittest output. It checks that verification rejects a repeated Consensus skip and names the test.
+- The `final-sweep-failure` fault calls the verifier's final sweep-and-discard step in a disposable directory and simulates a sweep failure. It checks that the run fails, records the sweep error, and keeps the diagnostic archive byte for byte. This fault runs without Docker.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
 
 ## Evidence
 
 - Read `.verify/evidence.json` for the latest verify or prove run. Read the linked run directory for exact commands, source and tool pins, image IDs, limits, grades, file hashes, skips and logs.
-- A pass prints one provenance line. Read the child log when a check fails. Passing runs retain archive hashes, reports and logs, then discard the large archives.
+- A pass prints one provenance line. Read the child log when a check fails. After all checks and the final image sweep succeed, the verifier discards the large archives and retains their hashes, reports and logs.
 
 ## Cleanup
 

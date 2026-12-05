@@ -1,12 +1,15 @@
 """Run the model-free Problems verification loop and retain replay evidence."""
 import argparse
+import contextlib
 import gzip
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,9 +27,15 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+ARCHIVE_NAMES = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
+# Prevent clean-tree checks from running a host fsmonitor daemon.
+GIT_SAFE = ["git", "-c", "core.fsmonitor=false"]
+RUN_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
+CONSENSUS_SKIP_TEST = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
+CONSENSUS_SKIP_REASON = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
 
 
 class VerificationError(ValueError):
@@ -36,6 +45,21 @@ class VerificationError(ValueError):
 def require(condition, message):
     if not condition:
         raise VerificationError(message)
+
+
+def parse_suite_log(log, upstream_present):
+    summary = re.search(r"(?:^|\n)Ran (\d+) tests? in \d+(?:\.\d+)?s\n+OK(?: \(skipped=(\d+)\))?\n*\Z", log, re.ASCII)
+    skipped = re.findall(r"^(\w+) \(([^)\n]+)\) \.\.\. skipped (.+)$", log, re.M | re.ASCII)
+    require(summary and int(summary[1]) > 0 and int(summary[2] or 0) == len(skipped),
+            "Expected unittest success with all skips identified.")
+    skips = {}
+    for method, identity, explanation in skipped:
+        identity = identity if identity.endswith("." + method) else identity + "." + method
+        require(identity == CONSENSUS_SKIP_TEST and explanation == repr(CONSENSUS_SKIP_REASON)
+                and not upstream_present, f"Unexpected skipped test: {identity}: {explanation}")
+        require(identity not in skips, f"Duplicate skipped test: {identity}")
+        skips[identity] = CONSENSUS_SKIP_REASON
+    return int(summary[1]), skips
 
 
 def native_architecture():
@@ -69,9 +93,13 @@ def fixture_base_image():
 
 
 class Verification:
-    def __init__(self, directory):
+    def __init__(self, directory, *, cwd=None):
         self.directory = directory
-        self.env = dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
+        self.cwd = ROOT if cwd is None else cwd
+        self.start_head = None
+        # Prevent inherited GIT_DIR or GIT_WORK_TREE from redirecting verification to another repository.
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
                         OPENRSI_VERIFY_IMAGE_SCOPE=uuid.uuid4().hex)
         self.evidence = {"version": 1, "passed": False, "commands": [], "checks": {},
                          "skips": {}, "faults": {}, "counts": {"fixtures": 0, "grades": 0}}
@@ -89,7 +117,7 @@ class Verification:
         print(f"Running {name}", flush=True)
         started = time.monotonic()
         with log.open("wb") as stream:
-            result = subprocess.run(argv, cwd=ROOT, env={**self.env, **record.get("environment", {})},
+            result = subprocess.run(argv, cwd=self.cwd, env={**self.env, **record.get("environment", {})},
                                     stdout=stream, stderr=subprocess.STDOUT)
         record.update(exit_code=result.returncode, wall_seconds=round(time.monotonic() - started, 3))
         return result.returncode, log.read_text(errors="replace")
@@ -100,8 +128,18 @@ class Verification:
         return output
 
     def clean_tree(self, phase):
-        status = self.must_run(f"git-status-{phase}", ["git", "status", "--porcelain", "--untracked-files=all"])
+        toplevel = self.must_run(f"git-toplevel-{phase}", [*GIT_SAFE, "rev-parse", "--show-toplevel"]).removesuffix("\n")
+        require(Path(toplevel).resolve() == self.cwd.resolve(),
+                f"Verification requires the checkout root ({phase}). Git found {toplevel}, expected {self.cwd}.")
+        status = self.must_run(f"git-status-{phase}", [*GIT_SAFE, "status", "--porcelain", "--untracked-files=all"])
         require(not status, f"Verification requires a clean checkout ({phase}).\n{status.rstrip()}")
+        head = self.must_run(f"git-head-{phase}", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip()
+        if phase == "start":
+            self.start_head = head
+        else:
+            require(self.start_head is not None, f"Verification has no starting HEAD ({phase}).")
+            require(head == self.start_head,
+                    f"HEAD changed during verification ({phase}) from {self.start_head} to {head}.")
 
     def doctor(self, scratch):
         arch = native_architecture()
@@ -118,7 +156,8 @@ class Verification:
         require(runtime["daemon_architecture"] == arch and runtime["os"] == "linux",
                 "Verification requires a local Linux Docker engine on the host architecture.")
         self.evidence["pins"] = {
-            "problems_commit": self.must_run("git-head", ["git", "rev-parse", "HEAD"]).strip(),
+            "problems_commit": self.start_head or self.must_run(
+                "git-head", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip(),
             "working_tree": "",
             "authoring_tools_sha256": problem_delivery.tools_hash(),
             "uv_lock_sha256": problem_delivery.file_hash(ROOT / "uv.lock"),
@@ -187,23 +226,12 @@ class Verification:
         return report
 
     def suite(self, protected):
-        log = self.must_run("make-check", ["make", "check", "TEST_ARGS=-v"],
-                            env={"OPENRSI_STAGE_TEST_DELIVERY": protected})
-        count = re.search(r"Ran (\d+) tests? in [\d.]+s", log)
-        success = re.search(r"^OK(?: \(skipped=(\d+)\))?$", log, re.M)
-        skipped = re.findall(r"^(\w+) \(([^)]+)\) \.\.\. skipped (.+)$", log, re.M)
-        require(count and success and int(success[1] or 0) == len(skipped),
-                "Expected unittest success with all skips identified.")
-        optional = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
-        reason = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
-        for method, identity, explanation in skipped:
-            identity = identity if identity.endswith("." + method) else identity + "." + method
-            require(identity == optional and explanation == repr(reason)
-                    and not (ROOT / "beta/consensus-fast-full/content/problem/resources/upstream").is_dir(),
-                    f"Unexpected skipped test: {identity}: {explanation}")
-            self.evidence["skips"][identity] = reason
-        self.evidence["counts"]["unit_tests"] = int(count[1])
-        self.evidence["counts"]["unit_tests_skipped"] = len(skipped)
+        log = self.must_run("make-check", ["make", "--no-print-directory", "check", "TEST_ARGS=-v"],
+                            env={"OPENRSI_STAGE_TEST_DELIVERY": protected, "PYTHONUNBUFFERED": "1"})
+        unit_tests, skips = parse_suite_log(
+            log, upstream_present=(ROOT / "beta/consensus-fast-full/content/problem/resources/upstream").is_dir())
+        self.evidence["skips"].update(skips)
+        self.evidence["counts"].update(unit_tests=unit_tests, unit_tests_skipped=len(skips))
 
     def sign_and_read(self, scratch, echo_delivery):
         store, key, source = scratch / "catalog", scratch / "test.key", scratch / "source.json"
@@ -252,7 +280,77 @@ class Verification:
                    and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
                    "The child check reported the corrupt dependency manifest cleanly.")
 
+    def prove_head_drift(self, scratch):
+        name = "head-drift-during-verify"
+        repo = scratch / name
+        repo.mkdir()
+        logs = self.directory / f"fault-{name}"
+        logs.mkdir()
+        probe = Verification(logs, cwd=repo)
+        probe.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                         GIT_CEILING_DIRECTORIES=str(scratch))
+        commit = ["git", "-c", "user.name=Verification Probe", "-c", "user.email=verify@example.invalid",
+                  "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m"]
+        error = ""
+        try:
+            probe.must_run("git-init", ["git", "init", "--quiet", "--template="])
+            probe.must_run("git-commit-start", [*commit, "Start verification"])
+            probe.clean_tree("start")
+            probe.must_run("git-commit-end", [*commit, "Advance HEAD during verification"])
+            head = probe.must_run("git-head-advanced", [*GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"]).strip()
+            try:
+                probe.clean_tree("end")
+            except VerificationError as failure:
+                error = str(failure)
+        finally:
+            self.evidence["commands"].extend(probe.evidence["commands"])
+        self.proof(name, error == f"HEAD changed during verification (end) from {probe.start_head} to {head}.",
+                   "Verification rejected the clean checkout and named both commits.")
+
+    def prove_duplicate_authorized_skip(self):
+        name = "duplicate-authorized-skip"
+        test_class, method = CONSENSUS_SKIP_TEST.rsplit(".", 1)
+        log = (
+            f"{method} ({CONSENSUS_SKIP_TEST}) ... skipped {CONSENSUS_SKIP_REASON!r}\n"
+            f"{method} ({test_class}) ... skipped {CONSENSUS_SKIP_REASON!r}\n"
+            "\nRan 2 tests in 0.000s\n\nOK (skipped=2)\n"
+        )
+        error = ""
+        try:
+            parse_suite_log(log, upstream_present=False)
+        except VerificationError as failure:
+            error = str(failure)
+        self.proof(name, error == f"Duplicate skipped test: {CONSENSUS_SKIP_TEST}",
+                   "Verification rejected the repeated Consensus skip and named the test.")
+
+    def prove_final_sweep_failure(self, scratch):
+        name = "final-sweep-failure"
+        directory = scratch / name
+        directory.mkdir()
+        archive = directory / "package.tar"
+        original = b"diagnostic archive"
+        archive.write_bytes(original)
+        probe = Verification(directory)
+        probe.evidence["checks"][name] = {"report": str(directory / "report.json"), "files": {archive.name: {}}}
+        message = "Simulated final image sweep failure."
+
+        def fail_sweep():
+            raise VerificationError(message)
+
+        probe.sweep_scoped_images = fail_sweep
+        with contextlib.redirect_stderr(io.StringIO()):
+            probe.finish_run(checks_passed=True)
+        self.proof(name, probe.evidence["passed"] is False
+                   and probe.evidence.get("image_sweep_error") == message
+                   and probe.evidence.get("error") == message
+                   and "discarded_archives" not in probe.evidence
+                   and archive.is_file() and archive.read_bytes() == original,
+                   "A failed final image sweep marked the run failed and kept diagnostic archives intact.")
+
     def prove(self, scratch, arch, catalog):
+        self.prove_head_drift(scratch)
+        self.prove_duplicate_authorized_skip()
+        self.prove_final_sweep_failure(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
@@ -368,7 +466,7 @@ raise SystemExit(24)
             primary_error = sys.exception()
             try:
                 engine.close()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
+            except RUN_ERRORS as error:
                 if primary_error is None:
                     raise
                 build["cleanup_error"] = str(error)
@@ -419,14 +517,53 @@ raise SystemExit(24)
                           ["docker", "image", "rm", "--no-prune", *images])
 
     def discard_archives(self):
-        removed = self.evidence["discarded_archives"] = []
+        run_root = self.directory.resolve(strict=True)
+        archives = {}
         for check in self.evidence["checks"].values():
-            directory = (ROOT / check["report"]).parent
-            for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz"):
-                if name in check["files"]:
-                    path = directory / name
-                    path.unlink()
-                    removed.append(self.relative(path))
+            files = check.get("files")
+            require(isinstance(files, dict), "Archive cleanup requires a report file map.")
+            names = [name for name in ARCHIVE_NAMES if name in files]
+            if not names:
+                continue
+            require(isinstance(check.get("report"), str), "Archive cleanup requires a report path.")
+            report = ROOT / check["report"]
+            require(report.name == "report.json", f"Unexpected archive report path: {report}")
+            try:
+                parent = report.parent.resolve(strict=True)
+            except OSError as error:
+                raise VerificationError(f"Cannot resolve archive directory for {report}: {error}") from error
+            require(parent.is_relative_to(run_root), f"Archive report is outside this verification run: {report}")
+            for name in names:
+                resolved = parent / name
+                try:
+                    info = os.lstat(resolved)
+                except OSError as error:
+                    raise VerificationError(f"Cannot inspect archive {resolved}: {error}") from error
+                require(not stat.S_ISLNK(info.st_mode), f"Refusing to discard a symlinked archive: {resolved}")
+                require(stat.S_ISREG(info.st_mode), f"Archive is not a regular file: {resolved}")
+                require(resolved not in archives, f"Duplicate archive target: {resolved}")
+                try:
+                    label = self.relative(self.directory / resolved.relative_to(run_root))
+                except ValueError as error:
+                    raise VerificationError(f"Archive path is outside repository root: {resolved}") from error
+                archives[resolved] = label
+        discarded = self.evidence["discarded_archives"] = []
+        for path, label in archives.items():
+            path.unlink()
+            discarded.append(label)
+
+    def finish_run(self, checks_passed):
+        try:
+            self.sweep_scoped_images()
+        except RUN_ERRORS as error:
+            self.evidence["image_sweep_error"] = str(error)
+            if checks_passed:
+                self.evidence["error"] = str(error)
+            print(f"Scoped image sweep failed: {error}", file=sys.stderr)
+            return
+        if checks_passed:
+            self.discard_archives()
+            self.evidence["passed"] = True
 
 
 def main():
@@ -448,40 +585,43 @@ def main():
     directory = Path(tempfile.mkdtemp(prefix="doctor-" if options.doctor else "run-", dir=runs))
     verify = Verification(directory)
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
+    checks_passed = False
     try:
-        verify.clean_tree("start")
-        temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
         try:
-            scratch = Path(temporary.name)
-            verify.scratch = scratch
-            arch = verify.doctor(scratch)
-            if not options.doctor:
-                verify.drive(scratch, arch, options.prove)
+            verify.clean_tree("start")
+            temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
+            try:
+                scratch = Path(temporary.name)
+                verify.scratch = scratch
+                arch = verify.doctor(scratch)
+                if not options.doctor:
+                    verify.drive(scratch, arch, options.prove)
+            finally:
+                primary_error = sys.exception()
+                try:
+                    temporary.cleanup()
+                except OSError as error:
+                    if primary_error is None:
+                        raise
+                    verify.evidence["cleanup_error"] = str(error)
+                    print(f"Scratch cleanup failed: {error}", file=sys.stderr)
+            verify.clean_tree("end")
+            if options.doctor:
+                verify.evidence["passed"] = True
+            else:
+                checks_passed = True
         finally:
-            primary_error = sys.exception()
-            try:
-                temporary.cleanup()
-            except OSError as error:
-                if primary_error is None:
-                    raise
-                verify.evidence["cleanup_error"] = str(error)
-                print(f"Scratch cleanup failed: {error}", file=sys.stderr)
-        verify.clean_tree("end")
-        if not options.doctor:
-            verify.discard_archives()
-        verify.evidence["passed"] = True
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        verify.evidence["error"] = str(error)
+            if not options.doctor:
+                verify.finish_run(checks_passed)
+    except RUN_ERRORS as error:
+        verify.evidence.setdefault("error", str(error))
         print(f"FAIL {error}", file=sys.stderr)
+    except BaseException as error:
+        message = str(error)
+        kind = type(error).__name__
+        verify.evidence.setdefault("error", f"{kind}: {message}" if message else kind)
+        raise
     finally:
-        if not options.doctor:
-            try:
-                verify.sweep_scoped_images()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                verify.evidence["image_sweep_error"] = str(error)
-                if verify.evidence["passed"]:
-                    verify.evidence.update(passed=False, error=str(error))
-                print(f"Scoped image sweep failed: {error}", file=sys.stderr)
         verify.evidence["wall_seconds"] = round(time.monotonic() - started, 3)
         evidence = directory / "evidence.json"
         problem.write_json(evidence, verify.evidence)
