@@ -1,3 +1,4 @@
+from contextlib import redirect_stderr
 import io
 import json
 from pathlib import Path
@@ -73,6 +74,7 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
         self.assertIs(evidence["passed"], False)
         self.assertEqual(evidence["error"], str(error))
         self.assertEqual(evidence["image_sweep_error"], str(error))
+        self.assertNotIn("discarded_archives", evidence)
         self.assertIn(str(error), stderr)
         self.assert_archives_intact(run, archives)
 
@@ -118,25 +120,73 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
         self.assertIs(evidence["passed"], False)
         self.assertEqual(evidence["error"], str(primary))
         self.assertEqual(evidence["image_sweep_error"], str(sweep))
+        self.assertNotIn("discarded_archives", evidence)
         self.assertIn(str(primary), stderr)
         self.assert_archives_intact(run, archives)
 
     def test_prove_final_sweep_failure_in_external_scratch(self):
+        stderr = io.StringIO()
         with (tempfile.TemporaryDirectory() as temporary,
-              patch.object(sys, "stderr", io.StringIO()),
+              redirect_stderr(stderr),
               patch.object(problems.subprocess, "run", side_effect=AssertionError("Proof started a subprocess"))):
             scratch = Path(temporary)
             verify = problems.Verification(scratch)
             verify.prove_final_sweep_failure(scratch)
             self.assertIs(verify.evidence["faults"]["final-sweep-failure"]["turned_red"], True)
+        self.assertEqual(stderr.getvalue(), "")
 
-    def test_unexpected_discard_exception_propagates_after_writing_evidence(self):
-        for error in (RuntimeError("unexpected discard error"), KeyboardInterrupt()):
-            with self.subTest(error=type(error).__name__):
-                with patch.object(problems.Verification, "discard_archives", side_effect=error):
-                    _, evidence, _, _ = self.run_verification({}, expected_exception=error)
-                self.assertIs(evidence["passed"], False)
-                self.assertEqual(evidence["error"], str(error) or type(error).__name__)
+    def test_unexpected_exception_propagates_after_writing_evidence(self):
+        archives = {Path("fixture/package.tar"): b"diagnostic archive"}
+        for error in (RuntimeError("unexpected verification error"), KeyboardInterrupt()):
+            expected = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+            for stage in ("drive", "sweep", "discard"):
+                with self.subTest(stage=stage, error=type(error).__name__):
+                    with patch.object(problems.Verification, "discard_archives") as discard:
+                        discard.side_effect = error if stage == "discard" else None
+                        _, evidence, run, _ = self.run_verification(
+                            archives,
+                            drive_error=error if stage == "drive" else None,
+                            sweep_error=error if stage == "sweep" else None,
+                            expected_exception=error,
+                        )
+                    if stage == "discard":
+                        discard.assert_called_once_with()
+                    else:
+                        discard.assert_not_called()
+                    self.assertIs(evidence["passed"], False)
+                    self.assertEqual(evidence["error"], expected)
+                    self.assertNotIn("discarded_archives", evidence)
+                    self.assert_archives_intact(run, archives)
+
+    def test_discard_refuses_outside_reports_and_archive_symlinks(self):
+        for location in ("outside report", "linked directory", "linked archive"):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                run = root / "run"
+                run.mkdir()
+                outside = root / "outside"
+                outside.mkdir()
+                archive = outside / "package.tar"
+                archive.write_bytes(b"outside archive")
+                report = outside / "report.json"
+                report.write_bytes(REPORT_BYTES)
+                if location == "linked directory":
+                    link = run / "linked"
+                    link.symlink_to(outside, target_is_directory=True)
+                    report = link / report.name
+                if location == "linked archive":
+                    report = run / report.name
+                    report.write_bytes(REPORT_BYTES)
+                    report.with_name(archive.name).symlink_to(archive)
+                verify = problems.Verification(run)
+                verify.evidence["checks"]["fixture"] = {"report": str(report), "files": {archive.name: {}}}
+
+                with self.assertRaises(problems.VerificationError):
+                    verify.discard_archives()
+
+                self.assertEqual(archive.read_bytes(), b"outside archive")
+                if location == "linked archive":
+                    self.assertTrue(report.with_name(archive.name).is_symlink())
 
     def test_earlier_failure_runs_sweep_and_keeps_archives(self):
         archives = {Path("fixture/reference.tar.gz"): b"archive from earlier check"}
@@ -146,17 +196,26 @@ class KeepArchiveOnSweepFailureTests(unittest.TestCase):
         self.assertIs(evidence["passed"], False)
         self.assertEqual(evidence["error"], str(error))
         self.assertIn(str(error), stderr)
+        self.assertNotIn("discarded_archives", evidence)
         self.assert_archives_intact(run, archives)
 
     def test_archive_discard_failure_fails_run(self):
+        archives = {Path("fixture/package.tar"): b"diagnostic archive"}
         error = PermissionError("could not remove diagnostic archive")
-        with patch.object(problems.Verification, "discard_archives", side_effect=error):
-            exit_code, evidence, _, stderr = self.run_verification({})
+
+        def fail_discard(verify):
+            self.assertIs(verify.evidence["passed"], False)
+            raise error
+
+        with patch.object(problems.Verification, "discard_archives", fail_discard):
+            exit_code, evidence, run, stderr = self.run_verification(archives)
         self.assertEqual(exit_code, 1)
         self.assertIs(evidence["passed"], False)
         self.assertEqual(evidence["error"], str(error))
         self.assertNotIn("image_sweep_error", evidence)
+        self.assertNotIn("discarded_archives", evidence)
         self.assertIn(str(error), stderr)
+        self.assert_archives_intact(run, archives)
 
 
 if __name__ == "__main__":
