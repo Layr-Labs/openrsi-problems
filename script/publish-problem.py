@@ -28,6 +28,15 @@ def public_key(path):
         Encoding.Raw, PublicFormat.Raw).hex()
 
 
+def source_key(path):
+    """Return the public key from the source configuration that `init` wrote."""
+    source = strict_json(read_regular(path, 64 * 1024))  # Refuses a link or a FIFO instead of following or waiting.
+    if (not isinstance(source, dict) or not isinstance(source.get('public_key'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', source['public_key'])):
+        raise ValueError('Source configuration has no valid public key.')
+    return source['public_key']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -51,8 +60,7 @@ def main():
     args = parser.parse_args()
     if args.command == 'retire':
         from release_history import retire
-        public = strict_json(args.source.read_bytes())['public_key']
-        print(json.dumps(retire(args.store, public, args.id, args.release)))
+        print(json.dumps(retire(args.store, source_key(args.source), args.id, args.release)))
         return
     if args.command == 'release-prepared':
         import problem as author
@@ -70,8 +78,8 @@ def main():
         subprocess.run([*publisher, 'init', '--key', str(args.key), '--source', str(args.source), '--url', args.url], check=True)
         return
     if args.command == 'verify':
-        public = strict_json(args.source.read_bytes())['public_key']
-        catalog = strict_json((args.store / 'catalog.json').read_bytes())
+        public = source_key(args.source)
+        catalog = strict_json(read_regular(args.store / 'catalog.json', 4 * 1024**2))
         if catalog.get('version') != 1 or len(catalog['packages']) > 100: raise ValueError('Invalid catalog.')
         identities = set()
         extracted = set()

@@ -16,7 +16,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shared"))
 from openrsi_contract import canonical, strict_json, safe_name, read_regular
 from problem_package import DOMAIN, verify, extract
-from release_history import claimed, locked, save
+from release_history import claimed, live_rows, locked, save
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization
 
@@ -81,13 +81,12 @@ def main():
     if image["Os"] != "linux" or image["Architecture"] != "arm64":
         raise ValueError("Evaluator must be a Linux arm64 image.")
     args.store.mkdir(parents=True, exist_ok=True)
-    catalog_path = args.store / "catalog.json"
     with locked(args.store):
-        catalog = strict_json(catalog_path.read_bytes()) if catalog_path.exists() else {"version": 1, "packages": []}
-        existing = [verify(item, public) for item in catalog["packages"]]
+        live = live_rows(args.store)
+        existing = [verify(item, public) for item in live]
         if any((v["id"], v["release"]) == (definition["id"], definition["release"]) for v in existing):
             raise ValueError("Release already exists; publish a new release identifier.")
-        if len(existing) >= 100 or (catalog_path.exists() and catalog_path.stat().st_size > 4 * 1024**2 - 128 * 1024):
+        if len(existing) >= 100:
             raise ValueError("App v1 catalog limit reached; retain archives and retire old catalog entries explicitly.")
         with tempfile.TemporaryDirectory(dir=args.store) as temporary:
             stage = Path(temporary)
@@ -133,13 +132,12 @@ def main():
             envelope = {"document": base64.b64encode(raw).decode(), "signature": key.sign(DOMAIN + raw).hex()}
             verify(envelope, public)
             extract(archive, stage / "check", manifest)
-            published = claimed(args.store, public, catalog["packages"], envelope)
+            published = claimed(args.store, public, live, envelope)
             target = args.store / (digest + ".tar")
             if not target.exists():
                 archive.replace(target)
-            catalog["packages"].append(envelope)
-            save(args.store, published)  # First, so a release the catalog lists is always on record.
-            write(catalog_path, catalog)  # Content becomes visible only after the complete archive exists.
+            # Content becomes visible only after the complete archive exists.
+            save(args.store, published, [*live, envelope])
             print(json.dumps({"id": manifest["id"], "release": manifest["release"], "package_sha256": digest,
                               "bytes": manifest["archive"]["bytes"], "problem_sha256": hashlib.sha256(raw).hexdigest()}))
 

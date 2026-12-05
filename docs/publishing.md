@@ -92,6 +92,12 @@ A store without `history.json` starts it from the live catalog rows on its next
 publication or retirement. A release that was removed from the catalog by hand
 before then is not on record.
 
+`catalog.json`, `history.json` and `.publish.lock` must be regular files in the
+store. The publishers and `retire` refuse a link or any other kind of file in
+their place. They also refuse a catalog or a history that is not exactly
+`{"version": 1, "packages": [...]}`, and one that would grow past its size limit
+(4 MiB for the catalog). Neither file changes when they refuse.
+
 ## Static delivery and app handoff
 
 Serve only `source.json`, `catalog.json`, and `<64-hex-sha256>.tar` over HTTPS:
@@ -137,9 +143,10 @@ The pinned publisher helpers in `tools/problem-publisher/` are pinned to the
 Enchantment revision and file hashes recorded in `UPSTREAM.json`. Changes to Enchantment itself belong in a separate PR.
 `publisher/publish.py` and `shared/release_history.py` hold the store lock and
 the release history, which Enchantment does not have yet. `local_changes` in
-`UPSTREAM.json` lists both with their hash in Enchantment at the pinned
-revision. Remove an entry once Enchantment has the change and the file matches
-it again.
+`UPSTREAM.json` maps each to its hash in Enchantment at the pinned revision:
+that hash for `publisher/publish.py`, which is modified here, and `null` for
+`shared/release_history.py`, which is new here. Remove an entry once Enchantment
+has the change and the file matches it again.
 Proof submission and approval policy are documented in
 [verifier-dev](https://github.com/Layr-Labs/openrsi-space-verifier-dev/blob/main/docs/attested-local.md).
 This workflow targets dev; it does not modify production.

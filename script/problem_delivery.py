@@ -398,16 +398,15 @@ def verified_delivery(directory, folder, author):
     return manifest, report
 
 
-def _checked_catalog(store, manifest, public, author, api):
-    path = store / "catalog.json"
-    catalog = author.json_read(path, 4 * 1024**2) if path.exists() else {"version": 1, "packages": []}
-    if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
-        raise ValueError("Invalid or full v1 catalog.")
-    for item in catalog["packages"]:
+def _checked_catalog(live, manifest, public, api):
+    """Return the live rows when the v1 catalog has room for this release and does not list it."""
+    if len(live) >= 100:
+        raise ValueError("The v1 catalog is full; retire a release first.")
+    for item in live:
         previous = api.verify(item, public)
         if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
             raise ValueError("Release already exists; choose a new release identifier.")
-    return catalog
+    return live
 
 
 def publish(directory, folder, key_path, store, author):
@@ -431,26 +430,22 @@ def publish(directory, folder, key_path, store, author):
         raise ValueError("Keep the publication store separate from delivery and source.")
     store.mkdir(parents=True, exist_ok=True)
     with release_history.locked(store):
-        catalog = _checked_catalog(store, manifest, public, author, api)
-        release_history.claimed(store, public, catalog["packages"], envelope)
+        live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+        release_history.claimed(store, public, live, envelope)
     with tempfile.TemporaryDirectory(dir=store) as temporary:
         stage = Path(temporary)
         shutil.copyfile(directory / "package.tar", stage / "package.tar")
         api.extract(stage / "package.tar", stage / "check", manifest)
         with release_history.locked(store):
-            catalog = _checked_catalog(store, manifest, public, author, api)
-            published = release_history.claimed(store, public, catalog["packages"], envelope)
+            live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+            published = release_history.claimed(store, public, live, envelope)
             target = store / (manifest["archive"]["sha256"] + ".tar")
             if target.exists():
                 if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
                     raise ValueError("Existing content-addressed archive is corrupt.")
             else:
                 os.replace(stage / "package.tar", target)
-            catalog["packages"].append(envelope)
-            if len(canonical(catalog)) > 4 * 1024**2:
-                raise ValueError("Catalog exceeds the v1 size limit.")
-            release_history.save(store, published)  # First, so a release the catalog lists is always on record.
-            author.write_json(store / "catalog.json", catalog)
+            release_history.save(store, published, [*live, envelope])
     return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
             "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,
             "qualification_backend": report["runtime"]["backend"]}

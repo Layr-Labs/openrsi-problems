@@ -24,6 +24,8 @@ uv run --locked --python 3.12 python .agents/skills/published-releases-never-cha
 
 The real-code modes use the repo's locked dependencies and create a disposable Ed25519 key and a local store. They do not need Docker or a catalog server.
 
+Java runs the verified jar with a private home and temporary directory. It inherits only `PATH`, `SYSTEMROOT` and the locale variables, so `JAVA_TOOL_OPTIONS`, `CLASSPATH` and the like cannot change what runs. TLC's statistics report is off.
+
 On the current code, all four commands exit `0`.
 
 - Exit 0 means the selected check passed. For `--repro`, it means the real code kept the release bytes and printed `HOLDS`. For `--prove`, it also means every deliberate break was caught.
@@ -35,22 +37,23 @@ On the current code, all four commands exit `0`.
 
 | Source | Modeled step |
 | --- | --- |
-| [`problem_delivery.publish`](../../../script/problem_delivery.py#L413-L456) | Checks the catalog and the history under the store lock and releases the lock to copy and unpack the package. It then locks again, checks both again, saves the history and replaces the catalog. |
-| [`problem_delivery._checked_catalog`](../../../script/problem_delivery.py#L401-L410) | Reads the live catalog and rejects the pair if a verified live row already has it. |
-| [Vendored `publish.main`](../../../tools/problem-publisher/publisher/publish.py#L85-L142) | Holds the store lock from the catalog read at line 86 through the history save and the catalog replacement at lines 141–142. |
-| [`release_history.locked`](../../../tools/problem-publisher/shared/release_history.py#L18-L23) | Takes the exclusive `.publish.lock` that both writers and retirement share. |
-| [`release_history.claimed`](../../../tools/problem-publisher/shared/release_history.py#L46-L63) | Verifies every row in `history.json`, adds the live rows, and rejects a pair that is on record with another manifest. |
-| [`release_history.retire`](../../../tools/problem-publisher/shared/release_history.py#L71-L86) | Under the lock, saves the history and replaces the catalog without the retired row. |
-| [`problem.write_json`](../../../script/problem.py#L54-L58) | Replaces the catalog with a prepared snapshot. |
+| [`problem_delivery.publish`](../../../script/problem_delivery.py#L412-L451) | Checks the catalog and the history under the store lock and releases the lock to copy and unpack the package. It then locks again, checks both again, and saves the history and the catalog. |
+| [`problem_delivery._checked_catalog`](../../../script/problem_delivery.py#L401-L409) | Rejects the pair if a verified live row already has it. |
+| [Vendored `publish.main`](../../../tools/problem-publisher/publisher/publish.py#L84-L140) | Holds the store lock from the catalog read at line 85 through the save of the history and the catalog at line 140. |
+| [`release_history.locked`](../../../tools/problem-publisher/shared/release_history.py#L20-L31) | Takes the exclusive `.publish.lock` that both writers and retirement share. It refuses a link, a FIFO or a directory in the lock's place. |
+| [`release_history.live_rows`](../../../tools/problem-publisher/shared/release_history.py#L65-L67) | Reads the live catalog for both writers and retirement. It refuses a link and anything that is not a strict v1 catalog. |
+| [`release_history.claimed`](../../../tools/problem-publisher/shared/release_history.py#L70-L87) | Verifies every row in `history.json`, adds the live rows, and rejects a pair that is on record with another manifest. |
+| [`release_history.save`](../../../tools/problem-publisher/shared/release_history.py#L90-L98) | Checks the size of both files, replaces `history.json`, and then replaces `catalog.json`. [`_replace`](../../../tools/problem-publisher/shared/release_history.py#L52-L62) writes each to a new file and renames it into place. |
+| [`release_history.retire`](../../../tools/problem-publisher/shared/release_history.py#L101-L115) | Under the lock, saves the history and the catalog without the retired row. |
 | [`problem_package.verify`](../../../tools/problem-publisher/shared/problem_package.py#L16) | Verifies the signed rows that every check compares. |
-| [`publish-problem.main`](../../../script/publish-problem.py#L52-L56) | Runs `retire` and starts the vendored publisher at lines 113–115. It takes no lock, because the publisher it starts would wait for that lock forever. |
-| [Retirement policy](../../../docs/publishing.md#L118-L134) | The operator retires with the `retire` command, which keeps the archive and the history row. |
+| [`publish-problem.main`](../../../script/publish-problem.py#L61-L64) | Runs `retire` and starts the vendored publisher at lines 121–123. It takes no lock, because the publisher it starts would wait for that lock forever. |
+| [Retirement policy](../../../docs/publishing.md#L124-L140) | The operator retires with the `retire` command, which keeps the archive and the history row. |
 
-`--facts` reads six Boolean facts. Both writers reject a duplicate `(id, release)` in the live catalog. Both hold the exclusive `.publish.lock` from the catalog read through replacement, and so does retirement. The history check rejects a pair that was ever published with another manifest. The checker also matches the lock itself, the history save and the three atomic replacement paths.
+`--facts` reads six Boolean facts. Both writers reject a duplicate `(id, release)` in the live catalog. Both hold the exclusive `.publish.lock` from the catalog read through replacement, and so does retirement. The history check rejects a pair that was ever published with another manifest. The checker also matches the lock itself, the catalog read, and the one save that replaces the history and then the catalog.
 
 The prepared writer takes the lock twice. The first hold only fails fast before the package copy, and another writer can publish while the lock is free. `PreparedStoreLock` is TRUE because the second hold reads and checks the catalog and the history again before it replaces the catalog.
 
-The checker reads each fact from the current code. A fact is TRUE only when the exact safe statements are present. `_checked_catalog` must match the copy in `check.py`, with or without its duplicate loop. The legacy writer's steps and the retirement steps must each appear once and in order, all inside the one lock or with no lock at all. Any other shape returns `OUT OF SYNC`. `LegacyLiveGuard` is always TRUE, because a legacy writer without its live check is `OUT OF SYNC`.
+The checker reads each fact from the current code. A fact is TRUE only when the exact safe statements are present. `_checked_catalog` must match the copy in `check.py`, with or without its duplicate loop. `claimed` must match its copy as well, from the read of `history.json` to the last row, with or without the history check. The legacy writer's steps and the retirement steps must each appear once and in order, all inside the one lock or with no lock at all. Any other shape returns `OUT OF SYNC`. `LegacyLiveGuard` is always TRUE, because a legacy writer without its live check is `OUT OF SYNC`.
 
 `check.py` also pins the SHA-256 of every file in the table. `shasum -a 256 FILE` prints the same value. A changed file returns `DRIFT` and prints its new hash. Read the change, then update the pin or pass `--allow-drift` for that run. `--allow-drift` skips only the pin comparison. The pins hold file contents rather than a commit, so a squash merge or an unrelated commit does not move them.
 
@@ -75,7 +78,7 @@ The default run checks only the first row. `--prove` runs all six. TLC stops at 
 
 The passing run of the current code must reach seven witnesses: a live conflict rejected by each writer, a history conflict rejected by each writer, retirement of the target row, retirement of the unrelated row, and republication of a retired release with the same digest. Each witness is an intentionally false invariant in a separate TLC run and takes 2 to 6 states. A witness that TLC cannot reach produces `VACUOUS`.
 
-The last row is not a break. The history holds every live row, so the history check also rejects other bytes for a live release. The live check stays as a second guard with a clearer message.
+The last row is not a break. The history holds every live row, so the history check also rejects other bytes for a live release. The live check stays for two reasons. It keeps a release that is already live from being published again with the same bytes, which the history check allows and which would list the release twice in `catalog.json`. It also gives a clearer message.
 
 ## How a release could change bytes
 

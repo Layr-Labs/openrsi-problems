@@ -1,10 +1,12 @@
 """Exercise the real publisher/signatures/archive reader; Docker export is a fixture."""
 import base64
+import errno
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,8 +34,17 @@ class PublisherTests(unittest.TestCase):
         docker.chmod(0o755)
 
     def run_cli(self,*args,success=True,script='script/publish-problem.py'):
-        result=subprocess.run([sys.executable,str(ROOT/script),*map(str,args)],
-            env={**os.environ,'PATH':str(self.root/'bin')+os.pathsep+os.environ['PATH']},capture_output=True,text=True)
+        # Its own session: a command that waits on a FIFO is killed here together with the publisher it started.
+        process = subprocess.Popen([sys.executable, str(ROOT / script), *map(str, args)], start_new_session=True,
+                                   env={**os.environ, 'PATH': str(self.root / 'bin') + os.pathsep + os.environ['PATH']},
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            stdout, stderr = process.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        result = subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
         if success: self.assertEqual(result.returncode,0,result.stderr)
         else: self.assertNotEqual(result.returncode,0)
         return result
@@ -158,6 +169,80 @@ if sys.argv[2] == "save":
         self.set_release('next-test')
         self.assertIn('App v1 catalog limit reached', self.release(success=False).stderr)
         self.assertEqual(self.catalog(), full)
+
+    def test_unusable_catalog_is_refused(self):
+        self.release()
+        catalog, history = self.store / 'catalog.json', self.store / 'history.json'
+        good, recorded = catalog.read_bytes(), history.read_bytes()
+        elsewhere, missing = self.root / 'elsewhere.json', self.root / 'missing.json'
+        elsewhere.write_bytes(good)
+        stored = sorted(path.name for path in self.store.iterdir())
+        self.set_release('next-test')
+        invalid = 'Invalid catalog.json.'
+        for name, damage, message in [
+            ('link to a valid catalog', lambda: catalog.symlink_to(elsewhere), os.strerror(errno.ELOOP)),
+            ('dangling link', lambda: catalog.symlink_to(missing), os.strerror(errno.ELOOP)),
+            ('FIFO', lambda: os.mkfifo(catalog), 'Expected a bounded regular file.'),
+            ('not an object', lambda: catalog.write_text('[]'), invalid),
+            ('extra key', lambda: catalog.write_text(json.dumps({**json.loads(good), 'note': 1})), invalid),
+            ('Boolean version', lambda: catalog.write_text(json.dumps({'version': True, 'packages': []})), invalid),
+            ('packages not a list', lambda: catalog.write_text(json.dumps({'version': 1, 'packages': {}})), invalid),
+        ]:
+            with self.subTest(name):
+                catalog.unlink()
+                damage()
+                self.assertIn(message, self.release(success=False).stderr)
+                if message != invalid:  # verify shares the bounded read of a regular file, not the strict schema.
+                    self.run_cli('verify', '--store', self.store, '--source', self.source, success=False)
+                self.assertEqual(elsewhere.read_bytes(), good)
+                self.assertFalse(missing.exists())
+                self.assertEqual(history.read_bytes(), recorded)
+                self.assertEqual(sorted(path.name for path in self.store.iterdir()), stored)
+        catalog.unlink()
+        catalog.write_bytes(good)
+        self.release()
+        self.assertEqual(len(self.catalog()['packages']), 2)
+
+    def test_unusable_source_is_refused(self):
+        self.release()
+        first = self.catalog()
+        manifest = json.loads(base64.b64decode(first['packages'][0]['document']))
+        good = self.source.read_bytes()
+        key = json.loads(good)['public_key']
+        elsewhere, missing = self.root / 'elsewhere.json', self.root / 'missing.json'
+        elsewhere.write_bytes(good)
+        store = ('--store', self.store, '--source', self.source)
+        commands = [('retire', *store, '--id', manifest['id'], '--release', manifest['release']), ('verify', *store)]
+
+        def write(value):
+            self.source.write_text(json.dumps(value))
+
+        invalid = 'Source configuration has no valid public key.'
+        for name, damage, message in [
+            ('link to a valid source', lambda: self.source.symlink_to(elsewhere), os.strerror(errno.ELOOP)),
+            ('dangling link', lambda: self.source.symlink_to(missing), os.strerror(errno.ELOOP)),
+            ('FIFO', lambda: os.mkfifo(self.source), 'Expected a bounded regular file.'),
+            ('oversized', lambda: self.source.write_bytes(good + b' ' * 64 * 1024), 'Expected a bounded regular file.'),
+            ('not JSON', lambda: self.source.write_bytes(b'{'), 'Invalid JSON document.'),
+            ('not an object', lambda: write([key]), invalid),
+            ('no key', lambda: write({'url': 'https://dev.example/problems/catalog.json'}), invalid),
+            ('key not a string', lambda: write({'public_key': 7}), invalid),
+            ('key not hexadecimal', lambda: write({'public_key': 'g' * 64}), invalid),
+            ('short key', lambda: write({'public_key': key[:-2]}), invalid),
+        ]:
+            with self.subTest(name):
+                self.source.unlink()
+                damage()
+                for command in commands:
+                    self.assertIn(message, self.run_cli(*command, success=False).stderr)
+                self.assertEqual(self.catalog(), first)
+                self.assertEqual(elsewhere.read_bytes(), good)
+                self.assertFalse(missing.exists())
+        self.source.unlink()
+        self.source.write_bytes(good)
+        for command in reversed(commands):
+            self.run_cli(*command)
+        self.assertEqual(self.catalog(), {'version': 1, 'packages': []})
 
     def test_legacy_package_and_research_package_share_catalog(self):
         definition=json.loads(self.definition.read_bytes())
