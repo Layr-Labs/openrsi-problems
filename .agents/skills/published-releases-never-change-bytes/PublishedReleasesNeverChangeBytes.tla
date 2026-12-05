@@ -1,14 +1,14 @@
 ---- MODULE PublishedReleasesNeverChangeBytes ----
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS PreparedLiveGuard, LegacyLiveGuard, PreparedStoreLock,
-          LegacyDirectStoreLock, LegacyWrapperStoreLock,
-          LegacyViaCLI, RetireTarget, RetireOther, RetirementUsesLock, RetainDigestHistory
+CONSTANTS PreparedLiveGuard, LegacyLiveGuard, PreparedStoreLock, LegacyDirectStoreLock,
+          RetainDigestHistory, RetirementUsesLock
 
 VARIABLES live, issued, pending, otherRetired, last
 
 Target == <<"echo.42", "v3">>
 Other == <<"other.problem", "v1">>
+\* A digest stands for one signed manifest, which fixes the archive bytes.
 Digests == {"A", "B"}
 OtherRow == <<Other, "old">>
 TargetRows == {Target} \X Digests
@@ -33,13 +33,11 @@ Init ==
     /\ otherRetired = FALSE
     /\ last = Outcome("none", "none")
 
-\* problem_delivery.py:441-453 and publish-problem.py:96-113 share an exclusive lock.
-\* problem_delivery.py:434-436 also checks before the package copy, only to fail fast.
+\* problem_delivery.py:440-453 and publisher/publish.py:85-142 each hold .publish.lock
+\* from the catalog read through its replacement.
+\* problem_delivery.py:433-435 also checks before the package copy, only to fail fast.
 \* That check changes nothing, so the model starts at the lock hold that writes.
-\* publisher/publish.py:135-136 relies on the caller for serialization.
-UsesLock(w) ==
-    IF w = "prepared" THEN PreparedStoreLock
-    ELSE LegacyDirectStoreLock \/ (LegacyViaCLI /\ LegacyWrapperStoreLock)
+UsesLock(w) == IF w = "prepared" THEN PreparedStoreLock ELSE LegacyDirectStoreLock
 
 LockFree == \A w \in Writers : UsesLock(w) => pending[w] = Idle
 CanCheck(w) == pending[w] = Idle /\ (UsesLock(w) => LockFree)
@@ -47,7 +45,9 @@ HasLiveGuard(w) == IF w = "prepared" THEN PreparedLiveGuard ELSE LegacyLiveGuard
 LiveRejects(w) == HasLiveGuard(w) /\ live \cap TargetRows # {}
 Conflicts(rows, d) == \E old \in Digests \ {d} : <<Target, old>> \in rows
 
-\* The signed live rows are the only input to the current duplicate guards.
+\* Each writer checks the signed live rows. release_history.py:46-63 then checks every
+\* row the store has published. history.json holds all of "issued": a writer saves its
+\* row before the catalog lists it, and both writers and retirement save the live rows.
 CheckLiveCatalog(w, d) ==
     /\ CanCheck(w)
     /\ ~LiveRejects(w)
@@ -83,11 +83,10 @@ WriteCatalog(w) ==
     /\ pending' = [pending EXCEPT ![w] = Idle]
     /\ UNCHANGED otherRetired
 
-\* docs/publishing.md:105-106 retains archives and approval records when a row is removed.
+\* release_history.py:71-85 removes one live row. history.json and the archive keep it.
 RetireCatalogRow ==
     /\ RetirementUsesLock => LockFree
     /\ \E row \in live :
-        /\ IF row = OtherRow THEN RetireOther ELSE RetireTarget
         /\ live' = live \ {row}
         /\ otherRetired' = (otherRetired \/ row = OtherRow)
     /\ UNCHANGED <<issued, pending, last>>

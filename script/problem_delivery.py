@@ -398,21 +398,19 @@ def verified_delivery(directory, folder, author):
     return manifest, report
 
 
-def _checked_catalog(store, manifest, public, author, api):
-    path = store / "catalog.json"
-    catalog = author.json_read(path, 4 * 1024**2) if path.exists() else {"version": 1, "packages": []}
-    if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
-        raise ValueError("Invalid or full v1 catalog.")
-    for item in catalog["packages"]:
+def _checked_catalog(live, manifest, public, api):
+    """Return the live rows when the v1 catalog has room for this release and does not list it."""
+    if len(live) >= 100:
+        raise ValueError("The v1 catalog is full; retire a release first.")
+    for item in live:
         previous = api.verify(item, public)
         if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
             raise ValueError("Release already exists; choose a new release identifier.")
-    return catalog
+    return live
 
 
 def publish(directory, folder, key_path, store, author):
     """Operator action: sign verified bytes without Docker, builds, or repackaging."""
-    import fcntl
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     manifest, report = verified_delivery(directory, folder, author)
@@ -425,32 +423,29 @@ def publish(directory, folder, key_path, store, author):
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
     raw = canonical(manifest)
     api = package_api()
+    import release_history  # Beside problem_package, which package_api() made importable.
     envelope = {"document": base64.b64encode(raw).decode(), "signature": key.sign(api.DOMAIN + raw).hex()}
     api.verify(envelope, public)
     if store.resolve() == directory.resolve() or store.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Keep the publication store separate from delivery and source.")
     store.mkdir(parents=True, exist_ok=True)
-    lock_path = store / ".publish.lock"
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        _checked_catalog(store, manifest, public, author, api)
+    with release_history.locked(store):
+        live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+        release_history.claimed(store, public, live, envelope)
     with tempfile.TemporaryDirectory(dir=store) as temporary:
         stage = Path(temporary)
         shutil.copyfile(directory / "package.tar", stage / "package.tar")
         api.extract(stage / "package.tar", stage / "check", manifest)
-        with lock_path.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            catalog = _checked_catalog(store, manifest, public, author, api)
+        with release_history.locked(store):
+            live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+            published = release_history.claimed(store, public, live, envelope)
             target = store / (manifest["archive"]["sha256"] + ".tar")
             if target.exists():
                 if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
                     raise ValueError("Existing content-addressed archive is corrupt.")
             else:
                 os.replace(stage / "package.tar", target)
-            catalog["packages"].append(envelope)
-            if len(canonical(catalog)) > 4 * 1024**2:
-                raise ValueError("Catalog exceeds the v1 size limit.")
-            author.write_json(store / "catalog.json", catalog)
+            release_history.save(store, published, [*live, envelope])
     return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
             "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,
             "qualification_backend": report["runtime"]["backend"]}
