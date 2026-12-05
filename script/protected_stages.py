@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from openrsi_stages import MAX_ENVELOPE_BYTES, wire_bytes
+from openrsi_stages import MAX_ENVELOPE_BYTES, PollBackoff, file_stamp, wire_bytes
 
 MIB = 1024**2
 
@@ -319,14 +319,25 @@ class Broker:
                     self.events[-1]["status"] = "cancelled"
 
     def loop(self):
-        while not self.stop_event.wait(.02):
+        request_path = self.channel / "request.json"
+        response_path = self.channel / "response.json"
+        last_request = None
+        delay = 0
+        backoff = PollBackoff()
+        while not self.stop_event.wait(delay):
+            delay = backoff.next_delay()
             try:
-                request = self.author.json_read(self.channel / "request.json", MAX_ENVELOPE_BYTES)
+                stamp = file_stamp(request_path.lstat())
+                if stamp == last_request:
+                    continue
+                request = self.author.json_read(request_path, MAX_ENVELOPE_BYTES)
             except FileNotFoundError:
+                last_request = None
                 continue
             except (OSError, ValueError) as error:
                 self.failure = str(error)
                 return
+            last_request = stamp
             sequence = request.get("sequence") if isinstance(request, dict) else None
             if sequence == self.sequence:
                 continue
@@ -344,9 +355,14 @@ class Broker:
                     self.failure = "Protected-stage response exceeds 16 MiB."
                     raw = wire_bytes({"sequence": sequence, "error": self.failure})
                 temporary = self.channel / (uuid.uuid4().hex + ".tmp")
-                temporary.write_bytes(raw)
-                temporary.replace(self.channel / "response.json")
-                (self.channel / "response.json").chmod(0o644)
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+                with os.fdopen(fd, "wb") as stream:
+                    os.fchmod(fd, 0o644)
+                    stream.write(raw)
+                temporary.replace(response_path)
+                if self.failure is None:
+                    backoff.reset()
+                    delay = 0
             except OSError as error:
                 self.failure = str(error)
                 return
