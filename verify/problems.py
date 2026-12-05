@@ -1,12 +1,15 @@
 """Run the model-free Problems verification loop and retain replay evidence."""
 import argparse
+import contextlib
 import gzip
+import io
 import json
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,11 +27,13 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+ARCHIVE_NAMES = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
 MIN_CONTAINERD_DOCKER = (29, 1)
 # Prevent clean-tree checks from running a host fsmonitor daemon.
 GIT_SAFE = ["git", "-c", "core.fsmonitor=false"]
+RUN_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 CONSENSUS_SKIP_TEST = "test_consensus_fast_draft.ConsensusFastDraftTests.test_offline_draft_checks"
 CONSENSUS_SKIP_REASON = "Consensus adapter tests need its pinned upstream: run develop.py --upstream CHECKOUT prepare."
 
@@ -318,9 +323,34 @@ class Verification:
         self.proof(name, error == f"Duplicate skipped test: {CONSENSUS_SKIP_TEST}",
                    "Verification rejected the repeated Consensus skip and named the test.")
 
+    def prove_final_sweep_failure(self, scratch):
+        name = "final-sweep-failure"
+        directory = scratch / name
+        directory.mkdir()
+        archive = directory / "package.tar"
+        original = b"diagnostic archive"
+        archive.write_bytes(original)
+        probe = Verification(directory)
+        probe.evidence["checks"][name] = {"report": str(directory / "report.json"), "files": {archive.name: {}}}
+        message = "Simulated final image sweep failure."
+
+        def fail_sweep():
+            raise VerificationError(message)
+
+        probe.sweep_scoped_images = fail_sweep
+        with contextlib.redirect_stderr(io.StringIO()):
+            probe.finish_run(checks_passed=True)
+        self.proof(name, probe.evidence["passed"] is False
+                   and probe.evidence.get("image_sweep_error") == message
+                   and probe.evidence.get("error") == message
+                   and "discarded_archives" not in probe.evidence
+                   and archive.is_file() and archive.read_bytes() == original,
+                   "A failed final image sweep marked the run failed and kept diagnostic archives intact.")
+
     def prove(self, scratch, arch, catalog):
         self.prove_head_drift(scratch)
         self.prove_duplicate_authorized_skip()
+        self.prove_final_sweep_failure(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
@@ -436,7 +466,7 @@ raise SystemExit(24)
             primary_error = sys.exception()
             try:
                 engine.close()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
+            except RUN_ERRORS as error:
                 if primary_error is None:
                     raise
                 build["cleanup_error"] = str(error)
@@ -487,14 +517,53 @@ raise SystemExit(24)
                           ["docker", "image", "rm", "--no-prune", *images])
 
     def discard_archives(self):
-        removed = self.evidence["discarded_archives"] = []
+        run_root = self.directory.resolve(strict=True)
+        archives = {}
         for check in self.evidence["checks"].values():
-            directory = (ROOT / check["report"]).parent
-            for name in ("package.tar", "reference.tar.gz", "dependencies.tar.gz"):
-                if name in check["files"]:
-                    path = directory / name
-                    path.unlink()
-                    removed.append(self.relative(path))
+            files = check.get("files")
+            require(isinstance(files, dict), "Archive cleanup requires a report file map.")
+            names = [name for name in ARCHIVE_NAMES if name in files]
+            if not names:
+                continue
+            require(isinstance(check.get("report"), str), "Archive cleanup requires a report path.")
+            report = ROOT / check["report"]
+            require(report.name == "report.json", f"Unexpected archive report path: {report}")
+            try:
+                parent = report.parent.resolve(strict=True)
+            except OSError as error:
+                raise VerificationError(f"Cannot resolve archive directory for {report}: {error}") from error
+            require(parent.is_relative_to(run_root), f"Archive report is outside this verification run: {report}")
+            for name in names:
+                resolved = parent / name
+                try:
+                    info = os.lstat(resolved)
+                except OSError as error:
+                    raise VerificationError(f"Cannot inspect archive {resolved}: {error}") from error
+                require(not stat.S_ISLNK(info.st_mode), f"Refusing to discard a symlinked archive: {resolved}")
+                require(stat.S_ISREG(info.st_mode), f"Archive is not a regular file: {resolved}")
+                require(resolved not in archives, f"Duplicate archive target: {resolved}")
+                try:
+                    label = self.relative(self.directory / resolved.relative_to(run_root))
+                except ValueError as error:
+                    raise VerificationError(f"Archive path is outside repository root: {resolved}") from error
+                archives[resolved] = label
+        discarded = self.evidence["discarded_archives"] = []
+        for path, label in archives.items():
+            path.unlink()
+            discarded.append(label)
+
+    def finish_run(self, checks_passed):
+        try:
+            self.sweep_scoped_images()
+        except RUN_ERRORS as error:
+            self.evidence["image_sweep_error"] = str(error)
+            if checks_passed:
+                self.evidence["error"] = str(error)
+            print(f"Scoped image sweep failed: {error}", file=sys.stderr)
+            return
+        if checks_passed:
+            self.discard_archives()
+            self.evidence["passed"] = True
 
 
 def main():
@@ -516,40 +585,43 @@ def main():
     directory = Path(tempfile.mkdtemp(prefix="doctor-" if options.doctor else "run-", dir=runs))
     verify = Verification(directory)
     verify.evidence["mode"] = "doctor" if options.doctor else "prove" if options.prove else "verify"
+    checks_passed = False
     try:
-        verify.clean_tree("start")
-        temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
         try:
-            scratch = Path(temporary.name)
-            verify.scratch = scratch
-            arch = verify.doctor(scratch)
-            if not options.doctor:
-                verify.drive(scratch, arch, options.prove)
+            verify.clean_tree("start")
+            temporary = tempfile.TemporaryDirectory(prefix="scratch-", dir=directory)
+            try:
+                scratch = Path(temporary.name)
+                verify.scratch = scratch
+                arch = verify.doctor(scratch)
+                if not options.doctor:
+                    verify.drive(scratch, arch, options.prove)
+            finally:
+                primary_error = sys.exception()
+                try:
+                    temporary.cleanup()
+                except OSError as error:
+                    if primary_error is None:
+                        raise
+                    verify.evidence["cleanup_error"] = str(error)
+                    print(f"Scratch cleanup failed: {error}", file=sys.stderr)
+            verify.clean_tree("end")
+            if options.doctor:
+                verify.evidence["passed"] = True
+            else:
+                checks_passed = True
         finally:
-            primary_error = sys.exception()
-            try:
-                temporary.cleanup()
-            except OSError as error:
-                if primary_error is None:
-                    raise
-                verify.evidence["cleanup_error"] = str(error)
-                print(f"Scratch cleanup failed: {error}", file=sys.stderr)
-        verify.clean_tree("end")
-        if not options.doctor:
-            verify.discard_archives()
-        verify.evidence["passed"] = True
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        verify.evidence["error"] = str(error)
+            if not options.doctor:
+                verify.finish_run(checks_passed)
+    except RUN_ERRORS as error:
+        verify.evidence.setdefault("error", str(error))
         print(f"FAIL {error}", file=sys.stderr)
+    except BaseException as error:
+        message = str(error)
+        kind = type(error).__name__
+        verify.evidence.setdefault("error", f"{kind}: {message}" if message else kind)
+        raise
     finally:
-        if not options.doctor:
-            try:
-                verify.sweep_scoped_images()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
-                verify.evidence["image_sweep_error"] = str(error)
-                if verify.evidence["passed"]:
-                    verify.evidence.update(passed=False, error=str(error))
-                print(f"Scoped image sweep failed: {error}", file=sys.stderr)
         verify.evidence["wall_seconds"] = round(time.monotonic() - started, 3)
         evidence = directory / "evidence.json"
         problem.write_json(evidence, verify.evidence)
