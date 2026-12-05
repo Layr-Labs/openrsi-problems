@@ -656,9 +656,16 @@ class VerificationRegressionTests(unittest.TestCase):
             files = {name: hashlib.sha256(name.encode()).hexdigest() for name in sorted(names)}
 
             def run(verify, name, argv, *, env=None):
-                self.assertEqual(argv, ["git", "status", "--porcelain", "--untracked-files=all"])
-                dirty = {"git-status-start": start, "git-status-end": end}[name]
                 verify.evidence["commands"].append({"argv": argv, "name": name})
+                if name in ("git-toplevel-start", "git-toplevel-end"):
+                    self.assertEqual(argv, [*verification.GIT_SAFE, "rev-parse", "--show-toplevel"])
+                    return 0, f"{root}\n"
+                if name in ("git-head-start", "git-head-end"):
+                    self.assertEqual(argv, [*verification.GIT_SAFE, "rev-parse", "--verify", "HEAD^{commit}"])
+                    head = "a" * 40
+                    return 0, f"{head}\n"
+                dirty = {"git-status-start": start, "git-status-end": end}[name]
+                self.assertEqual(argv, [*verification.GIT_SAFE, "status", "--porcelain", "--untracked-files=all"])
                 return 0, status if dirty else ""
 
             def doctor(verify, _scratch):
@@ -692,8 +699,12 @@ class VerificationRegressionTests(unittest.TestCase):
             self.assertEqual(author.json_read(retained), latest)
             self.assertEqual(rc, int(start or end))
             self.assertEqual(latest["passed"], not (start or end))
-            self.assertEqual([invocation["name"] for invocation in latest["commands"]],
-                             ["git-status-start"] if start else ["git-status-start", "git-status-end"])
+            expected_commands = ["git-toplevel-start", "git-status-start"]
+            if not start:
+                expected_commands.extend(["git-head-start", "git-toplevel-end", "git-status-end"])
+                if not end:
+                    expected_commands.append("git-head-end")
+            self.assertEqual([invocation["name"] for invocation in latest["commands"]], expected_commands)
             if start or end:
                 self.assertIn(f"clean checkout ({'start' if start else 'end'})", latest["error"])
                 self.assertIn(status.strip(), latest["error"])
