@@ -33,6 +33,7 @@ make verify
 - The `corrupt-gzip-manifest` fault checks that the CLI exits with a failure, saves the invalid manifest error in `report.json`, and prints no traceback before Docker starts.
 - The `head-drift-during-verify` fault uses Git alone to check that verification rejects a clean checkout after a commit change and names both commits.
 - The test suite sets Git environment variables that point at a second clean repository and checks that verification still rejects edits and commit changes in the checkout under test.
+- The `duplicate-authorized-skip` fault uses synthetic unittest output. It checks that verification rejects a repeated Consensus skip and names the test.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
 
 ## Evidence
