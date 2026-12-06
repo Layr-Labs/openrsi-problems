@@ -1,0 +1,183 @@
+{
+  "dependencies": {
+    "dockerfile": "Dependencies.Dockerfile",
+    "downloads": [
+      {
+        "path": "lean-4.35.0-linux_aarch64.zip",
+        "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.zip",
+        "sha256": "ffdfdbe00c975e3f31880fcb636135f6bec806d569583dcb280f5a68b6873e05",
+        "architectures": [
+          "arm64"
+        ]
+      },
+      {
+        "path": "lean-4.35.0-linux.zip",
+        "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.zip",
+        "sha256": "c8531faaa4a93d5a4dae0c742cbc1bd42a2993594d02f93a9d629ebf299fb2c8",
+        "architectures": [
+          "amd64"
+        ]
+      },
+      {
+        "manifest": "mathlib-cache.json.gz"
+      },
+      {
+        "path": "sources/VCVio.tar.gz",
+        "url": "https://codeload.github.com/Verified-zkEVM/VCVio/tar.gz/9054989327a7185ff19ef9ff0f119cccea479501",
+        "sha256": "bfe537e29ddf225b6ae95a6dd4159f5444d43614d1b9a3d97628103575b2f1d3"
+      },
+      {
+        "path": "sources/CompPoly.tar.gz",
+        "url": "https://codeload.github.com/Verified-zkEVM/CompPoly/tar.gz/e28da34817c3775cfb935376acf5d416f555d64f",
+        "sha256": "9965769f818fb5e8fa0b21a65250bff07310074ac54f130f1890e328197cda05"
+      },
+      {
+        "path": "sources/Arklib.tar.gz",
+        "url": "https://codeload.github.com/Verified-zkEVM/ArkLib/tar.gz/3b2ff0cc6938d7a8032afde7502b6080b5420eea",
+        "sha256": "fc51db98a256bd0c44d9f64c88265b9554037d8657dbe4de25ecbe2917ddf682"
+      },
+      {
+        "path": "sources/riscv-zkvm.tar.gz",
+        "url": "https://codeload.github.com/Verified-zkEVM/riscv-zkvm/tar.gz/4634e41b229da4256e4a1f1688b94133fffa4af0",
+        "sha256": "6f717244e7d67bef46e0424664e37520a3c03c627308d897c06eebaa81cd9e06"
+      },
+      {
+        "path": "sources/mathlib.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/mathlib4/tar.gz/56a005855ea17e0b0958f73ec801ae140b0a1679",
+        "sha256": "0b7e30024f363b0a29af119780d720430aa625bad56897faff91a9fcb9e0bdec"
+      },
+      {
+        "path": "sources/QuantumFoundations.tar.gz",
+        "url": "https://codeload.github.com/lean-crypto-foundations/QuantumFoundations/tar.gz/901aaab7967ceecd2240d0b38bbde7cf3e2c14ac",
+        "sha256": "6bb0a89bd2ef4630e74af7ac71e7e703740b57cb3fb3ec545716065093e64699"
+      },
+      {
+        "path": "sources/PolyFun.tar.gz",
+        "url": "https://codeload.github.com/Verified-zkEVM/PolyFun/tar.gz/4181c82238142d9b73403fbf4c4b13e1a801e400",
+        "sha256": "a42ba674a21a3153ab6552adb2ba2fdebf5c5f957e4dadbc48b7fcc3395dd381"
+      },
+      {
+        "path": "sources/checkdecls.tar.gz",
+        "url": "https://codeload.github.com/PatrickMassot/checkdecls/tar.gz/3d425859e73fcfbef85b9638c2a91708ef4a22d4",
+        "sha256": "fcb0edc6d1dbda9fc3cc9fc61044a7dafe730f5d35438633f96e5240c7940961"
+      },
+      {
+        "path": "sources/doc-gen4.tar.gz",
+        "url": "https://codeload.github.com/leanprover/doc-gen4/tar.gz/0e1ffe2e4ba5ecfdfaf15c65b8d3805dbb7134ae",
+        "sha256": "aa75c4aea6119cbe775db18dadfcb394a95ddbc2aa76275eb38c99ff1758301a"
+      },
+      {
+        "path": "sources/Sail.tar.gz",
+        "url": "https://codeload.github.com/dhsorens/lean-sail/tar.gz/8d57a8b537f1a4e7cdf558c3d87a79f453bf3817",
+        "sha256": "ae288dffd3c9ffa8642b2ac0e6cecfa763d369faf308bf8259f8f3f7e7aff453"
+      },
+      {
+        "path": "sources/plausible.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/plausible/tar.gz/dfa4f38190d07c37e315953e08b90fe2d95b3c24",
+        "sha256": "38ee06eb210766f8654488c3bef5eaab69da8973df1d3086d7e9d9acd8a62712"
+      },
+      {
+        "path": "sources/LeanSearchClient.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/LeanSearchClient/tar.gz/d6b4c7be5be75ec4917c873ac50c756dc1436372",
+        "sha256": "48a1db95bdf50539108c8c3d8d81a6055e5c1634d89d4e027884c50b085cd24c"
+      },
+      {
+        "path": "sources/importGraph.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/import-graph/tar.gz/a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93",
+        "sha256": "91875838f855188049316843074bef65d4217eb77deb7583859b2b1361890599"
+      },
+      {
+        "path": "sources/proofwidgets.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/ProofWidgets4/tar.gz/df72b022e558978a1c50264cfc4d7fec86fa8e04",
+        "sha256": "ecebf36cb328900ef5ad80f32b7685837ebaeedcb560a5b5bb01e1824ca50e8d"
+      },
+      {
+        "path": "sources/aesop.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/aesop/tar.gz/4a174c490d8707121c4a9290800489f105d85e07",
+        "sha256": "cfe751d074f39c85c1b8f5f17559055fc97ba566e3e5c04f9cec7b3a2ee3d9ee"
+      },
+      {
+        "path": "sources/Qq.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/quote4/tar.gz/dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+        "sha256": "7e52ecadce6e19bef51f3953f23e7fbad8e7ea6e2e7a7220366ad188c4a84797"
+      },
+      {
+        "path": "sources/batteries.tar.gz",
+        "url": "https://codeload.github.com/leanprover-community/batteries/tar.gz/66e469188fe07963e5cf666c7d4433f45b8131c5",
+        "sha256": "ff42abf6afe22a336c31ebbf9b0caac33dcbcdcc63efa9a9f54d9ff8fb103730"
+      },
+      {
+        "path": "sources/cslib.tar.gz",
+        "url": "https://codeload.github.com/leanprover/cslib/tar.gz/5b56df99362532c46e1175381fbbdd755bd56030",
+        "sha256": "6c028ac868935a244758a4c1f3424ab4650cdd43184595976f5f7cd6a6813de6"
+      },
+      {
+        "path": "sources/leansqlite.tar.gz",
+        "url": "https://codeload.github.com/leanprover/leansqlite/tar.gz/4ed2f27ecf81792abc8ff848670ac4356d0c4794",
+        "sha256": "ad78af77fb633f6aa834595cd686cd987e72e2580720f2b40d3d2720303e9d42"
+      },
+      {
+        "path": "sources/Cli.tar.gz",
+        "url": "https://codeload.github.com/leanprover/lean4-cli/tar.gz/c24fe6078c630e89b489bffe59b3e20ac30d12c8",
+        "sha256": "a40996a648058268e0c50b562729632414d4742b83060a657c520f4475d12e01"
+      },
+      {
+        "path": "sources/UnicodeBasic.tar.gz",
+        "url": "https://codeload.github.com/fgdorais/lean4-unicode-basic/tar.gz/6e48acac3a91665fcdc4a20d50b7ce6b7b41711f",
+        "sha256": "5ab420a5d3e6c0491b2cf80dad17470c664fa688c236813036d17df9fe9b1347"
+      },
+      {
+        "path": "sources/BibtexQuery.tar.gz",
+        "url": "https://codeload.github.com/dupuisf/BibtexQuery/tar.gz/876b844aa52183cbcc0d82fdd4d1fc349f0dac34",
+        "sha256": "0d742945d1bcd5ec8795733faac96e57d0bffe69f7dbe771b811189f38bac38e"
+      },
+      {
+        "path": "sources/MD4Lean.tar.gz",
+        "url": "https://codeload.github.com/acmepjz/md4lean/tar.gz/31907cc18f48a95384f99cee5582c00fb39e0f67",
+        "sha256": "372a2484c813c1e5618a34217d591ebd32d79cbb71d5deb3a6ed0dc4c5d3b699"
+      },
+      {
+        "path": "sources/comparator.tar.gz",
+        "url": "https://codeload.github.com/leanprover/comparator/tar.gz/e3dcf3083fc53d44b27a4431fabf7d43181583f5",
+        "sha256": "be2bbf6a52f82d8299f16874bcb85b25750d8a1f22d4d0eaf6c9f7175b55ba28"
+      },
+      {
+        "path": "sources/lean4export.tar.gz",
+        "url": "https://codeload.github.com/leanprover/lean4export/tar.gz/5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe",
+        "sha256": "97d0b6cadce061d9de322d3f080262492fe6bffdf7559dc0ca0495240dfcb18c"
+      }
+    ],
+    "identities": {
+      "lean": "leanprover/lean4:v4.35.0 (Linux ARM64 and AMD64)",
+      "python": "3.12.11",
+      "native_build_tools": "python:3.12.11-bookworm@sha256:13c9584604a99ca134c4f41800f74ffc64ee6ac8cf555cf1e704a6087fc84f12",
+      "mathlib_cache": "9031 official master cache artifacts; per-file SHA-256 in mathlib-cache.json.gz; pinned revision 56a005855ea17e0b0958f73ec801ae140b0a1679",
+      "upstream": "0585bfb7ab74cad0be5d213dcdb20b433dffebb2",
+      "VCVio": "9054989327a7185ff19ef9ff0f119cccea479501",
+      "CompPoly": "e28da34817c3775cfb935376acf5d416f555d64f",
+      "Arklib": "3b2ff0cc6938d7a8032afde7502b6080b5420eea",
+      "riscv-zkvm": "4634e41b229da4256e4a1f1688b94133fffa4af0",
+      "mathlib": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+      "QuantumFoundations": "901aaab7967ceecd2240d0b38bbde7cf3e2c14ac",
+      "PolyFun": "4181c82238142d9b73403fbf4c4b13e1a801e400",
+      "checkdecls": "3d425859e73fcfbef85b9638c2a91708ef4a22d4",
+      "doc-gen4": "0e1ffe2e4ba5ecfdfaf15c65b8d3805dbb7134ae",
+      "Sail": "8d57a8b537f1a4e7cdf558c3d87a79f453bf3817",
+      "plausible": "dfa4f38190d07c37e315953e08b90fe2d95b3c24",
+      "LeanSearchClient": "d6b4c7be5be75ec4917c873ac50c756dc1436372",
+      "importGraph": "a41f0e9a4dea23188ea9cc1c41ac9f8bbafe0b93",
+      "proofwidgets": "df72b022e558978a1c50264cfc4d7fec86fa8e04",
+      "aesop": "4a174c490d8707121c4a9290800489f105d85e07",
+      "Qq": "dce0ad79c486cb1fb504af04f953c3466b0c6db8",
+      "batteries": "66e469188fe07963e5cf666c7d4433f45b8131c5",
+      "cslib": "5b56df99362532c46e1175381fbbdd755bd56030",
+      "leansqlite": "4ed2f27ecf81792abc8ff848670ac4356d0c4794",
+      "Cli": "c24fe6078c630e89b489bffe59b3e20ac30d12c8",
+      "UnicodeBasic": "6e48acac3a91665fcdc4a20d50b7ce6b7b41711f",
+      "BibtexQuery": "876b844aa52183cbcc0d82fdd4d1fc349f0dac34",
+      "MD4Lean": "31907cc18f48a95384f99cee5582c00fb39e0f67",
+      "comparator": "e3dcf3083fc53d44b27a4431fabf7d43181583f5",
+      "lean4export": "5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe"
+    }
+  }
+}

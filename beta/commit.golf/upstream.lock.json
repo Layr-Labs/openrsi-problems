@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/Layr-Labs/commit.golf",
+  "revision": "0585bfb7ab74cad0be5d213dcdb20b433dffebb2",
+  "track": "product",
+  "benchmark_id": "b469bf0b-606b-4b74-a219-af3b5bbe3c6f",
+  "reset_revision": "47f2a83a76e090338970354dddbd121ec7e744e3",
+  "contract_verified_through": "6144190589ad74cdd310ac6b63e8bedafef8fcbf",
+  "provenance": "The pinned tree is byte-identical to the reset revision. The exported contract, toolchain pins, and verifier files match the later revision.",
+  "license": {
+    "upstream": "Apache-2.0",
+    "dependency_blocker": "dhsorens/lean-sail@8d57a8b5: licence missing upstream"
+  },
+  "tree_sha256": "520fa5db9900fce27d00c09b14fefa58356ddcbbaa36ae953c7e3df10db6fa15"
+}

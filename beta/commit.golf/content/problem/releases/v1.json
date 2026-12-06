@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "problems": [
+    {
+      "id": "commit.golf",
+      "slug": "commit-golf",
+      "release": "v1",
+      "title": "commit.golf (product track)",
+      "repository": {
+        "url": "https://github.com/Layr-Labs/commit.golf.git",
+        "commit": "0585bfb7ab74cad0be5d213dcdb20b433dffebb2"
+      },
+      "metric": {
+        "name": "Prover cycles × proof bytes",
+        "direction": "minimize",
+        "formula": "(commitCycles + openingCycles) * proofBytes"
+      },
+      "candidate_paths": [
+        "submission"
+      ],
+      "setup_command": [
+        "bash",
+        "scripts/setup.sh"
+      ],
+      "check_command": [
+        "python3",
+        "scripts/run.py"
+      ],
+      "score_path": "scripts/score.json",
+      "requirements": "The upstream commands use Linux, Landlock, user systemd 257 or newer, and Lean 4.35.0. OpenRSI uses its offline two-stage evaluator."
+    }
+  ]
+}

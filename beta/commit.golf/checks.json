@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {"name": "baseline", "candidate": "tests/baseline", "expected": {"status": "evaluated", "score": 405449900236800}},
+    {"name": "step-09-tagged-128b-salt", "candidate": "tests/step-09-tagged-128b-salt", "expected": {"status": "evaluated", "score": 48144316702720}},
+    {"name": "broken-certificate", "candidate": "tests/broken-certificate", "expected": {"status": "invalid"}},
+    {"name": "disallowed-axiom", "candidate": "tests/disallowed-axiom", "expected": {"status": "invalid"}},
+    {"name": "unchecked-declaration", "candidate": "tests/unchecked-declaration", "expected": {"status": "invalid"}},
+    {"name": "artifact-mismatch", "candidate": "tests/artifact-mismatch", "expected": {"status": "invalid"}},
+    {"name": "score-over-limit", "candidate": "tests/score-over-limit", "expected": {"status": "invalid"}}
+  ],
+  "reference": {"path": "reference", "expected": {"status": "evaluated", "score": 405449900236800}}
+}

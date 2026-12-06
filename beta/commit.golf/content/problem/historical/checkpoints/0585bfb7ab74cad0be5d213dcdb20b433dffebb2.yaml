@@ -1,0 +1,24 @@
+schema_version: 1
+type: checkpoint
+id: 0585bfb7ab74cad0be5d213dcdb20b433dffebb2
+namespace: public/github/layr-labs/commit.golf
+created_at: "2026-11-16T18:12:51Z"
+published_at: "2026-11-17T16:45:33.898Z"
+
+labels:
+  role: challenge-start
+  source: commit.golf
+  track: product
+
+data:
+  repository:
+    url: https://github.com/Layr-Labs/commit.golf.git
+    commit: 0585bfb7ab74cad0be5d213dcdb20b433dffebb2
+  history:
+    step: 0
+  reference:
+    proofBytes: 102400
+    commitCycles: 3959423012
+    openingCycles: 48670
+    proverCycles: 3959471682
+    score: 405449900236800
