@@ -1,0 +1,9 @@
+name = "CommitGolfVerifier"
+
+[[require]]
+name = "Comparator"
+path = "/opt/commit-golf-dependencies/sources/comparator"
+
+[[lean_exe]]
+name = "commit-golf-verify"
+root = "Verify"

@@ -1,0 +1,393 @@
+name: Qualify commit.golf
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' || (github.event.label.name == 'qualify-commit-golf'
+    && github.event.pull_request.head.repo.id == github.repository_id))
+    && 'commit-golf-qualify' || format('commit-golf-qualify-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name == 'qualify-commit-golf' &&
+       github.event.pull_request.head.repo.id == github.repository_id)
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check the problem path
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ ! -f beta/commit.golf/definition.json ]]; then
+            echo "Missing beta/commit.golf/definition.json."
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            sha_pattern='^[0-9a-f]{40}([0-9a-f]{24})?$'
+            if [[ ! "$BASE_SHA" =~ $sha_pattern || ! "$HEAD_SHA" =~ $sha_pattern ]]; then
+              echo "Invalid commit IDs in the pull request event."
+              exit 1
+            fi
+            paths="$RUNNER_TEMP/commit-golf-paths"
+            git diff --no-ext-diff --no-textconv --no-renames --name-only -z \
+              "$BASE_SHA" "$HEAD_SHA" -- beta/commit.golf .github/workflows/commit-golf-qualify.yml > "$paths"
+            if [[ -s "$paths" ]]; then
+              # Base-branch changes alone should not qualify a stale pull request.
+              git diff --no-ext-diff --no-textconv --no-renames --name-only -z --merge-base \
+                "$BASE_SHA" "$HEAD_SHA" -- beta/commit.golf .github/workflows/commit-golf-qualify.yml > "$paths"
+            fi
+            if [[ ! -s "$paths" ]]; then
+              echo "Skipping qualification because the pull request does not change commit.golf or its qualification workflow."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Print host diagnostics
+        if: steps.paths.outputs.should_run == 'true'
+        continue-on-error: true
+        run: |
+          uname -a
+          nproc
+          free -h
+          df -h / /tmp /var/lib/docker
+          docker version
+          docker info --format 'Architecture={{.Architecture}} MemoryBytes={{.MemTotal}} CPUs={{.NCPU}}'
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        if: steps.paths.outputs.should_run == 'true'
+        with:
+          version: "0.12.3"
+          python-version: "3.12.11"
+
+      - name: Qualify fixtures and measure execution
+        if: steps.paths.outputs.should_run == 'true'
+        run: |
+          uv sync --locked
+          uv run --locked python -Bu - <<'PY'
+          import hashlib
+          import json
+          import os
+          import platform
+          import ssl
+          import sys
+          import time
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from http.client import IncompleteRead
+          from pathlib import Path
+          from tempfile import NamedTemporaryFile
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, build_opener
+
+          sys.path.insert(0, "script")
+          from check_contract import MIB, dependency_downloads
+          from problem_check import HTTPSOnly
+          from problem_delivery import file_hash
+
+          def download(item, target, deadline):
+              remaining = deadline - time.monotonic()
+              if remaining <= 0:
+                  raise TimeoutError("Dependency download exceeded 600 seconds.")
+              request = Request(item["url"], headers={"User-Agent": "openrsi-problem-check/1.0"})
+              opener = build_opener(HTTPSOnly())
+              with NamedTemporaryFile(dir=target.parent, delete=False) as temporary:
+                  path = Path(temporary.name)
+                  try:
+                      total, checksum = 0, hashlib.sha256()
+                      with opener.open(request, timeout=min(30, remaining)) as response:
+                          while True:
+                              if time.monotonic() >= deadline:
+                                  raise TimeoutError("Dependency download exceeded 600 seconds.")
+                              chunk = response.read1(MIB)
+                              if not chunk:
+                                  if response.length:
+                                      raise IncompleteRead(b"", response.length)
+                                  break
+                              total += len(chunk)
+                              if total > 2 * 1024**3:
+                                  raise ValueError("Dependency download exceeded 2 GiB.")
+                              temporary.write(chunk)
+                              checksum.update(chunk)
+                      if time.monotonic() >= deadline:
+                          raise TimeoutError("Dependency download exceeded 600 seconds.")
+                      if checksum.hexdigest() != item["sha256"]:
+                          raise ValueError(f"Dependency checksum mismatch: {item['path']}")
+                      temporary.close()
+                      path.replace(target)
+                  finally:
+                      path.unlink(missing_ok=True)
+
+          def fetch(item):
+              target = cache / item["sha256"]
+              if target.is_symlink():
+                  raise ValueError("Dependency cache entries must not be symlinks.")
+              if target.is_file() and file_hash(target) == item["sha256"]:
+                  return
+              deadline = time.monotonic() + 600
+              for delay in (1, 2, 4, None):
+                  try:
+                      download(item, target, deadline)
+                      return
+                  except (URLError, TimeoutError, ConnectionError, IncompleteRead, ssl.SSLError) as error:
+                      if isinstance(error, HTTPError):
+                          error.close()
+                          if error.code not in (408, 429) and not 500 <= error.code < 600:
+                              raise
+                      if delay is None or time.monotonic() + delay >= deadline:
+                          raise
+                      time.sleep(delay)
+
+          folder = Path("beta/commit.golf")
+          recipe = json.loads((folder / "environment.json").read_text())["dependencies"]
+          machine = platform.machine()
+          architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(machine, machine)
+          items = [item for item in dependency_downloads(recipe, folder)
+                   if architecture in item.get("architectures", [architecture])]
+          cache = Path(os.environ["RUNNER_TEMP"]) / "commit-golf-cache"
+          cache.mkdir(parents=True, exist_ok=True)
+          with ThreadPoolExecutor(max_workers=16) as pool:
+              futures = [pool.submit(fetch, item) for item in items]
+              try:
+                  for index, future in enumerate(as_completed(futures), 1):
+                      future.result()
+                      if index % 1000 == 0 or index == len(items):
+                          print(f"Verified dependency downloads: {index}/{len(items)}", flush=True)
+              except BaseException:
+                  for pending in futures:
+                      pending.cancel()
+                  raise
+          PY
+          uv run --locked python -u - <<'PY'
+          import html
+          import json
+          import os
+          import re
+          import subprocess
+          import time
+          import traceback
+          from concurrent.futures import ThreadPoolExecutor
+          from itertools import chain
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out = temp / "commit-golf-check"
+          cgroups = Path("/sys/fs/cgroup")
+          interval = 0.5
+          mib = 1024 ** 2
+          build_phases = ("Preparing dependencies", "Building evaluator", "Building reference harness")
+          stages = ("candidate", "scorer", "harness")
+
+          def read_json(name):
+              try:
+                  return json.loads((out / name).read_text())
+              except (OSError, ValueError):
+                  return {}
+
+          def docker(*args, timeout=2):
+              try:
+                  return subprocess.check_output(
+                      ["docker", *args], text=True, stderr=subprocess.DEVNULL, timeout=timeout,
+                  ).strip()
+              except (OSError, subprocess.SubprocessError):
+                  return None
+
+          def cgroup_peak(cid):
+              common = (
+                  cgroups / "system.slice" / f"docker-{cid}.scope" / "memory.peak",
+                  cgroups / "docker" / cid / "memory.peak",
+              )
+              for path in chain(common, cgroups.glob(f"system.slice/containerd*/**/*{cid}*/memory.peak")):
+                  try:
+                      return int(path.read_text())
+                  except (OSError, ValueError):
+                      continue
+              return None
+
+          def stats_peaks(ids):
+              peaks = {}
+              units = {"B": 1}
+              for power, prefix in enumerate("kMGTP", 1):
+                  units[prefix + "B"] = 1000 ** power
+                  units[prefix.upper() + "iB"] = 1024 ** power
+              stats = docker("stats", "--no-stream", "--no-trunc",
+                             "--format", "{{.ID}}\t{{.MemUsage}}", *ids, timeout=10)
+              for line in (stats or "").splitlines():
+                  match = re.match(r"^(\S+)\s+([\d.]+)([a-zA-Z]+)\s+/", line)
+                  if match and match[1] in ids and match[3] in units:
+                      peaks[match[1]] = round(float(match[2]) * units[match[3]])
+              return peaks
+
+          def display(value):
+              if value is None:
+                  return "—"
+              return html.escape(" ".join(str(value).splitlines())).replace("|", "&#124;")
+
+          def number(value, scale=1):
+              return "—" if value is None else f"{value / scale:.2f}"
+
+          def write_summary(returncode, timings, containers):
+              report = read_json("report.json")
+              peaks = {}
+              for container in containers.values():
+                  value = container["peak_memory_bytes"]
+                  if value is None:
+                      continue
+                  key = container["phase"], container["detail"]
+                  peak = peaks.setdefault(key, dict.fromkeys(("overall", *stages)))
+                  for stage in ("overall", container["stage"]):
+                      peak[stage] = max(peak[stage] or 0, value)
+
+              lines = ["## commit.golf qualification", "", f"Checker exit code **{returncode}**.", "",
+                       "| Build phase | Wall seconds |", "| --- | ---: |"]
+              builds = []
+              for phase in build_phases:
+                  seconds = timings.get((phase, ""))
+                  builds.append({"phase": phase, "duration_seconds": seconds})
+                  lines.append(f"| {phase} | {number(seconds)} |")
+
+              lines += ["", "| Fixture | Passed | Attempt | Status | Score | Reason | Wall seconds | Peak MiB | Candidate MiB | Scorer MiB |",
+                        "| --- | --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: |"]
+              fixtures = []
+              for check in report.get("checks", []):
+                  fixture = {"name": check["name"], "passed": check["passed"], "attempts": []}
+                  fixtures.append(fixture)
+                  for index, result in enumerate(check["attempts"], 1):
+                      key = ("Testing evaluator", f"{fixture['name']} · attempt {index}/2")
+                      seconds = timings.get(key)
+                      peak = peaks.get(key, dict.fromkeys(("overall", *stages)))
+                      fixture["attempts"].append({
+                          **result, "attempt": index, "duration_seconds": seconds, "peak_memory_bytes": peak,
+                      })
+                      cells = [display(fixture["name"]), "Yes" if fixture["passed"] else "No", str(index),
+                               *(display(result.get(field)) for field in ("status", "score", "reason")),
+                               number(seconds), *(number(peak[stage], mib) for stage in ("overall", "candidate", "scorer"))]
+                      lines.append("| " + " | ".join(cells) + " |")
+              if not fixtures:
+                  lines += ["", "The checker recorded no completed fixtures."]
+              lines += ["", "A dash marks an unavailable value. Timings end at the next observed progress update.",
+                        "Polling can miss short phases or containers.",
+                        "Docker statistics report sampled usage when the kernel peak is unavailable.",
+                        "The final attempt includes checker cleanup when it ends at the terminal progress update."]
+              summary = "\n".join(lines) + "\n"
+              metrics = {
+                  "returncode": returncode, "build_phases": builds, "fixtures": fixtures,
+                  "phases": [
+                      {"phase": phase, "detail": detail, "duration_seconds": timings.get((phase, detail)),
+                       "peak_memory_bytes": peaks.get((phase, detail), dict.fromkeys(("overall", *stages)))}
+                      for phase, detail in dict.fromkeys([*timings, *peaks])
+                  ],
+                  "containers": [{"id": cid, **container} for cid, container in containers.items()],
+              }
+              out.mkdir(exist_ok=True)
+              (out / "metrics-summary.json").write_text(json.dumps(metrics, indent=2) + "\n")
+              (out / "metrics-summary.md").write_text(summary)
+              print(summary, end="")
+              if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(step_summary, "a") as stream:
+                      stream.write(summary)
+
+          def measure(process, timings, containers):
+              previous = None
+
+              def progress():
+                  nonlocal previous
+                  current = read_json("progress.json")
+                  if current and current != previous:
+                      if previous:
+                          key = previous["phase"], previous["detail"]
+                          timings[key] = current["updated_at"] - previous["updated_at"]
+                      previous = current
+                  return previous
+
+              def record_peak(cid, value):
+                  container = containers[cid]
+                  container["peak_memory_bytes"] = max(container["peak_memory_bytes"] or 0, value)
+
+              pending = None
+              with ThreadPoolExecutor(max_workers=1) as pool:
+                  while process.poll() is None:
+                      deadline = time.monotonic() + interval
+                      before = progress()
+                      running = docker("ps", "--no-trunc", "--filter", "name=openrsi-check-",
+                                       "--format", "{{.ID}}\t{{.Names}}")
+                      after = progress()
+                      fallback = []
+                      for line in (running or "").splitlines():
+                          cid, name = line.split("\t", 1)
+                          if cid not in containers:
+                              if before != after or after is None:
+                                  continue
+                              workdir = docker("inspect", "--format", "{{.Config.WorkingDir}}", cid)
+                              if workdir is None:
+                                  continue
+                              containers[cid] = {
+                                  "name": name, "stage": {"/work": "candidate", "/output": "scorer"}.get(workdir, "harness"),
+                                  "phase": after["phase"], "detail": after["detail"], "peak_memory_bytes": None,
+                              }
+                          if (value := cgroup_peak(cid)) is None:
+                              fallback.append(cid)
+                          else:
+                              record_peak(cid, value)
+                      if pending and pending.done():
+                          for cid, value in pending.result().items():
+                              record_peak(cid, value)
+                          pending = None
+                      if fallback and pending is None:
+                          pending = pool.submit(stats_peaks, fallback)
+                      try:
+                          process.wait(timeout=max(0, deadline - time.monotonic()))
+                      except subprocess.TimeoutExpired:
+                          pass
+                  progress()
+                  if pending:
+                      for cid, value in pending.result().items():
+                          record_peak(cid, value)
+
+          process = subprocess.Popen([
+              "uv", "run", "--locked", "python", "script/problem.py", "check", "beta/commit.golf",
+              "--runtime", "docker", "--local-only", "--no-register",
+              "--cache", str(temp / "commit-golf-cache"), "--output", str(out),
+          ])
+          timings, containers = {}, {}
+          try:
+              measure(process, timings, containers)
+          except Exception:
+              traceback.print_exc()
+          returncode = process.wait()
+          try:
+              write_summary(returncode, timings, containers)
+          except Exception:
+              traceback.print_exc()
+          raise SystemExit(returncode if returncode >= 0 else 128 - returncode)
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: commit-golf-qualification
+          path: ${{ runner.temp }}/commit-golf-check
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
