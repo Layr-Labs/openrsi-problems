@@ -11,6 +11,9 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 | Consensus Fast (beta) | [beta/consensus-fast-full](beta/consensus-fast-full) | Develop proof-certified consensus protocols |
 | Echo 42 (beta) | [beta/echo.42](beta/echo.42) | Exercise execution and grading without model calls |
 
+The [ECDSA Sprint beta track](beta/ecdsa-sprint) reuses published ECDSA with its
+papers under a shared $20 budget and 10-minute research limit.
+
 Experimental sources live under `beta/<problem-id>/`; other sources live under
 `problems/<problem-id>/`. These folders classify source maturity, not publication
 or runtime approval. See [beta problems](beta/README.md).
