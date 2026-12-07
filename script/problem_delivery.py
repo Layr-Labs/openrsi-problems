@@ -35,6 +35,22 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+class _HashingWriter:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+        self.size = 0
+
+    def tell(self):
+        return self.size
+
+    def write(self, data):
+        written = self.stream.write(data)
+        self.digest.update(memoryview(data)[:written])
+        self.size += written
+        return written
+
+
 def tools_hash():
     paths = [*sorted((ROOT / "script").glob("*.py")),
              *sorted((UPSTREAM / "shared").glob("*.py")), UPSTREAM / "publisher/publish.py"]
@@ -309,15 +325,17 @@ def prepare(author, folder, definition, image, directory):
     total = evaluator.stat().st_size + sum(len(raw) for raw, _ in content.values())
     if total + (len(content) + 1) * 1024 + 10240 > MAX_PACKAGE:
         raise ValueError("Published package exceeds 2 GiB.")
-    with tarfile.open(package, "w", format=tarfile.USTAR_FORMAT) as archive:
-        for name, path in [("evaluator.tar.gz", evaluator), *[
-                (name, folder / "content" / name) for name in sorted(content)]]:
-            entry = tarfile.TarInfo(name)
-            entry.mode, entry.size = 0o644, path.stat().st_size
-            with path.open("rb") as source:
-                archive.addfile(entry, source)
+    with package.open("wb") as output:
+        writer = _HashingWriter(output)
+        with tarfile.open(fileobj=writer, mode="w", format=tarfile.USTAR_FORMAT, copybufsize=MIB) as archive:
+            for name, path in [("evaluator.tar.gz", evaluator), *[
+                    (name, folder / "content" / name) for name in sorted(content)]]:
+                entry = tarfile.TarInfo(name)
+                entry.mode, entry.size = 0o644, path.stat().st_size
+                with path.open("rb") as source:
+                    archive.addfile(entry, source)
     manifest = {**definition, "version": 1, "interface": "openrsi-problem-v1",
-                "archive": {"sha256": file_hash(package), "bytes": package.stat().st_size},
+                "archive": {"sha256": writer.digest.hexdigest(), "bytes": writer.size},
                 "evaluator": {**definition["evaluator"], "image": image_id}}
     (directory / "manifest.json").write_bytes(canonical(manifest))
     evaluator.unlink()  # The one immutable copy is now in package.tar.
@@ -380,9 +398,19 @@ def verified_delivery(directory, folder, author):
     return manifest, report
 
 
+def _checked_catalog(live, manifest, public, api):
+    """Return the live rows when the v1 catalog has room for this release and does not list it."""
+    if len(live) >= 100:
+        raise ValueError("The v1 catalog is full; retire a release first.")
+    for item in live:
+        previous = api.verify(item, public)
+        if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
+            raise ValueError("Release already exists; choose a new release identifier.")
+    return live
+
+
 def publish(directory, folder, key_path, store, author):
     """Operator action: sign verified bytes without Docker, builds, or repackaging."""
-    import fcntl
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     manifest, report = verified_delivery(directory, folder, author)
@@ -395,36 +423,29 @@ def publish(directory, folder, key_path, store, author):
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
     raw = canonical(manifest)
     api = package_api()
+    import release_history  # Beside problem_package, which package_api() made importable.
     envelope = {"document": base64.b64encode(raw).decode(), "signature": key.sign(api.DOMAIN + raw).hex()}
     api.verify(envelope, public)
     if store.resolve() == directory.resolve() or store.resolve().is_relative_to(folder.resolve()):
         raise ValueError("Keep the publication store separate from delivery and source.")
     store.mkdir(parents=True, exist_ok=True)
-    with (store / ".publish.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        catalog_path = store / "catalog.json"
-        catalog = author.json_read(catalog_path, 4 * 1024**2) if catalog_path.exists() else {"version": 1, "packages": []}
-        if catalog.get("version") != 1 or not isinstance(catalog.get("packages"), list) or len(catalog["packages"]) >= 100:
-            raise ValueError("Invalid or full v1 catalog.")
-        for item in catalog["packages"]:
-            previous = api.verify(item, public)
-            if (previous["id"], previous["release"]) == (manifest["id"], manifest["release"]):
-                raise ValueError("Release already exists; choose a new release identifier.")
-        with tempfile.TemporaryDirectory(dir=store) as temporary:
-            stage = Path(temporary)
-            # Copy first, then hash and extract that copy to guard changes during publication.
-            shutil.copyfile(directory / "package.tar", stage / "package.tar")
-            api.extract(stage / "package.tar", stage / "check", manifest)
+    with release_history.locked(store):
+        live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+        release_history.claimed(store, public, live, envelope)
+    with tempfile.TemporaryDirectory(dir=store) as temporary:
+        stage = Path(temporary)
+        shutil.copyfile(directory / "package.tar", stage / "package.tar")
+        api.extract(stage / "package.tar", stage / "check", manifest)
+        with release_history.locked(store):
+            live = _checked_catalog(release_history.live_rows(store), manifest, public, api)
+            published = release_history.claimed(store, public, live, envelope)
             target = store / (manifest["archive"]["sha256"] + ".tar")
             if target.exists():
                 if target.is_symlink() or file_hash(target) != manifest["archive"]["sha256"]:
                     raise ValueError("Existing content-addressed archive is corrupt.")
             else:
                 os.replace(stage / "package.tar", target)
-            catalog["packages"].append(envelope)
-            if len(canonical(catalog)) > 4 * 1024**2:
-                raise ValueError("Catalog exceeds the v1 size limit.")
-            author.write_json(catalog_path, catalog)
+            release_history.save(store, published, [*live, envelope])
     return {"id": manifest["id"], "release": manifest["release"], "package_sha256": manifest["archive"]["sha256"],
             "problem_sha256": hashlib.sha256(raw).hexdigest(), "publisher_public_key": public,
             "qualification_backend": report["runtime"]["backend"]}

@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Publish Enchantment-compatible releases from operator-reviewed inputs."""
 import argparse
-import fcntl
-import hashlib
 import json
 from pathlib import Path
 import stat
@@ -30,6 +28,15 @@ def public_key(path):
         Encoding.Raw, PublicFormat.Raw).hex()
 
 
+def source_key(path):
+    """Return the public key from the source configuration that `init` wrote."""
+    source = strict_json(read_regular(path, 64 * 1024))  # Refuses a link or a FIFO instead of following or waiting.
+    if (not isinstance(source, dict) or not isinstance(source.get('public_key'), str)
+            or not re.fullmatch(r'[0-9a-f]{64}', source['public_key'])):
+        raise ValueError('Source configuration has no valid public key.')
+    return source['public_key']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -44,9 +51,17 @@ def main():
     for arg in ('key', 'store', 'delivery', 'problem'):
         prepared.add_argument('--' + arg, required=True, type=Path)
     check = sub.add_parser('verify')
-    check.add_argument('--store', required=True, type=Path)
-    check.add_argument('--source', required=True, type=Path)
+    retired = sub.add_parser('retire', help='Take a release out of the catalog. Its record stays in history.json.')
+    for command in (check, retired):
+        command.add_argument('--store', required=True, type=Path)
+        command.add_argument('--source', required=True, type=Path)
+    retired.add_argument('--id', required=True)
+    retired.add_argument('--release', required=True)
     args = parser.parse_args()
+    if args.command == 'retire':
+        from release_history import retire
+        print(json.dumps(retire(args.store, source_key(args.source), args.id, args.release)))
+        return
     if args.command == 'release-prepared':
         import problem as author
         from problem_delivery import publish
@@ -63,17 +78,22 @@ def main():
         subprocess.run([*publisher, 'init', '--key', str(args.key), '--source', str(args.source), '--url', args.url], check=True)
         return
     if args.command == 'verify':
-        public = strict_json(args.source.read_bytes())['public_key']
-        catalog = strict_json((args.store / 'catalog.json').read_bytes())
+        public = source_key(args.source)
+        catalog = strict_json(read_regular(args.store / 'catalog.json', 4 * 1024**2))
         if catalog.get('version') != 1 or len(catalog['packages']) > 100: raise ValueError('Invalid catalog.')
         identities = set()
+        extracted = set()
         for envelope in catalog['packages']:
             manifest = verify(envelope, public)
             identity = (manifest['id'], manifest['release'])
             if identity in identities: raise ValueError('Duplicate release.')
             identities.add(identity)
-            with tempfile.TemporaryDirectory() as tmp:
-                extract(args.store / (manifest['archive']['sha256'] + '.tar'), Path(tmp), manifest)
+            archive = manifest['archive']
+            content = (archive['sha256'], archive['bytes'])
+            if content not in extracted:
+                with tempfile.TemporaryDirectory() as tmp:
+                    extract(args.store / (archive['sha256'] + '.tar'), Path(tmp), manifest)
+                extracted.add(content)
         print(json.dumps({'verified_packages': len(identities)}))
         return
     public = public_key(args.key)
@@ -87,29 +107,22 @@ def main():
         mode = path.lstat().st_mode
         if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             raise ValueError('Publisher content must contain only regular files and directories.')
-    args.store.mkdir(parents=True, exist_ok=True)
-    with (args.store / '.publish.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        catalog = args.store / 'catalog.json'
-        if catalog.exists():
-            current = strict_json(catalog.read_bytes())
-            if len(current['packages']) >= 100 or len(catalog.read_bytes()) > 4 * 1024**2 - 128 * 1024:
-                raise ValueError('App v1 catalog limit reached; retain archives and retire old catalog entries explicitly.')
-            for item in current['packages']: verify(item, public)
-        with tempfile.TemporaryDirectory() as tmp:
-            content = Path(tmp) / 'content'
-            shutil.copytree(args.content, content, symlinks=True)
-            problem = content / 'problem'
-            if problem.is_symlink() or not problem.is_dir(): raise ValueError('Missing regular problem directory.')
-            provenance = problem / 'source-revisions.json'
-            if provenance.exists() or provenance.is_symlink(): raise ValueError('Source revision file is publisher-owned.')
-            provenance.write_bytes(canonical(record) + b'\n')
-            subprocess.run([*publisher, 'release', '--key', str(args.key), '--definition', str(args.definition),
-                            '--content', str(content), '--store', str(args.store), '--image', args.image], check=True)
-        envelope = strict_json(catalog.read_bytes())['packages'][-1]
-        import base64
-        manifest_hash = hashlib.sha256(base64.b64decode(envelope['document'])).hexdigest()
-        print(json.dumps({'problem_sha256': manifest_hash, 'publisher_public_key': public}))
+    with tempfile.TemporaryDirectory() as tmp:
+        content = Path(tmp) / 'content'
+        shutil.copytree(args.content, content, symlinks=True)
+        problem = content / 'problem'
+        if problem.is_symlink() or not problem.is_dir():
+            raise ValueError('Missing regular problem directory.')
+        provenance = problem / 'source-revisions.json'
+        if provenance.exists() or provenance.is_symlink():
+            raise ValueError('Source revision file is publisher-owned.')
+        provenance.write_bytes(canonical(record) + b'\n')
+        # The publisher holds the store lock itself. Holding it here as well would block that process forever.
+        released = subprocess.run([*publisher, 'release', '--key', str(args.key), '--definition', str(args.definition),
+                                   '--content', str(content), '--store', str(args.store), '--image', args.image],
+                                  check=True, stdout=subprocess.PIPE, text=True).stdout
+    sys.stdout.write(released)
+    print(json.dumps({'problem_sha256': json.loads(released)['problem_sha256'], 'publisher_public_key': public}))
 
 
 if __name__ == '__main__':
