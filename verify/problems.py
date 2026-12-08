@@ -225,6 +225,20 @@ class Verification:
         self.sweep_scoped_images(name)
         return report
 
+    def ecdsa_process_tests(self, arch):
+        self.must_run("ecdsa-process-isolation", [
+            "docker", "run", "--rm", "--init", "--pull", "never", "--network", "none",
+            "--platform", f"linux/{arch}", "--user", "0:0", "--memory", "2g", "--pids-limit", "128",
+            "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=128m",
+            "--env", "OPENRSI_ECDSA_PROCESS_TEST=1", "--env", "PYTHONDONTWRITEBYTECODE=1",
+            "--mount", f"type=bind,src={self.cwd},dst=/source,readonly",
+            self.evidence["pins"]["base_image"], "python", "/source/verify/ecdsa_process_tests.py", "-v",
+        ])
+        self.evidence["checks"]["ecdsa-process-isolation"] = {
+            "kind": "synthetic-process-isolation", "architecture": arch,
+            "files": {}, "log": self.relative(self.directory / "ecdsa-process-isolation.log"),
+        }
+
     def suite(self, protected):
         log = self.must_run("make-check", ["make", "--no-print-directory", "check", "TEST_ARGS=-v"],
                             env={"OPENRSI_STAGE_TEST_DELIVERY": protected, "PYTHONUNBUFFERED": "1"})
@@ -525,6 +539,7 @@ raise SystemExit(24)
         protected = self.directory / "protected-delivery"
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)
+        self.ecdsa_process_tests(arch)
         addition = self.check("addition-chain-native", ADDITION_CHAIN, target=arch)
         echo = self.check("echo.42-native", ECHO, target=arch)
         if arch == "amd64":

@@ -100,6 +100,33 @@ class DuplicateVerifySkipTests(unittest.TestCase):
         run.assert_called_once_with("make-check", ["make", "--no-print-directory", "check", "TEST_ARGS=-v"],
                                     env={"OPENRSI_STAGE_TEST_DELIVERY": protected, "PYTHONUNBUFFERED": "1"})
 
+    def test_ecdsa_process_checks_use_the_pinned_isolated_container(self):
+        directory = problems.ROOT / ".verify" / "fixture-process-tests"
+        verification = problems.Verification(directory)
+        image = "python@sha256:" + "a" * 64
+        verification.evidence["pins"] = {"base_image": image}
+        with patch.object(verification, "must_run", return_value="OK") as run:
+            verification.ecdsa_process_tests("amd64")
+        name, command = run.call_args.args
+        self.assertEqual(name, "ecdsa-process-isolation")
+        for option, value in (("--network", "none"), ("--user", "0:0"),
+                              ("--memory", "2g"), ("--pids-limit", "128"),
+                              ("--platform", "linux/amd64"), ("--pull", "never")):
+            self.assertEqual(command[command.index(option) + 1], value)
+        self.assertIn("--read-only", command)
+        self.assertIn(f"type=bind,src={verification.cwd},dst=/source,readonly", command)
+        self.assertEqual(command[-4:], [image, "python", "/source/verify/ecdsa_process_tests.py", "-v"])
+        self.assertEqual(verification.evidence["skips"], {})
+
+    def test_ecdsa_process_failure_is_not_waived_as_a_skip(self):
+        verification = problems.Verification(problems.ROOT / ".verify" / "fixture-process-failure")
+        verification.evidence["pins"] = {"base_image": "pinned-image"}
+        with patch.object(verification, "must_run", side_effect=problems.VerificationError("isolation failed")):
+            with self.assertRaisesRegex(problems.VerificationError, "isolation failed"):
+                verification.ecdsa_process_tests("amd64")
+        self.assertNotIn("ecdsa-process-isolation", verification.evidence["checks"])
+        self.assertEqual(verification.evidence["skips"], {})
+
     def test_duplicate_authorized_skip_proof_turns_red(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         verification = problems.Verification(Path(directory))

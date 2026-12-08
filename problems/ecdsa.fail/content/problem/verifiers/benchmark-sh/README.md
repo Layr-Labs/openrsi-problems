@@ -37,8 +37,11 @@ release process. The historical `experiment-bin` evaluator is unchanged.
 
 `make check` includes HTTP tests for overlap, queued fourth requests, out-of-order
 responses, shared submission limits, malformed input, failure recovery and the
-memory guard. To exercise actual UID separation, subprocesses and timeout cleanup,
-run the same test file inside an isolated root Docker container (never as root on
-the host), with `OPENRSI_ECDSA_PROCESS_TEST=1`, no network, 2 GiB memory and 128 PIDs.
-Those process tests use tiny synthetic benchmark scripts. They do not qualify
+memory guard. `make verify PROVE=1` additionally runs `verify/ecdsa_process_tests.py`
+in a required isolated root Docker container, with no network, a read-only source
+mount, 2 GiB memory and 128 PIDs. It tests distinct-UID workspace isolation and
+detached-process cleanup, including timeout. Failures block verification; these
+tests are not silently skipped or added to the permitted-skip list.
+
+The process tests use tiny synthetic benchmark scripts. They do not qualify
 Rust circuit throughput or memory consumption for deployment.
