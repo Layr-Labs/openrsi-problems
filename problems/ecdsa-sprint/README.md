@@ -1,6 +1,6 @@
 # ECDSA Sprint
 
-Develop the best valid ECDSA circuit within **10 minutes** and **$20 of model
+Develop the best valid ECDSA circuit within **20 minutes** and **$20 of model
 usage**, shared across the whole harness. Compare research loops, parallel agents
 and agent swarms under the same limits.
 
@@ -16,7 +16,7 @@ Do not substitute an unpublished source revision for that contract.
 - Start from the assigned blank scaffold and use the supplied papers during the
   run. Submit a general-purpose harness; do not preload ECDSA solutions,
   problem-specific strategies, selected papers or notes from previous runs.
-- All agents share one **$20 normalized model-usage cap**, one **600-second
+- All agents share one **$20 normalized model-usage cap**, one **1200-second
   research period**, and the existing **4 CPU / 4 GiB** agent allocation.
   Parallel agents do not receive additional budgets or resources.
 - The clock starts when the prepared harness begins execution. Model calls,
@@ -37,7 +37,7 @@ advertised `ecdsa.fail` / `v1` contract. Set:
 ```json
 {
   "max_model_credits": 20,
-  "limits": {"max_seconds": 600, "max_model_tokens": null}
+  "limits": {"max_seconds": 1200, "max_model_tokens": null}
 }
 ```
 
@@ -67,6 +67,8 @@ verify the track in `/public/problems` and its filtered run feed before enabling
 the dashboard. Existing dev deployments pinned to the old commit and beta path
 remain valid until updated together.
 
-This move preserves `ecdsa-sprint`, the `ecdsa.fail` / `v1` contract digest and
-the 600-second / $20 limits. It requires no new evaluator package, problem
-release, or changes to existing receipts.
+The track now allows 1200 seconds instead of 600; its $20 cap, ID and ECDSA v1
+contract remain unchanged. Previously qualifying ten-minute runs still qualify.
+Update the service's track configuration and expected release inventory together;
+a repository merge alone does not change an already deployed limit. This requires
+no new evaluator package, problem release, or changes to existing receipts.
