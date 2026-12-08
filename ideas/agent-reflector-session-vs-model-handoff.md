@@ -1,13 +1,23 @@
-# Agent Reflector and Trajectory Refactor Tool: New Session vs. Model Handoff
+# Agent Reflector and Trajectory Refactor Tool: New Session vs. Model/Harness Handoff
 
-## Summary
+## What is the problem that needs to be fixed?
 
-Long-horizon Recursive Self-Improvement (OpenRSI) runs suffer from nonlinear agent degradation over extended trajectories. Current harnesses largely handle degradation uniformly—either via passive context compaction (`/compact`) or static retry loops.
+In real research and engineering work, users rarely have the time or visibility to benchmark multiple harnesses and models upfront. You pick one harness/model and start working.
 
-This idea proposes separating **degradation detection** (**Agent Reflector**) from **structural trajectory intervention** (**Refactor Tool**), explicitly distinguishing between two root causes that require opposite fixes:
+Two compounding problems follow when that harness or model performs poorly or degrades mid-run:
 
-1. **State / Context Degradation** (context rot, attention dilution, sunk-cost anchoring on a flawed framing) -> Starting a **New Session** with the *same* model and a de-anchored handoff packet resets context pollution without carrying poisoned framing into another model.
-2. **Model / Prior Degradation** (capability ceiling, reasoning blind spot, or model-family inductive bias on a specific bottleneck) -> Starting a new session with the *same* model deterministically re-converges to the same dead end; instead, creating a **Handoff Node** routes execution to a *different* model (vertical tier escalation or lateral cross-family shift).
+1. **Silent quality decay wastes hours:** It is hard to tell early whether low-quality progress is temporary friction, context pollution, or a fundamental limitation of the current model/harness—so a huge amount of time gets sunk into a bad trajectory before the failure becomes obvious.
+2. **Accumulated context creates harness lock-in:** Even once you suspect the current harness or model is bad, the session has already accumulated deep context (codebase state, constraints, partial discoveries, failed attempts). Manually transferring all of that context to another harness or model is painful enough that users stay stuck in the underperforming session rather than switching.
+
+## Why can this idea / problem challenge fix that?
+
+An **Agent Reflector** paired with a **Trajectory Refactor Tool** breaks both late detection and context lock-in:
+
+1. **Early degradation detection lets you act before wasting hours:** The Reflector monitors trajectory quality signals continuously and surfaces low-quality execution early—distinguishing *local/context degradation* (context rot, drift, anchoring) from *model/harness mismatch* (capability ceiling, recurring blind spots).
+2. **Frictionless action—fix locally or hand off across models/harnesses without losing state:** When degradation is detected, the Refactor Tool recommends and packages the right move:
+   - **Local fix / New Session (same model or harness):** When the underlying setup is capable and quality dropped due to bloated or anchored context, distill verified facts + dead ends and reset locally.
+   - **Handoff Node (switch to another model or harness):** When the current model or harness itself is the bottleneck, package the accumulated workspace state, verified progress, and negative ledger into a portable handoff node—eliminating the switching tax that normally traps users in a bad harness.
+3. **Why frame this as an OpenRSI challenge:** Evaluating candidate Reflector + Refactor policies on real counterfactual trajectories turns "when to reset locally vs. when and how to hand off across models/harnesses" from guesswork into a measurable optimization target.
 
 ---
 
@@ -15,69 +25,70 @@ This idea proposes separating **degradation detection** (**Agent Reflector**) fr
 
 ```mermaid
 flowchart LR
-    A["Active Agent Session (Model M1)"] --> B["Tier-1 Telemetry Watchdog (Zero-LLM Signals)"]
+    A["Active Session (Harness / Model M1)"] --> B["Tier-1 Telemetry Watchdog (Zero-LLM Signals)"]
     B -->|"Healthy"| A
-    B -->|"Anomaly Trigger"| C["Agent Reflector (Diagnostic Critic)"]
-    C --> D["Refactor Tool (Policy & Packet Builder)"]
-    D -->|"Mild Drift"| E["In-Place Nudge / Context Prune"]
-    D -->|"Context Rot or Anchoring"| F["New Session (Same Model M1 + De-Anchored Packet)"]
-    D -->|"Capability Ceiling or Prior Trap"| G["Handoff Node (Model M2: Scoped Subroutine or Takeover)"]
+    B -->|"Quality Drop / Anomaly"| C["Agent Reflector (Diagnostic Critic)"]
+    C --> D["Refactor Tool (Decision Policy & Portable Packet Builder)"]
+    D -->|"Mild Local Issue"| E["Local Fix / Context Prune"]
+    D -->|"Context Rot or Anchoring"| F["New Session (Same Harness/Model + De-Anchored Packet)"]
+    D -->|"Model or Harness Bottleneck"| G["Handoff Node (Different Model/Harness M2 + Portable State Packet)"]
 ```
 
-### 1. Two-Tier Agent Reflector (Detection)
+### 1. Two-Tier Agent Reflector (Early Quality Detection)
 
-Running an LLM critic on every turn adds prohibitive cost and latency. A two-tier design keeps steady-state overhead near zero:
+Running a heavy LLM critic on every turn adds prohibitive cost and latency. A two-tier design keeps steady-state overhead near zero while catching quality drops early:
 
 - **Tier-1 Telemetry Watchdog (Deterministic, Per-Turn):**
-  - *Diff / state churn:* High edit-revert ratio on the same files or AST nodes with near-zero net validation movement.
+  - *Diff / state churn:* High edit-revert ratio on the same files or AST nodes with near-zero net validation progress.
   - *Action-loop repetition:* High command/plan similarity across consecutive steps or repeated non-zero exit codes.
-  - *Context dilution ratio:* Growing context window with a shrinking fraction of retrieved outputs referenced in subsequent edits.
-  - *Metric plateau:* `N` consecutive experiment or evaluation iterations without benchmark score improvement.
+  - *Context dilution ratio:* Growing context window with a shrinking fraction of retrieved outputs actually used in edits.
+  - *Metric plateau:* `N` consecutive experiment or evaluation iterations without measurable improvement.
 - **Tier-2 Diagnostic Reflector (Triggered Critic):**
-  - Invoked only when Tier-1 flags an anomaly (or at phase checkpoints).
-  - Classifies the stall mode (`context_rot`, `hypothesis_anchoring`, `capability_bottleneck`, `prior_trap`, or `environment_blocker`).
+  - Invoked when Tier-1 flags an anomaly (or at phase checkpoints).
+  - Diagnoses whether low quality stems from `local_context_rot`, `hypothesis_anchoring`, `model_capability_bottleneck`, `harness_mismatch`, or `environment_blocker`.
 
-### 2. Trajectory Refactor Tool (Recommendation & Context Surgery)
+### 2. Trajectory Refactor Tool (Recommendation & Context-Preserving Handoff)
 
-Given the Reflector's diagnosis, remaining budget, and estimated **warm-up tax** (cost for a fresh session or different model to rebuild repo context), the Refactor Tool recommends the intervention and builds the handoff payload:
+Given the Reflector's diagnosis, sunk context, and estimated **switching / warm-up cost**, the Refactor Tool recommends the action and builds a portable state packet so accumulated context is preserved rather than lost:
 
-| Failure Mode | Discriminating Signal | Recommended Refactor | Handoff Packet Strategy |
+| Failure Mode | Discriminating Signal | Recommended Action | State Packet Strategy |
 | --- | --- | --- | --- |
-| **Context Rot / Dilution** | Earlier constraints/invariants were followed initially but violated late in a long context | **New Session (Same Model)** | Distilled workspace state + objective + verified facts |
-| **Sunk-Cost Anchoring** | Patch-on-patch bloat; iterating minor variations of one failed approach in a long session | **New Session (Same Model)** | **De-anchoring packet:** pass verified diffs, failing test outputs, and dead-end ledger; *omit* raw reasoning trace |
-| **Cross-Session Prior Trap** | A fresh session with Model `M1` already re-converged to the same failing hypothesis | **Lateral Handoff Node (`M1 -> M2`)** | Full problem specification + cross-session negative ledger to a different model family |
-| **Capability / Complexity Spike** | Stagnation occurs early in a *clean* context on a hard algorithmic, proof, or kernel bottleneck | **Vertical Handoff Node (`M_fast -> M_frontier`)** | Scoped subroutine contract (unblock bottleneck, verify, return) or full baton pass |
+| **Mild Local Drift** | Recoverable local mistake or single stale assumption | **Local Adjustment / Prune** | Targeted correction in place without tearing down the session |
+| **Context Rot / Dilution** | Constraints followed early in the session are violated late in a bloated context | **New Session (Same Model/Harness)** | Distilled workspace state + objective + verified facts |
+| **Sunk-Cost Anchoring** | Patch-on-patch bloat; iterating minor variations of one failed idea | **New Session (Same Model/Harness)** | **De-anchoring packet:** pass verified diffs, failing test outputs, and dead-end ledger; *omit* raw reasoning trace |
+| **Cross-Session Prior Trap** | A fresh session in the current setup re-converges to the same low-quality approach | **Lateral Handoff Node (`M1 -> M2`)** | Portable context packet + cross-session negative ledger handed to a different model family or harness |
+| **Capability / Harness Bottleneck** | Low quality appears early even in a *clean* context on a hard bottleneck | **Handoff Node (`M1 -> M2` / New Harness)** | Portable handoff contract (scoped subroutine unblock or full takeover) carrying accumulated repo discoveries |
 
 ---
 
 ## Core Research Hypotheses
 
-1. **Asymmetric Handoff Packets (De-Anchoring vs. Rich Framing):**
-   - When a degraded model writes its own handoff summary, its misconceptions leak forward ("poisoned handoff").
-   - Same-model **New Session** resets benefit from *evidence-only de-anchored packets* (git diff + test results + banned dead-end signatures, stripping prior chain-of-thought) so identical model weights do not deterministically regenerate the same flawed plan.
-   - Cross-model **Handoff Nodes** can consume *richer conceptual framing* because heterogeneous model priors naturally break symmetry.
-2. **Token-Age Disentanglement:**
-   - Stagnation onset late in context predicts high lift from `new_session`, whereas early-context stagnation (or second-session recurrence) predicts near-zero lift from `new_session` and high lift from `handoff_node`.
-3. **Scoped Subroutine Handoffs vs. Permanent Escalation:**
-   - Treating a model handoff as a bounded DAG node with a return contract (`M2` resolves and verifies the localized bottleneck, then hands control back to `M1`) outperforms permanent model escalation on cost-normalized solve rate.
-4. **Switching-Cost Hysteresis (Avoiding Warm-Up Thrash):**
-   - Every session reset or model switch pays a warm-up tax (re-reading files and reconstructing codebase invariants). Gating switches on `E[wasted continuation cost] > warm_up_tax + switch_overhead` prevents ping-pong thrashing.
+1. **Breaking Harness Lock-In via Evidence-Grounded Handoff Packets:**
+   - Manually switching harnesses fails because accumulated context sits trapped inside raw chat history, while letting a degraded agent summarize its own work leaks its flawed assumptions ("poisoned handoff").
+   - Separating **verified ground truth** (diffs, test results, discovered repo invariants, dead-end ledger) from **unverified agent hypotheses** lets another model or harness pick up mid-flight with minimal warm-up cost.
+2. **Asymmetric Packet Design (Same-Setup Reset vs. Cross-Model/Harness Handoff):**
+   - Same-model **New Session** resets require *de-anchored packets* (stripping prior chain-of-thought so identical weights do not deterministically regenerate the same flawed plan).
+   - Cross-model or cross-harness **Handoff Nodes** benefit from *richer conceptual summaries* because different model priors and harness scaffolds naturally break symmetry.
+3. **Early-Context vs. Late-Context Degradation Disentanglement:**
+   - Quality drops late in context predict high recovery from a local `new_session`, whereas early-context low quality (or recurrence after one clean reset) signals a model/harness bottleneck where switching via a `handoff_node` saves substantial wall-clock time.
+4. **Switching-Cost Hysteresis (Avoiding Thrash):**
+   - Gating switches on `E[time/cost wasted continuing] > switching_tax` ensures the Refactor Tool intervenes decisively when a harness/model is failing without ping-ponging on normal exploration noise.
 
 ---
 
 ## Potential Formulation as an OpenRSI Problem (`beta/` Seed)
 
-Beyond serving as harness infrastructure, this idea can be packaged as a verifiable OpenRSI benchmark problem (`participant harness -> candidate artifact -> trusted evaluator`):
+This proposal can also be packaged as an executable OpenRSI benchmark problem (`participant harness -> candidate artifact -> trusted evaluator`):
 
-- **Candidate artifact:** A self-contained Reflector + Refactor policy module (plus packet builder) operating over standardized execution-trace checkpoints and a fixed model/cost simulator or replay harness.
-- **Trusted evaluator:** Evaluates the candidate policy on held-out counterfactual trajectory checkpoints (where ground-truth continuation outcomes under `{continue, new_session, handoff_node(M_i)}` and token/dollar costs are measured or replayed inside an isolated evaluation stage).
-- **Scoring (`maximize`):** Net cost-normalized capability lift (e.g., solved-task utility minus token and warm-up switching costs, clamped to a finite nonnegative scalar score).
-- **Generalization check:** Held-out trajectories span distinct domains (systems/SWE debugging, kernel optimization, formal proof/circuit tasks) so policies cannot overfit to domain-specific keywords and must rely on structural trajectory health signals.
+- **Candidate artifact:** A Reflector + Refactor policy and portable handoff-packet builder operating over execution-trace checkpoints across multiple model/harness profiles.
+- **Trusted evaluator:** Scores the candidate on held-out trajectories where agents degrade or start in a mismatched harness/model, replaying or evaluating counterfactual outcomes under `{continue_locally, local_new_session, handoff_node(M_i)}` inside an isolated evaluation stage.
+- **Scoring (`maximize`):** Net time- and cost-normalized task utility (quality achieved minus wasted degradation steps and switching overhead, mapped to a finite nonnegative scalar).
+- **Generalization check:** Held-out runs span diverse task domains (SWE debugging, kernel/infra optimization, formal proof/circuit tasks) and unseen harness/model pairings.
 
 ---
 
 ## Open Design Questions
 
-- **Supervisor placement:** Out-of-band harness watchdog (interrupting externally so an anchored agent cannot ignore its own degradation) vs. in-band agent-callable tool.
-- **Handoff topology:** Scoped call-and-return subroutine nodes vs. permanent baton pass, and when the Refactor Tool should choose each.
-- **Integration with `ideas/`:** Allowing the Refactor Tool to pull untested human/agent seeds from a problem workspace's `ideas/` inbox when resetting out of a local minimum.
+- **Supervisor placement:** Out-of-band watchdog (alerting the user / interrupting externally so a bad harness or anchored model cannot mask its own low quality) vs. in-band agent tool.
+- **Portable handoff standard:** Minimal schema for cross-harness handoff packets so state transfers cleanly between different agent harnesses (not just swapping model IDs inside one harness).
+- **Handoff topology:** Scoped call-and-return subroutine nodes vs. permanent baton pass to the new model/harness.
