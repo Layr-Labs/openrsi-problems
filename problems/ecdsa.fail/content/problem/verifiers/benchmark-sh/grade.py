@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import os
-import resource
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -59,9 +59,26 @@ def candidate_uid_gid() -> tuple[int, int]:
     return account.pw_uid, account.pw_gid
 
 
-def limit_process() -> None:
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
+def terminate_candidate(uid: int) -> None:
+    """Remove this request's descendants, including detached process groups.
+
+    Request UIDs are never reused during the sidecar's lifetime. pidfds prevent
+    killing an unrelated process if a PID is recycled during cleanup.
+    """
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            fd = os.pidfd_open(int(process.name))
+            try:
+                status = (process / "status").read_text()
+                owner = next(line.split()[1] for line in status.splitlines() if line.startswith("Uid:"))
+                if int(owner) == uid:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            finally:
+                os.close(fd)
+        except (ProcessLookupError, FileNotFoundError):
+            pass
 
 
 def run_benchmark(workdir: Path, uid: int, gid: int) -> subprocess.CompletedProcess[str]:
@@ -73,29 +90,36 @@ def run_benchmark(workdir: Path, uid: int, gid: int) -> subprocess.CompletedProc
         "CARGO_NET_OFFLINE": "true",
         "RUSTFLAGS": "-C linker=gcc",
     }
-    return subprocess.run(
-        ["bash", "./benchmark.sh"],
-        cwd=workdir,
-        env=env,
-        user=uid,
-        group=gid,
-        preexec_fn=limit_process,
-        capture_output=True,
-        text=True,
-        timeout=BUILD_TIMEOUT + RUN_TIMEOUT,
-    )
+    try:
+        # No preexec_fn: this scorer can be called from HTTP handler threads.
+        # prlimit applies the same bounds after the safe subprocess spawn.
+        return subprocess.run(
+            ["prlimit", "--core=0", f"--as={MEMORY_LIMIT}", "--", "bash", "./benchmark.sh"],
+            cwd=workdir,
+            env=env,
+            user=uid,
+            group=gid,
+            extra_groups=[],
+            capture_output=True,
+            text=True,
+            timeout=BUILD_TIMEOUT + RUN_TIMEOUT,
+        )
+    finally:
+        terminate_candidate(uid)
 
 
-def score_candidate(candidate_dir: Path, workdir: Path = Path("/tmp/ecdsa-build")) -> dict:
+def score_candidate(candidate_dir: Path, workdir: Path = Path("/tmp/ecdsa-build"),
+                    *, identity: tuple[int, int] | None = None) -> dict:
     """Assemble the crate (trusted harness + candidate module), run benchmark.sh,
     and return the parsed score. Shared by the one-shot verifier and serve.py."""
     if candidate_dir.is_symlink() or not candidate_dir.is_dir():
         raise ValueError(f"candidate must be a directory (the point_add module): {candidate_dir}")
 
-    uid, gid = candidate_uid_gid()
+    uid, gid = identity if identity is not None else candidate_uid_gid()
     if workdir.exists():
         shutil.rmtree(workdir)
     shutil.copytree(EVALUATOR_ROOT, workdir)
+    workdir.chmod(0o700)
     # Overlay the candidate module, replacing any placeholder point_add in the harness.
     dest = workdir / "src" / "point_add"
     if dest.exists():

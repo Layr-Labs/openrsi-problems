@@ -10,7 +10,8 @@ returned score IS the real objective, the same one the verifier reports.
 Unlike the single-file `experiment-bin` sidecar, the candidate here is the whole
 `src/point_add/` module, so the agent submits a TAR of that directory (the
 `evaluate` client must tar it before POSTing). Each submission is a full build +
-heavy simulation, so requests are serialized and capped by a submission budget.
+heavy simulation. A bounded pool runs up to three requests concurrently; the
+submission budget is shared across all agents. The default remains one slot.
 
 Passing source snapshots live in the trusted usage mount, outside the agent workspace.
 """
@@ -36,6 +37,9 @@ from pathlib import Path
 import grade
 
 PORT = int(os.environ.get("DEV_SCORER_PORT", "8090"))
+MAX_PARALLEL_EVALUATIONS = int(os.environ.get("MAX_PARALLEL_EVALUATIONS", "1"))
+if not 1 <= MAX_PARALLEL_EVALUATIONS <= 3:
+    raise ValueError("MAX_PARALLEL_EVALUATIONS must be 1..3")
 MAX_SUBMISSIONS = int(os.environ.get("MAX_SUBMISSIONS", "200"))
 MAX_SOURCE_BYTES = int(os.environ.get("MAX_SOURCE_BYTES", str(16 * 1024 * 1024)))
 RUN_ID = os.environ.get("TESTBED_RUN_ID", "unknown")
@@ -48,7 +52,9 @@ NOTE = (
     "re-runs this same benchmark for the reported score"
 )
 
+_slots = threading.BoundedSemaphore(MAX_PARALLEL_EVALUATIONS)
 _lock = threading.Lock()
+_next_submission = 0
 _submissions = 0
 _best_score: float | None = None  # minimize, so best = smallest seen
 
@@ -285,38 +291,47 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        global _submissions, _best_score
+        global _submissions, _next_submission, _best_score
         if self.path != "/score":
             self._reply(404, {"error": "not found"})
             return
-        length = int(self.headers.get("content-length", "0"))
+        try:
+            length = int(self.headers.get("content-length", "0"))
+        except ValueError:
+            length = 0
         if length <= 0 or length > MAX_SOURCE_BYTES:
             self._reply(400, {"error": "missing or oversized candidate tar"})
             return
         source = self.rfile.read(length)
         digest = hashlib.sha256(source).hexdigest()
         started = time.monotonic()
-        with _lock:
-            if _submissions >= MAX_SUBMISSIONS:
-                event_id = f"evaluation:budget:{time.time_ns()}"
-                _record({
-                    "event_id": event_id,
-                    "operation": "score",
-                    "status": "budget_rejected",
-                    "source_sha256": digest,
-                })
-                self._reply(429, {"error": "submission budget exhausted"})
-                return
-            _submissions += 1
-            submission_index = _submissions
-            candidate_digest = None
+        with tempfile.TemporaryDirectory(prefix="ecdsa-request-") as tmp:
+            root = Path(tmp)
+            # Each compiler gets a different UID and a private build directory.
+            # The original submitted snapshot remains root-owned and private.
+            root.chmod(0o711)
+            module = root / "point_add"
+            module.mkdir(mode=0o700)
             try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    module = Path(tmp) / "point_add"
-                    module.mkdir()
-                    _safe_extract_tar(source, module)
-                    candidate_digest = _candidate_digest(module)
-                    findings = _candidate_format_findings(module)
+                _safe_extract_tar(source, module)
+                module.chmod(0o700)  # Ignore archive modes on the private snapshot root.
+                candidate_digest = _candidate_digest(module)
+                findings = _candidate_format_findings(module)
+            except (ValueError, tarfile.TarError):
+                self._reply(400, {"error": "invalid candidate archive"})
+                return
+            with _slots:
+                with _lock:
+                    if _submissions >= MAX_SUBMISSIONS:
+                        _record({"event_id": f"evaluation:budget:{time.time_ns()}",
+                                 "operation": "score", "status": "budget_rejected", "source_sha256": digest})
+                        self._reply(429, {"error": "submission budget exhausted"})
+                        return
+                    _submissions += 1
+                    _next_submission += 1
+                    submission_index = _next_submission
+                event_id = f"evaluation:{submission_index}"
+                try:
                     if findings:
                         details = {"status": "screen_rejected", "score": grade.INVALID_SCORE,
                                    "avg_toffoli": None, "peak_qubits": None,
@@ -326,75 +341,71 @@ class Handler(BaseHTTPRequestHandler):
                                        "Move notes and other non-Rust files outside it and evaluate again.\n"
                                        + json.dumps(findings[:5], ensure_ascii=True)[:700]}
                     else:
-                        details = grade.score_candidate(module)
+                        uid = 20000 + submission_index
+                        details = grade.score_candidate(module, workdir=root / "build", identity=(uid, uid))
                         if details["status"] == "ok":
                             _retain_candidate(module, candidate_digest)
-            except ValueError as error:
-                _submissions -= 1  # malformed input: refund, nothing was run
-                self._reply(400, {"error": str(error)})
-                return
-            except Exception:  # noqa: BLE001 - never leak internals to the agent
-                event_id = f"evaluation:{submission_index}"
-                _record({
-                    "event_id": event_id,
-                    "operation": "score",
-                    "status": "error",
-                    "source_sha256": digest,
-                })
-                self._reply(500, {"error": "scoring failed"})
-                return
-
-            status = details["status"]
-            score = details["score"]
-            if status == "ok" and (_best_score is None or score < _best_score):
-                _best_score = score
-            event_id = f"evaluation:{submission_index}"
-            _record({
-                "event_id": event_id,
-                "operation": "score",
-                "status": status,
-                "score": score,
-                "avg_toffoli": details["avg_toffoli"],
-                "peak_qubits": details["peak_qubits"],
-                "submissions_remaining": MAX_SUBMISSIONS - _submissions,
-                "duration_ms": round((time.monotonic() - started) * 1000),
-                "source_sha256": digest,
-                "candidate_sha256": candidate_digest,
-                **({"screening_findings": details["screening_findings"],
-                    "screening_findings_truncated": details.get("screening_findings_truncated", False)}
-                   if details.get("screening_findings") else {}),
-            })
-
-        payload = {
-            "status": status,
-            "source_sha256": digest,
-            "evaluation_id": event_id,
-            "run_id": RUN_ID,
-            "score": score,
-            "avg_toffoli": details["avg_toffoli"],
-            "peak_qubits": details["peak_qubits"],
-            "submissions_remaining": MAX_SUBMISSIONS - _submissions,
-            "note": NOTE,
-            "candidate_sha256": candidate_digest,
-        }
-        if details.get("screening_findings"):
-            payload["screening_findings"] = details["screening_findings"]
-            payload["screening_findings_truncated"] = details.get("screening_findings_truncated", False)
-        if status != "ok":
-            # The trusted correctness checker reports failures on stdout; the
-            # compiler usually uses stderr. Return both, with a bounded payload.
-            payload["detail"] = "\n".join(
-                f"{stream}:\n{details[key][-1000:]}"
-                for stream, key in (("stdout", "stdout_tail"), ("stderr", "stderr_tail"))
-                if details.get(key)
-            ) or "Candidate evaluation failed without diagnostic output."
-        self._reply(200, payload)
+                except Exception:  # Never leak internals to the agent.
+                    with _lock:
+                        _record({"event_id": event_id, "operation": "score", "status": "error",
+                                 "source_sha256": digest, "candidate_sha256": candidate_digest})
+                    self._reply(500, {"error": "scoring failed"})
+                    return
+                status, score = details["status"], details["score"]
+                with _lock:
+                    if status == "ok" and (_best_score is None or score < _best_score):
+                        _best_score = score
+                    remaining = MAX_SUBMISSIONS - _submissions
+                    _record({
+                        "event_id": event_id, "operation": "score", "status": status, "score": score,
+                        "avg_toffoli": details["avg_toffoli"], "peak_qubits": details["peak_qubits"],
+                        "submissions_remaining": remaining,
+                        "duration_ms": round((time.monotonic() - started) * 1000),
+                        "source_sha256": digest, "candidate_sha256": candidate_digest,
+                        **({"screening_findings": details["screening_findings"],
+                            "screening_findings_truncated": details.get("screening_findings_truncated", False)}
+                           if details.get("screening_findings") else {}),
+                    })
+                payload = {
+                    "status": status, "source_sha256": digest, "evaluation_id": event_id,
+                    "run_id": RUN_ID, "score": score, "avg_toffoli": details["avg_toffoli"],
+                    "peak_qubits": details["peak_qubits"], "submissions_remaining": remaining,
+                    "note": NOTE, "candidate_sha256": candidate_digest,
+                }
+                if details.get("screening_findings"):
+                    payload["screening_findings"] = details["screening_findings"]
+                    payload["screening_findings_truncated"] = details.get("screening_findings_truncated", False)
+                if status != "ok":
+                    payload["detail"] = "\n".join(
+                        f"{stream}:\n{details[key][-1000:]}"
+                        for stream, key in (("stdout", "stdout_tail"), ("stderr", "stderr_tail"))
+                        if details.get(key)
+                    ) or "Candidate evaluation failed without diagnostic output."
+            self._reply(200, payload)
 
     def log_message(self, *args) -> None:  # silence request logging
         pass
 
 
+def validate_parallel_resources() -> None:
+    if MAX_PARALLEL_EVALUATIONS == 1:
+        return
+    # Parallelism is operator-enabled, never selected by a submitted candidate.
+    # Require a finite container memory allocation covering all per-process caps.
+    limit_file = Path("/sys/fs/cgroup/memory.max")
+    if not limit_file.exists():
+        limit_file = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+    try:
+        capacity = int(limit_file.read_text().strip())
+    except (OSError, ValueError):
+        raise ValueError("Parallel evaluation requires an explicit container memory limit") from None
+    required = MAX_PARALLEL_EVALUATIONS * grade.MEMORY_LIMIT + 512 * 1024**2
+    if grade.MEMORY_LIMIT <= 0 or capacity < required:
+        raise ValueError("Container memory must cover every evaluation slot plus 512 MiB overhead")
+
+
 if __name__ == "__main__":
     if not grade.EVALUATOR_ROOT.is_dir():
         raise SystemExit(f"eval sidecar: evaluator missing: {grade.EVALUATOR_ROOT}")
+    validate_parallel_resources()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
