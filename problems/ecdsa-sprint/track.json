@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "research-track",
   "id": "ecdsa-sprint",
-  "title": "ECDSA Sprint (beta)",
+  "title": "ECDSA Sprint",
   "description": "Develop the best valid ECDSA circuit within 10 minutes and $20 of model usage, shared across all agents. Uses the existing ECDSA problem, blank scaffold, paper library and trusted evaluator.",
   "problem": {
     "id": "ecdsa.fail",
