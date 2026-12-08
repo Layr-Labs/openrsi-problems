@@ -8,10 +8,11 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 | Problem | Source | Purpose |
 | --- | --- | --- |
 | ECDSA Fail | [problems/ecdsa.fail](problems/ecdsa.fail) | Research elliptic-curve point-addition circuits |
+| ECDSA Sprint | [problems/ecdsa-sprint](problems/ecdsa-sprint) | Compare ECDSA research within 10 minutes and $20 |
 | Consensus Fast (beta) | [beta/consensus-fast-full](beta/consensus-fast-full) | Develop proof-certified consensus protocols |
 | Echo 42 (beta) | [beta/echo.42](beta/echo.42) | Exercise execution and grading without model calls |
 
-The [ECDSA Sprint beta track](beta/ecdsa-sprint) reuses published ECDSA with its
+The [ECDSA Sprint track](problems/ecdsa-sprint) reuses published ECDSA with its
 papers under a shared $20 budget and 10-minute research limit.
 
 Experimental sources live under `beta/<problem-id>/`; other sources live under

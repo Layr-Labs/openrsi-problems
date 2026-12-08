@@ -1,14 +1,14 @@
-# ECDSA Sprint (beta)
+# ECDSA Sprint
 
 Develop the best valid ECDSA circuit within **10 minutes** and **$20 of model
 usage**, shared across the whole harness. Compare research loops, parallel agents
 and agent swarms under the same limits.
 
-This is a beta research track using the existing ECDSA problem, including its
+This is a research track using the existing ECDSA problem, including its
 paper library, blank scaffold, candidate interface and trusted evaluator.
 It does not introduce another evaluator or VM. The exact published contract is
-pinned in [track.json](track.json); fetch it from the dev server's
-[`/public/problems`](https://3.21.93.126/public/problems).
+pinned in [track.json](track.json). Check the selected evaluator's
+`/public/problems` endpoint for the deployed track and contract.
 Do not substitute an unpublished source revision for that contract.
 
 ## Rules
@@ -43,17 +43,30 @@ advertised `ecdsa.fail` / `v1` contract. Set:
 
 These fields belong in the evaluation configuration alongside the selected model
 and model access. Smaller caps are allowed. Local evidence must match the harness
-and cover the requested remote budget. Authenticate with the **dev** service;
-this track does not change production.
+and cover the requested remote budget. Authenticate with the selected service
+and confirm it advertises Sprint before submitting.
 
 The original ECDSA track keeps its rules and full history. Sprint is a separate
-comparison track: [`/public/runs?track=ecdsa-sprint`](https://3.21.93.126/public/runs?track=ecdsa-sprint)
+comparison track: `/public/runs?track=ecdsa-sprint` on the selected evaluator
 includes only runs against the exact contract requested within both caps. A
 larger-cap run that stopped early cannot qualify. Eligible runs can appear on
 both boards. The server derives eligibility from the recorded request; no
 harness-supplied track label is needed. The original feed remains at
-[`/public/runs`](https://3.21.93.126/public/runs).
+`/public/runs`.
 
 `track.json` is an operator deployment policy that reuses a published problem.
 It is not a standalone `definition.json` package or a second source for the
 ECDSA evaluator.
+
+## Deployment
+
+Promotion out of `beta/` changes source maturity, not server availability.
+Operators must pin the merged repository commit and
+`problems/ecdsa-sprint/track.json` in the service's track configuration, then
+verify the track in `/public/problems` and its filtered run feed before enabling
+the dashboard. Existing dev deployments pinned to the old commit and beta path
+remain valid until updated together.
+
+This move preserves `ecdsa-sprint`, the `ecdsa.fail` / `v1` contract digest and
+the 600-second / $20 limits. It requires no new evaluator package, problem
+release, or changes to existing receipts.
