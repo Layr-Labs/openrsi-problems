@@ -1,36 +1,34 @@
 #!/usr/bin/env python3
-"""Eval sidecar for ecdsa-fail checkpoints using the `benchmark-sh` verifier.
+"""Stateless eval sidecar for ecdsa-fail checkpoints using `benchmark-sh`.
 
 Runs the SAME scoring core as the one-shot verifier (grade.score_candidate) --
 assemble the trusted harness + the candidate module and run the upstream
-benchmark.sh -- but as a metered HTTP service the agent submits to. Because the
+benchmark.sh -- behind Dungeness's gateway (`/evaluator/score`). Because the
 benchmark derives its test points from the candidate's own op stream, the
 returned score IS the real objective, the same one the verifier reports.
 
-Unlike the single-file `experiment-bin` sidecar, the candidate here is the whole
-`src/point_add/` module, so the agent submits a TAR of that directory (the
-`evaluate` client must tar it before POSTing). Each submission is a full build +
-heavy simulation. A bounded pool runs up to three requests concurrently; the
-submission budget is shared across all agents. The default remains one slot.
+Unlike the historical single-file `experiment-bin` sidecar, the candidate here
+is the whole `src/point_add/` module submitted as an opaque TAR archive. Each
+request unpacks into a private temporary directory and compiles/simulates under
+a distinct unprivileged UID/GID. A bounded pool runs up to three requests
+concurrently (default one).
 
-Passing source snapshots live in the trusted usage mount, outside the agent workspace.
+Run state -- submission budgets, best-score tracking, sequenced event logging,
+and atomic `passing-candidates/<sha256>.json` persistence -- is owned by the
+Dungeness gateway. On `status == "ok"`, this sidecar returns the validated
+UTF-8 source map in-band as `retained_candidate` for the gateway to verify by
+SHA-256 and persist in the trusted `usage/` mount.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-import fcntl
 import hashlib
 import io
 import json
 import os
-import stat
 import tarfile
 import tempfile
 import threading
-import time
-import urllib.error
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,12 +38,9 @@ PORT = int(os.environ.get("DEV_SCORER_PORT", "8090"))
 MAX_PARALLEL_EVALUATIONS = int(os.environ.get("MAX_PARALLEL_EVALUATIONS", "1"))
 if not 1 <= MAX_PARALLEL_EVALUATIONS <= 3:
     raise ValueError("MAX_PARALLEL_EVALUATIONS must be 1..3")
-MAX_SUBMISSIONS = int(os.environ.get("MAX_SUBMISSIONS", "200"))
 MAX_SOURCE_BYTES = int(os.environ.get("MAX_SOURCE_BYTES", str(16 * 1024 * 1024)))
-RUN_ID = os.environ.get("TESTBED_RUN_ID", "unknown")
-USAGE_DIR = Path(os.environ.get("TESTBED_USAGE_DIR", "/var/lib/testbed/usage"))
-EVENT_TOKEN_FILENAME = ".event-token"
-DEFAULT_EVENT_URL = "http://gateway:8080/internal/events"
+MAX_CANDIDATE_BYTES = 8 * 1024**2
+MAX_CANDIDATE_FILES = 2000
 
 NOTE = (
     "real objective (avg_Toffoli x peak_qubits, lower is better); the verifier "
@@ -54,106 +49,7 @@ NOTE = (
 
 _slots = threading.BoundedSemaphore(MAX_PARALLEL_EVALUATIONS)
 _lock = threading.Lock()
-_next_submission = 0
-_submissions = 0
-_best_score: float | None = None  # minimize, so best = smallest seen
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace(
-        "+00:00", "Z"
-    )
-
-
-def _append_jsonl_locked(path: Path, record: dict) -> None:
-    encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise OSError("Event ledger must be a regular file without hard links")
-        os.fchmod(fd, 0o600)
-        output = os.fdopen(fd, "a+", encoding="utf-8")
-    except BaseException:
-        os.close(fd)
-        raise
-    with output:
-        fcntl.flock(output.fileno(), fcntl.LOCK_EX)
-        try:
-            event_id = record.get("event_id")
-            if event_id:
-                event_needle = '"event_id":' + json.dumps(event_id)
-                source_needle = (
-                    '"source":' + json.dumps(record.get("source"))
-                )
-                output.seek(0)
-                for line in output:
-                    if event_needle in line and source_needle in line:
-                        return
-            output.seek(0, os.SEEK_END)
-            output.write(encoded + "\n")
-            output.flush()
-        finally:
-            fcntl.flock(output.fileno(), fcntl.LOCK_UN)
-
-
-def _emit_usage_event(kind: str, data: dict, event_id: str) -> None:
-    observed_at = _utc_now()
-    document = {
-        "run_id": RUN_ID,
-        "source": "evaluator",
-        "kind": kind,
-        "observed_at": observed_at,
-        "event_id": event_id,
-        "data": data,
-    }
-    try:
-        token = (USAGE_DIR / EVENT_TOKEN_FILENAME).read_text(
-            encoding="utf-8"
-        ).strip()
-        if not token:
-            raise OSError("empty gateway event token")
-        request = urllib.request.Request(
-            os.environ.get("DUNGENESS_EVENT_URL", DEFAULT_EVENT_URL),
-            data=json.dumps(document, separators=(",", ":")).encode("utf-8"),
-            headers={
-                "content-type": "application/json",
-                "x-dungeness-event-token": token,
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=2):
-            return
-    except (OSError, urllib.error.URLError, TypeError, ValueError):
-        pass
-
-    record = {
-        "schema_version": 1,
-        "run_id": RUN_ID,
-        "sequence": None,
-        "source": "evaluator",
-        "kind": kind,
-        "observed_at": observed_at,
-        "recorded_at": _utc_now(),
-        "event_id": event_id,
-        "data": data,
-    }
-    if kind == "evaluation.completed":
-        try:
-            summary = json.loads(
-                (USAGE_DIR / "summary.json").read_text(encoding="utf-8")
-            )
-            usage = summary.get("usage") if isinstance(summary, dict) else None
-            if isinstance(usage, dict):
-                record["usage"] = usage
-        except (OSError, json.JSONDecodeError):
-            pass
-    try:
-        USAGE_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
-        USAGE_DIR.chmod(0o700)
-        _append_jsonl_locked(USAGE_DIR / "events.jsonl", record)
-    except OSError:
-        pass
+_next_attempt = 0
 
 
 def _candidate_digest(path: Path) -> str:
@@ -166,8 +62,8 @@ def _candidate_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _retain_candidate(module: Path, digest: str) -> None:
-    """Save the exact scored input, never the agent's later workspace contents."""
+def _retained_candidate_document(module: Path, digest: str) -> dict:
+    """Return the exact scored UTF-8 source snapshot for gateway retention."""
     files = {}
     size = 0
     for path in sorted(module.rglob("*")):
@@ -175,27 +71,10 @@ def _retain_candidate(module: Path, digest: str) -> None:
             continue
         raw = path.read_bytes()
         size += len(raw)
-        if size > 8 * 1024**2 or len(files) >= 2000:
+        if size > MAX_CANDIDATE_BYTES or len(files) >= MAX_CANDIDATE_FILES:
             raise OSError("Candidate retention supports at most 8 MiB and 2000 files")
         files[path.relative_to(module).as_posix()] = raw.decode("utf-8")
-    document = {"schema_version": 1, "candidate_sha256": digest, "files": files}
-    root = USAGE_DIR / "passing-candidates"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    target = root / (digest + ".json")
-    if target.exists():
-        return  # Identical content is retained once, even if evaluated repeatedly.
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root,
-                                         prefix=".candidate-", delete=False) as output:
-            temporary = Path(output.name)
-            json.dump(document, output, ensure_ascii=False, separators=(",", ":"))
-            output.flush()
-            os.fsync(output.fileno())
-        temporary.replace(target)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    return {"schema_version": 1, "candidate_sha256": digest, "files": files}
 
 
 def _candidate_format_findings(root: Path) -> list[dict]:
@@ -217,40 +96,16 @@ def _candidate_format_findings(root: Path) -> list[dict]:
     return findings
 
 
-def _record(event: dict) -> None:
-    payload = dict(event)
-    # Display names belong to this challenge; retain flat fields for old readers.
-    payload["metrics"] = {
-        name: event[name] for name in ("avg_toffoli", "peak_qubits")
-        if event.get(name) is not None
-    }
-    event_id = str(payload.pop("event_id", f"evaluation:{time.time_ns()}"))
-    payload.update(
-        {
-            "submissions_used": _submissions,
-            "submissions_limit": MAX_SUBMISSIONS,
-            "best_score": _best_score,
-        }
-    )
-    try:
-        USAGE_DIR.mkdir(parents=True, mode=0o700, exist_ok=True)
-        USAGE_DIR.chmod(0o700)
-        _emit_usage_event(
-            "evaluation.completed",
-            payload,
-            event_id,
-        )
-    except OSError:
-        pass
-
-
 def _safe_extract_tar(data: bytes, dest: Path) -> None:
     """Extract a tar of the point_add module into dest, rejecting path escapes."""
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
         dest_resolved = dest.resolve()
         members = tar.getmembers()
-        if (len(members) > 4000 or sum(m.isfile() for m in members) > 2000
-                or sum(m.size for m in members) > 8 * 1024**2):
+        if (
+            len(members) > 4000
+            or sum(m.isfile() for m in members) > MAX_CANDIDATE_FILES
+            or sum(m.size for m in members) > MAX_CANDIDATE_BYTES
+        ):
             raise ValueError("Candidate exceeds 8 MiB or 4000 archive entries")
         for member in members:
             if not (member.isfile() or member.isdir()):
@@ -263,7 +118,7 @@ def _safe_extract_tar(data: bytes, dest: Path) -> None:
 
 class Handler(BaseHTTPRequestHandler):
     def _reply(self, code: int, payload: dict) -> None:
-        body = json.dumps(payload).encode()
+        body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
@@ -273,25 +128,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/healthz":
             self._reply(200, {"status": "ok"})
-        elif self.path == "/status":
-            with _lock:
-                self._reply(
-                    200,
-                    {
-                        "submissions_used": _submissions,
-                        "submissions_limit": MAX_SUBMISSIONS,
-                        "submissions_remaining": max(
-                            0,
-                            MAX_SUBMISSIONS - _submissions,
-                        ),
-                        "best_score": _best_score,
-                    },
-                )
         else:
             self._reply(404, {"error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802
-        global _submissions, _next_submission, _best_score
+        global _next_attempt
         if self.path != "/score":
             self._reply(404, {"error": "not found"})
             return
@@ -304,7 +145,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         source = self.rfile.read(length)
         digest = hashlib.sha256(source).hexdigest()
-        started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="ecdsa-request-") as tmp:
             root = Path(tmp)
             # Each compiler gets a different UID and a private build directory.
@@ -322,65 +162,71 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with _slots:
                 with _lock:
-                    if _submissions >= MAX_SUBMISSIONS:
-                        _record({"event_id": f"evaluation:budget:{time.time_ns()}",
-                                 "operation": "score", "status": "budget_rejected", "source_sha256": digest})
-                        self._reply(429, {"error": "submission budget exhausted"})
-                        return
-                    _submissions += 1
-                    _next_submission += 1
-                    submission_index = _next_submission
-                event_id = f"evaluation:{submission_index}"
+                    _next_attempt += 1
+                    attempt_index = _next_attempt
+                retained_candidate = None
                 try:
                     if findings:
-                        details = {"status": "screen_rejected", "score": grade.INVALID_SCORE,
-                                   "avg_toffoli": None, "peak_qubits": None,
-                                   "screening_findings": findings[:20],
-                                   "screening_findings_truncated": len(findings) > 20,
-                                   "stderr_tail": "Only UTF-8 .rs files belong in src/point_add/. "
-                                       "Move notes and other non-Rust files outside it and evaluate again.\n"
-                                       + json.dumps(findings[:5], ensure_ascii=True)[:700]}
+                        details = {
+                            "status": "screen_rejected",
+                            "score": grade.INVALID_SCORE,
+                            "avg_toffoli": None,
+                            "peak_qubits": None,
+                            "screening_findings": findings[:20],
+                            "screening_findings_truncated": len(findings) > 20,
+                            "stderr_tail": (
+                                "Only UTF-8 .rs files belong in src/point_add/. "
+                                "Move notes and other non-Rust files outside it and evaluate again.\n"
+                                + json.dumps(findings[:5], ensure_ascii=True)[:700]
+                            ),
+                        }
                     else:
-                        uid = 20000 + submission_index
-                        details = grade.score_candidate(module, workdir=root / "build", identity=(uid, uid))
+                        uid = 20001 + ((attempt_index - 1) % 30000)
+                        details = grade.score_candidate(
+                            module, workdir=root / "build", identity=(uid, uid)
+                        )
                         if details["status"] == "ok":
-                            _retain_candidate(module, candidate_digest)
+                            retained_candidate = _retained_candidate_document(
+                                module, candidate_digest
+                            )
                 except Exception:  # Never leak internals to the agent.
-                    with _lock:
-                        _record({"event_id": event_id, "operation": "score", "status": "error",
-                                 "source_sha256": digest, "candidate_sha256": candidate_digest})
                     self._reply(500, {"error": "scoring failed"})
                     return
                 status, score = details["status"], details["score"]
-                with _lock:
-                    if status == "ok" and (_best_score is None or score < _best_score):
-                        _best_score = score
-                    remaining = MAX_SUBMISSIONS - _submissions
-                    _record({
-                        "event_id": event_id, "operation": "score", "status": status, "score": score,
-                        "avg_toffoli": details["avg_toffoli"], "peak_qubits": details["peak_qubits"],
-                        "submissions_remaining": remaining,
-                        "duration_ms": round((time.monotonic() - started) * 1000),
-                        "source_sha256": digest, "candidate_sha256": candidate_digest,
-                        **({"screening_findings": details["screening_findings"],
-                            "screening_findings_truncated": details.get("screening_findings_truncated", False)}
-                           if details.get("screening_findings") else {}),
-                    })
-                payload = {
-                    "status": status, "source_sha256": digest, "evaluation_id": event_id,
-                    "run_id": RUN_ID, "score": score, "avg_toffoli": details["avg_toffoli"],
-                    "peak_qubits": details["peak_qubits"], "submissions_remaining": remaining,
-                    "note": NOTE, "candidate_sha256": candidate_digest,
+                metrics = {
+                    name: details[name]
+                    for name in ("avg_toffoli", "peak_qubits")
+                    if details.get(name) is not None
                 }
+                payload = {
+                    "status": status,
+                    "source_sha256": digest,
+                    "candidate_sha256": candidate_digest,
+                    "score": score,
+                    "metrics": metrics,
+                    "avg_toffoli": details["avg_toffoli"],
+                    "peak_qubits": details["peak_qubits"],
+                    "note": NOTE,
+                }
+                if retained_candidate is not None:
+                    payload["retained_candidate"] = retained_candidate
                 if details.get("screening_findings"):
                     payload["screening_findings"] = details["screening_findings"]
-                    payload["screening_findings_truncated"] = details.get("screening_findings_truncated", False)
+                    payload["screening_findings_truncated"] = details.get(
+                        "screening_findings_truncated", False
+                    )
                 if status != "ok":
-                    payload["detail"] = "\n".join(
-                        f"{stream}:\n{details[key][-1000:]}"
-                        for stream, key in (("stdout", "stdout_tail"), ("stderr", "stderr_tail"))
-                        if details.get(key)
-                    ) or "Candidate evaluation failed without diagnostic output."
+                    payload["detail"] = (
+                        "\n".join(
+                            f"{stream}:\n{details[key][-1000:]}"
+                            for stream, key in (
+                                ("stdout", "stdout_tail"),
+                                ("stderr", "stderr_tail"),
+                            )
+                            if details.get(key)
+                        )
+                        or "Candidate evaluation failed without diagnostic output."
+                    )
             self._reply(200, payload)
 
     def log_message(self, *args) -> None:  # silence request logging
