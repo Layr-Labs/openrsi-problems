@@ -10,7 +10,7 @@ returned score IS the real objective, the same one the verifier reports.
 Unlike the historical single-file `experiment-bin` sidecar, the candidate here
 is the whole `src/point_add/` module submitted as an opaque TAR archive. Each
 request unpacks into a private temporary directory and compiles/simulates under
-a distinct unprivileged UID/GID. A bounded pool runs up to three requests
+a distinct unprivileged UID/GID. A bounded pool runs `1..16` requests
 concurrently (default one).
 
 Run state -- submission budgets, best-score tracking, sequenced event logging,
@@ -129,7 +129,10 @@ def _safe_extract_tar(data: bytes, dest: Path) -> None:
             target = (dest / member.name).resolve()
             if not target.is_relative_to(dest_resolved):
                 raise ValueError("tar entry escapes destination")
-        tar.extractall(dest)  # noqa: S202 - members validated above
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(dest, filter="data")  # noqa: S202 - members validated above
+        else:
+            tar.extractall(dest)  # noqa: S202 - members validated above
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -160,6 +163,9 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(400, {"error": "missing or oversized candidate tar"})
             return
         source = self.rfile.read(length)
+        if len(source) != length:
+            self._reply(400, {"error": "truncated candidate tar"})
+            return
         digest = hashlib.sha256(source).hexdigest()
         with tempfile.TemporaryDirectory(prefix="ecdsa-request-") as tmp:
             root = Path(tmp)
