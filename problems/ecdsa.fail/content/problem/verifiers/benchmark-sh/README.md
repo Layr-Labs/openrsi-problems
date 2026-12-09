@@ -30,46 +30,64 @@ so concurrent Rust compiles do not multiply RSS or thrash vCPUs. The Linux
 evaluator requires pidfd support (kernel 5.3+), Python 3.11+ and util-linux
 `prlimit`; the existing Debian-based image supplies the userspace dependencies.
 
-## Memory accounting and VM sizing
+## Measured memory footprint (December 9, 2026)
 
-With `low-memory-ops-streaming.patch` applied, physical RAM per evaluation slot
-is much smaller than the per-process virtual address space ceiling:
+Earlier estimates multiplied the `32 GiB` virtual-address-space ceiling
+(`prlimit --as`) by three (`96.5 GiB`); that number was not based on measured
+physical memory.
 
-- **Rust compilation (`cargo build --release`):** `~0.4–0.7 GiB` peak RSS
-  (though `rustc` and glibc thread arenas map several GiB of *virtual* address
-  space, so `prlimit --as` / `MEMORY_LIMIT_BYTES` remains a virtual-space cap
-  separate from physical RSS).
-- **Circuit generation (`build_circuit`):** streams `56 bytes/op` to `ops.bin`
-  via `BufWriter`; peak RSS is `Vec<Op>` (`~0.55 GiB` per `10M` ops;
-  `~1.3–2.0 GiB` for typical `25M`-op secp256k1 circuits, including `Vec`
-  reallocation spikes).
-- **Simulation (`eval_circuit`, 9,024 shots):** bit-sliced 64 shots at a time
-  (`8 bytes` per qubit/bit ≈ `32 KiB` simulator state) plus exact preallocated
-  `Vec<Op>` (`56 bytes × N_ops`).
+Replaying a retained production circuit from evaluation
+`1623e306-55cd-40b3-aa69-2cf509592bb2` (**11,610,514 operations**, verified
+score **1,467,874,864**) with real Rust compilation, circuit generation, and all
+9,024 verification shots produced:
 
-Accordingly, `validate_parallel_resources()` checks container cgroup memory
-against **`SLOT_MEMORY_BYTES`** (default **`2.5 GiB`** physical RSS per slot,
-not `MEMORY_LIMIT_BYTES` `RLIMIT_AS`):
+| Measurement | One evaluation | Three concurrent evaluations |
+| --- | ---: | ---: |
+| Peak container memory, including file cache | 1.54 GiB | 3.78 GiB total |
+| Peak anonymous memory | 0.62 GiB | 1.83 GiB total |
+| Time until all evaluations completed | 49 seconds | 82 seconds |
+| Successful evaluations | 1/1 | 3/3 |
+| OOM events | 0 | 0 |
+
+With `low-memory-ops-streaming.patch` applied, `Simulator` state is ~`32 KiB`
+(64-shot bit-sliced) and `ops.bin` streams at `56 bytes/op` (`11.61M × 56 B ≈ 0.606 GiB`),
+so anonymous memory scales linearly with op count (`0.62 GiB` → `1.83 GiB` for
+3 concurrent slots), while file cache (`ops.bin` and Cargo artifacts) is
+reclaimable by the kernel under memory pressure.
+
+## Capacity guard and VM sizing
+
+`validate_parallel_resources()` checks the container's cgroup memory limit
+against **`SLOT_MEMORY_BYTES`** (default **`2 GiB`** per slot, separate from
+`MEMORY_LIMIT_BYTES` which sets `prlimit --as` virtual address space):
 
 ```text
 required container RAM = MAX_PARALLEL_EVALUATIONS * SLOT_MEMORY_BYTES + 512 MiB
 ```
 
-Reserving `~2.5–4.5 GiB` on a swap-disabled VM for host OS, Docker, `gateway`,
-and the `4 GiB`-capped agent container:
+- **Default `2 GiB`/slot** provides ~`3.2×` headroom over the measured `0.62 GiB`
+  peak anonymous memory (~`1.6×` over the `1.26 GiB`/slot average including file
+  cache) for larger or less-optimized circuits.
+- **Startup guard vs. per-slot OOM isolation:** `SLOT_MEMORY_BYTES` is an
+  operator admission check against container capacity, not a per-slot cgroup
+  memory firewall; `MEMORY_LIMIT_BYTES` (`prlimit --as`) remains the per-process
+  virtual-space cap, so a single runaway candidate allocating far more than
+  `SLOT_MEMORY_BYTES` can still hit the container memory limit unless each slot
+  runs in its own memory cgroup or container.
 
-| Execution VM | vCPU / RAM | Usable `dev-scorer` RAM | Recommended `MAX_PARALLEL_EVALUATIONS` | Minimum container cap (`2.5 GiB`/slot + `512 MiB`) |
+Reserving host RAM on a swap-disabled VM for OS, Docker, `gateway`, and the
+`4 GiB`-capped agent container:
+
+| Execution VM | vCPU / RAM | Minimum `dev-scorer` container cap (`2 GiB`/slot + `512 MiB`) | Practical `MAX_PARALLEL_EVALUATIONS` | Notes |
 | --- | --- | --- | --- | --- |
-| `c7i.xlarge` *(current)* | 4 vCPU / 8 GiB | `~3.5–5.5 GiB` | **1** *(default)* | single-slot (`8 GiB` container limit, overcommitted with 4 GiB agent) |
-| `c7i.2xlarge` | 8 vCPU / 16 GiB | `~10–11 GiB` | **3** | `8.0 GiB` |
-| `c7i.4xlarge` | 16 vCPU / 32 GiB | `~24–26 GiB` | **8** | `20.5 GiB` |
-| `c7i.8xlarge` | 32 vCPU / 64 GiB | `~56 GiB` | **8–16** | `20.5–40.5 GiB` |
+| `c7i.xlarge` *(current)* | 4 vCPU / 8 GiB | `6.5 GiB` for 3 slots *(fits existing `8 GiB` container limit)* | **1** *(default)*; **2–3** if agent stays lightweight (`< 2 GiB`) and circuits stay ~`10–15M` ops | 3 concurrent 11.6M-op evals used `1.83 GiB` anon (`3.78 GiB` incl. cache); host OOM risk remains if the agent uses its full `4 GiB` cap simultaneously with larger circuits. |
+| `c7i.2xlarge` | 8 vCPU / 16 GiB | `6.5 GiB` (`3` slots) – `8.5 GiB` (`4` slots) | **3–4** | Non-overcommitted headroom for 3–4 concurrent slots alongside a full `4 GiB` agent. |
+| `c7i.4xlarge` | 16 vCPU / 32 GiB | `16.5 GiB` (`8` slots) | **8** | Supports 8 concurrent evaluations (`2 vCPU`/slot) with room for larger circuits. |
+| `c7i.8xlarge` | 32 vCPU / 64 GiB | `16.5–32.5 GiB` (`8–16` slots) | **8–16** | High headroom for large unoptimized circuits. |
 
-Do not enable `MAX_PARALLEL_EVALUATIONS > 1` on an `8 GiB / 4 vCPU` `c7i.xlarge`
-instance without accepting OOM risk when the agent and multiple large circuits
-peak together. Build and qualify a new evaluator/runtime paired with a
-`gateway-mediated-evaluator-v1` Dungeness runtime, pass the operator setting
-through its trusted configuration, and update client/server pins together.
+Build and qualify a new evaluator/runtime paired with a
+`gateway-mediated-evaluator-v1` Dungeness runtime, pass operator settings
+through trusted configuration, and update client/server pins together.
 The historical `experiment-bin` evaluator is unchanged.
 
 ## Tests
@@ -84,5 +102,6 @@ Docker container, with no network, a read-only source mount, 2 GiB memory and
 including timeout. Failures block verification; these tests are not silently
 skipped or added to the permitted-skip list.
 
-The process tests use tiny synthetic benchmark scripts. They do not qualify
-Rust circuit throughput or memory consumption for deployment.
+The process tests use tiny synthetic benchmark scripts. Real-circuit memory and
+timing numbers above come from replaying production evaluation
+`1623e306-55cd-40b3-aa69-2cf509592bb2`.

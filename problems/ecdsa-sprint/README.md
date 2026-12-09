@@ -22,9 +22,11 @@ Do not substitute an unpublished source revision for that contract.
 - The trusted evaluator runs with an **8 GiB / 4 CPU** container envelope on the
   standard `c7i.xlarge` (`8 GiB / 4 vCPU`, no-swap) execution VM, serving **1**
   active evaluation at a time by default (additional concurrent `evaluate` calls
-  queue while the 600-second clock runs). Operators provisioning larger VMs
-  (e.g., `16 GiB / 8 vCPU` for 3 slots or `32 GiB / 16 vCPU` for 8 slots)
-  expose the active slot count via `max_parallel_evaluations` on
+  queue while the 600-second clock runs). Measured on an `11.6M`-op production
+  circuit, 1 evaluation peaked at `0.62 GiB` anonymous (`1.54 GiB` including
+  file cache) and 3 concurrent evaluations peaked at `1.83 GiB` anonymous
+  (`3.78 GiB` including file cache). Operators configuring parallel slots expose
+  the active slot count via `max_parallel_evaluations` on
   `GET $DEV_SCORER_URL/status`.
 - The clock starts when the prepared harness begins execution. Model calls,
   tools and requested evaluations count. Queueing, source review, image building
