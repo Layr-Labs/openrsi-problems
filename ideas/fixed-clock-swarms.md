@@ -22,6 +22,17 @@ A paired, fixed-clock experiment on [ECDSA Sprint](../problems/ecdsa-sprint/READ
 
 What Sprint lacks is the experiment itself: matched one-agent and swarm runs of the same harness, repeated, with the research time and cumulative spend recorded at every verified check. Running that design turns *"do swarms win on a fixed clock?"* from estimates over unrelated runs into a measured, paired result, with no new evaluator or problem release.
 
+### What ECDSA Sprint already provides vs. what this proposal adds
+
+Because [ECDSA Sprint](../problems/ecdsa-sprint/README.md) already exists, this proposal is **not a new `beta/` problem package**—it is a **controlled experimental protocol and runner-telemetry spec** built on top of Sprint:
+
+| Dimension | Already in ECDSA Sprint (`track.json` + PR #30) | Added by this proposal |
+| --- | --- | --- |
+| **Execution limits** | Enforces shared \$20 credit cap, `1200 s` (or smaller) wall-clock cap, and `4 CPU / 4 GiB` container | Paired arms holding harness, model, and limits identical across `1` vs. `N` agents at `600 s` and `1200 s` |
+| **Evaluator concurrency** | Supports stateless bounded-parallel checks (`max_parallel_evaluations` on `/status`), hosted default is `1` serial slot | Explicit `1`-slot vs. bounded-parallel (`3`-slot) ablation to separate swarm quality from queue wait |
+| **Run telemetry** | Records final verified score and total run cap compliance in `/public/runs?track=ecdsa-sprint` | Per-check `research_clock_elapsed_seconds`, `queue_wait_seconds`, and `cumulative_spend` for time-to-score curves |
+| **Comparison & analysis** | Open leaderboard ranked by final score (different authors, harnesses, models, and prompts) | Repeated paired runs reporting checkpoint win rates, time-to-threshold, and spend multiple for any speed-up |
+
 ---
 
 ## Proposed experiment
