@@ -37,8 +37,13 @@ import grade
 SIDECAR_CONTRACT = "stateless-evaluator-v1"
 PORT = int(os.environ.get("DEV_SCORER_PORT", "8090"))
 MAX_PARALLEL_EVALUATIONS = int(os.environ.get("MAX_PARALLEL_EVALUATIONS", "1"))
-if not 1 <= MAX_PARALLEL_EVALUATIONS <= 3:
-    raise ValueError("MAX_PARALLEL_EVALUATIONS must be 1..3")
+if not 1 <= MAX_PARALLEL_EVALUATIONS <= 16:
+    raise ValueError("MAX_PARALLEL_EVALUATIONS must be 1..16")
+# Physical RSS budget per concurrent evaluation slot (separate from grade.MEMORY_LIMIT,
+# which sets prlimit --as virtual address space for rustc/glibc mappings).
+SLOT_MEMORY_BYTES = int(os.environ.get("SLOT_MEMORY_BYTES", str(2560 * 1024**2)))
+if SLOT_MEMORY_BYTES <= 0:
+    raise ValueError("SLOT_MEMORY_BYTES must be positive")
 MAX_SOURCE_BYTES = int(os.environ.get("MAX_SOURCE_BYTES", str(16 * 1024 * 1024)))
 MAX_CANDIDATE_BYTES = 8 * 1024**2
 MAX_CANDIDATE_FILES = 2000
@@ -188,9 +193,15 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     else:
                         uid = 20001 + ((attempt_index - 1) % 30000)
-                        details = grade.score_candidate(
-                            module, workdir=root / "build", identity=(uid, uid)
-                        )
+                        score_kwargs: dict[str, object] = {
+                            "workdir": root / "build",
+                            "identity": (uid, uid),
+                        }
+                        if MAX_PARALLEL_EVALUATIONS > 1:
+                            score_kwargs["cargo_jobs"] = max(
+                                1, (os.cpu_count() or 1) // MAX_PARALLEL_EVALUATIONS
+                            )
+                        details = grade.score_candidate(module, **score_kwargs)
                         if details["status"] == "ok":
                             retained_candidate = _retained_candidate_document(
                                 module, candidate_digest
@@ -243,7 +254,8 @@ def validate_parallel_resources() -> None:
     if MAX_PARALLEL_EVALUATIONS == 1:
         return
     # Parallelism is operator-enabled, never selected by a submitted candidate.
-    # Require a finite container memory allocation covering all per-process caps.
+    # Require a finite container memory limit covering the physical per-slot RSS
+    # budget (SLOT_MEMORY_BYTES, default 2.5 GiB) plus 512 MiB sidecar overhead.
     limit_file = Path("/sys/fs/cgroup/memory.max")
     if not limit_file.exists():
         limit_file = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")
@@ -251,9 +263,12 @@ def validate_parallel_resources() -> None:
         capacity = int(limit_file.read_text().strip())
     except (OSError, ValueError):
         raise ValueError("Parallel evaluation requires an explicit container memory limit") from None
-    required = MAX_PARALLEL_EVALUATIONS * grade.MEMORY_LIMIT + 512 * 1024**2
-    if grade.MEMORY_LIMIT <= 0 or capacity < required:
-        raise ValueError("Container memory must cover every evaluation slot plus 512 MiB overhead")
+    required = MAX_PARALLEL_EVALUATIONS * SLOT_MEMORY_BYTES + 512 * 1024**2
+    if SLOT_MEMORY_BYTES <= 0 or capacity < required:
+        raise ValueError(
+            "Container memory must cover every evaluation slot "
+            f"({MAX_PARALLEL_EVALUATIONS} * {SLOT_MEMORY_BYTES} B) plus 512 MiB overhead"
+        )
 
 
 if __name__ == "__main__":

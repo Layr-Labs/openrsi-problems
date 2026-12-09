@@ -155,9 +155,11 @@ class ParallelHTTPTests(unittest.TestCase):
         guard = threading.Lock()
         active = peak = 0
 
-        def score(module, *, workdir, identity):
+        def score(module, *, workdir, identity, cargo_jobs=None):
             nonlocal active, peak
             self.assertEqual(module.stat().st_mode & 0o777, 0o700)
+            self.assertIsInstance(cargo_jobs, int)
+            self.assertGreaterEqual(cargo_jobs, 1)
             n = int((module / 'mod.rs').read_text())
             with guard:
                 identities.add(identity)
@@ -223,7 +225,7 @@ class ParallelHTTPTests(unittest.TestCase):
         self.server_module._slots = threading.BoundedSemaphore(1)
         seen_uids = []
 
-        def score_side_effect(module, *, workdir, identity):
+        def score_side_effect(module, *, workdir, identity, cargo_jobs=None):
             seen_uids.append(identity)
             if len(seen_uids) == 1:
                 raise RuntimeError('private')
@@ -238,19 +240,29 @@ class ParallelHTTPTests(unittest.TestCase):
         self.assertEqual(len(set(seen_uids)), 2)
 
     def test_resource_guard_requires_capacity_for_all_slots(self):
+        slot_bytes = self.server_module.SLOT_MEMORY_BYTES
+        self.assertEqual(slot_bytes, 2560 * 1024**2)
         with patch.object(Path, 'exists', return_value=True):
-            for memory in ('max', '100', str(3 * self.grade.MEMORY_LIMIT)):
+            for memory in ('max', '100', str(3 * slot_bytes)):
                 with self.subTest(memory=memory), patch.object(Path, 'read_text', return_value=memory):
                     with self.assertRaises(ValueError):
                         self.server_module.validate_parallel_resources()
-            with patch.object(Path, 'read_text', return_value=str(3 * self.grade.MEMORY_LIMIT + 512 * 1024**2)):
+            # 3 slots require 8.0 GiB (fits on a 16 GiB VM, not 96.5 GiB).
+            with patch.object(Path, 'read_text', return_value=str(3 * slot_bytes + 512 * 1024**2)):
+                self.server_module.validate_parallel_resources()
+            # 8 slots require 20.5 GiB (fits on a 32 GiB VM).
+            self.server_module.MAX_PARALLEL_EVALUATIONS = 8
+            with patch.object(Path, 'read_text', return_value=str(8 * slot_bytes)):
+                with self.assertRaises(ValueError):
+                    self.server_module.validate_parallel_resources()
+            with patch.object(Path, 'read_text', return_value=str(8 * slot_bytes + 512 * 1024**2)):
                 self.server_module.validate_parallel_resources()
         self.server_module.MAX_PARALLEL_EVALUATIONS = 1
         with patch.object(Path, 'read_text', side_effect=AssertionError('single-slot behavior changed')):
             self.server_module.validate_parallel_resources()
 
     def test_invalid_parallel_configuration_rejected(self):
-        for count in ('0', '4', 'bad'):
+        for count in ('0', '17', 'bad'):
             with self.subTest(count=count), patch.dict(os.environ, MAX_PARALLEL_EVALUATIONS=count):
                 with self.assertRaises(ValueError):
                     load('serve')

@@ -19,6 +19,13 @@ Do not substitute an unpublished source revision for that contract.
 - All agents share one **$20 normalized model-usage cap**, one **600-second
   research period**, and the existing **4 CPU / 4 GiB** agent allocation.
   Parallel agents do not receive additional budgets or resources.
+- The trusted evaluator runs with an **8 GiB / 4 CPU** container envelope on the
+  standard `c7i.xlarge` (`8 GiB / 4 vCPU`, no-swap) execution VM, serving **1**
+  active evaluation at a time by default (additional concurrent `evaluate` calls
+  queue while the 600-second clock runs). Operators provisioning larger VMs
+  (e.g., `16 GiB / 8 vCPU` for 3 slots or `32 GiB / 16 vCPU` for 8 slots)
+  expose the active slot count via `max_parallel_evaluations` on
+  `GET $DEV_SCORER_URL/status`.
 - The clock starts when the prepared harness begins execution. Model calls,
   tools and requested evaluations count. Queueing, source review, image building
   and provisioning do not count.
