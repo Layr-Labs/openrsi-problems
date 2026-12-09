@@ -592,6 +592,7 @@ class VerificationRegressionTests(unittest.TestCase):
                   patch.object(delivery, "export_image", side_effect=export),
                   patch.object(verify, "check", side_effect=check),
                   patch.object(verify, "suite"),
+                  patch.object(verify, "ecdsa_process_tests") as process_checks,
                   patch.object(verify, "sign_and_read"),
                   redirect_stdout(io.StringIO())):
                 if not matching:
@@ -603,6 +604,7 @@ class VerificationRegressionTests(unittest.TestCase):
                 else:
                     verify.drive(verify.scratch, "arm64", False)
 
+            process_checks.assert_called_once_with("arm64")
             replayed = matching and (referrer or not containerd)
             self.assertEqual(builds, ["first-build", "first-export", "first-load", "second-build"]
                              + (["replay"] if replayed else []))
