@@ -34,6 +34,7 @@ from pathlib import Path
 
 import grade
 
+SIDECAR_CONTRACT = "stateless-evaluator-v1"
 PORT = int(os.environ.get("DEV_SCORER_PORT", "8090"))
 MAX_PARALLEL_EVALUATIONS = int(os.environ.get("MAX_PARALLEL_EVALUATIONS", "1"))
 if not 1 <= MAX_PARALLEL_EVALUATIONS <= 3:
@@ -52,10 +53,19 @@ _lock = threading.Lock()
 _next_attempt = 0
 
 
+def _iter_candidate_files(root: Path) -> list[tuple[str, Path]]:
+    """Return regular files sorted by relative POSIX path string (matching gateway and verifier)."""
+    return sorted(
+        (item.relative_to(root).as_posix(), item)
+        for item in root.rglob("*")
+        if item.is_file()
+    )
+
+
 def _candidate_digest(path: Path) -> str:
     digest = hashlib.sha256()
-    for child in sorted(item for item in path.rglob("*") if item.is_file()):
-        digest.update(child.relative_to(path).as_posix().encode("utf-8"))
+    for name, child in _iter_candidate_files(path):
+        digest.update(name.encode("utf-8"))
         digest.update(b"\0")
         digest.update(child.read_bytes())
         digest.update(b"\0")
@@ -66,23 +76,19 @@ def _retained_candidate_document(module: Path, digest: str) -> dict:
     """Return the exact scored UTF-8 source snapshot for gateway retention."""
     files = {}
     size = 0
-    for path in sorted(module.rglob("*")):
-        if not path.is_file():
-            continue
+    for name, path in _iter_candidate_files(module):
         raw = path.read_bytes()
         size += len(raw)
         if size > MAX_CANDIDATE_BYTES or len(files) >= MAX_CANDIDATE_FILES:
             raise OSError("Candidate retention supports at most 8 MiB and 2000 files")
-        files[path.relative_to(module).as_posix()] = raw.decode("utf-8")
+        files[name] = raw.decode("utf-8")
     return {"schema_version": 1, "candidate_sha256": digest, "files": files}
 
 
 def _candidate_format_findings(root: Path) -> list[dict]:
     """Apply the same public candidate file contract to local and remote checks."""
     findings = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
+    for name, path in _iter_candidate_files(root):
         rule = None
         if path.suffix != ".rs":
             rule = "candidate-not-rust"
@@ -92,7 +98,7 @@ def _candidate_format_findings(root: Path) -> list[dict]:
             except UnicodeDecodeError:
                 rule = "candidate-not-utf8"
         if rule:
-            findings.append({"path": path.relative_to(root).as_posix(), "rule": rule, "line": 1})
+            findings.append({"path": name, "rule": rule, "line": 1})
     return findings
 
 
@@ -118,7 +124,7 @@ def _safe_extract_tar(data: bytes, dest: Path) -> None:
 
 class Handler(BaseHTTPRequestHandler):
     def _reply(self, code: int, payload: dict) -> None:
-        body = json.dumps(payload).encode("utf-8")
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
@@ -127,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/healthz":
-            self._reply(200, {"status": "ok"})
+            self._reply(200, {"status": "ok", "contract": SIDECAR_CONTRACT})
         else:
             self._reply(404, {"error": "not found"})
 

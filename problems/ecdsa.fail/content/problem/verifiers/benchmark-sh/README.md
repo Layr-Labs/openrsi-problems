@@ -11,11 +11,14 @@ requests finish out of order.
 
 Run state—submission budgets, best-score tracking, monotonic `evaluation.completed`
 ledger sequencing, and atomic `usage/passing-candidates/<sha256>.json`
-persistence—is owned exclusively by the Dungeness gateway. When `status == "ok"`,
-this sidecar returns the validated UTF-8 source map in-band as
-`retained_candidate`, which the gateway verifies against `candidate_sha256`,
-persists atomically, and strips before returning the public response to the
-agent.
+persistence—is owned exclusively by the Dungeness gateway. The sidecar declares
+`SIDECAR_CONTRACT = "stateless-evaluator-v1"` and reports
+`{"status": "ok", "contract": "stateless-evaluator-v1"}` on `GET /healthz`. When
+`status == "ok"`, it returns the validated UTF-8 source map in-band as
+`retained_candidate` (serialized as compact raw UTF-8 JSON and hashed in
+relative-POSIX path string order), which the gateway verifies against
+`candidate_sha256`, persists atomically, and strips before returning the public
+response to the agent.
 
 Each attempt uses a private temporary build directory and a distinct
 unprivileged UID/GID. Submitted source snapshots remain root-owned. Malformed

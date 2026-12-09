@@ -34,6 +34,17 @@ def candidate(number, *, filename='mod.rs', raw_bytes=None):
     return data.getvalue()
 
 
+def archive_from_files(files):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w') as archive:
+        for name, text in files.items():
+            encoded = text.encode('utf-8')
+            info = tarfile.TarInfo(name)
+            info.size = len(encoded)
+            archive.addfile(info, io.BytesIO(encoded))
+    return data.getvalue()
+
+
 def expected_candidate_digest(files):
     digest = hashlib.sha256()
     for name, text in sorted(files.items()):
@@ -81,10 +92,61 @@ class ParallelHTTPTests(unittest.TestCase):
         return {'status': 'ok', 'score': n, 'avg_toffoli': n, 'peak_qubits': 1}
 
     def test_stateless_surface_exposes_healthz_only_and_holds_no_usage_state(self):
-        self.assertEqual(self.get('/healthz'), (200, {'status': 'ok'}))
+        self.assertEqual(self.server_module.SIDECAR_CONTRACT, 'stateless-evaluator-v1')
+        self.assertEqual(
+            self.get('/healthz'),
+            (200, {'status': 'ok', 'contract': 'stateless-evaluator-v1'}),
+        )
         self.assertEqual(self.get('/status')[0], 404)
         for forbidden in ('USAGE_DIR', 'MAX_SUBMISSIONS', '_emit_usage_event', '_best_score'):
             self.assertFalse(hasattr(self.server_module, forbidden), forbidden)
+
+    def test_multifile_nested_layout_uses_posix_string_ordering(self):
+        # Path sorting orders ('arithmetic', 'mul.rs') before ('arithmetic.rs',),
+        # whereas canonical POSIX string sorting orders 'arithmetic.rs' ('.' == 46)
+        # before 'arithmetic/mul.rs' ('/' == 47).
+        files = {
+            'arithmetic/mul.rs': 'pub fn mul() {}\n',
+            'arithmetic.rs': 'pub mod mul;\n',
+            'mod.rs': 'mod arithmetic;\npub fn build() {}\n',
+        }
+        expected_digest = expected_candidate_digest(files)
+        with patch.object(self.grade, 'score_candidate', return_value=self.result(12)):
+            status, body = self.post(archive_from_files(files))
+        self.assertEqual(status, 200)
+        self.assertEqual(body['candidate_sha256'], expected_digest)
+        self.assertEqual(
+            body['retained_candidate'],
+            {
+                'schema_version': 1,
+                'candidate_sha256': expected_digest,
+                'files': files,
+            },
+        )
+        self.assertEqual(
+            list(body['retained_candidate']['files'].keys()),
+            ['arithmetic.rs', 'arithmetic/mul.rs', 'mod.rs'],
+        )
+
+    def test_large_unicode_source_stays_compact_utf8_and_round_trips(self):
+        # ~6 MiB of 3-byte UTF-8 comments would expand to ~12-18 MiB if ASCII-escaped.
+        comment_line = '// ' + ('数' * 1000) + '\n'
+        large_source = (comment_line * 2000) + 'pub fn build() {}\n'
+        self.assertLess(len(large_source.encode('utf-8')), 8 * 1024 * 1024)
+        files = {'mod.rs': large_source}
+        expected_digest = expected_candidate_digest(files)
+        with patch.object(self.grade, 'score_candidate', return_value=self.result(5)):
+            request = urllib.request.Request(
+                self.url + '/score', data=archive_from_files(files), method='POST'
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                raw_response = response.read()
+                self.assertEqual(response.status, 200)
+        # Compact UTF-8 serialization stays ~6 MiB rather than blowing past 16 MiB.
+        self.assertLess(len(raw_response), 8 * 1024 * 1024)
+        body = json.loads(raw_response.decode('utf-8'))
+        self.assertEqual(body['candidate_sha256'], expected_digest)
+        self.assertEqual(body['retained_candidate']['files']['mod.rs'], large_source)
 
     def test_three_overlap_fourth_waits_and_out_of_order_results_include_retained_candidate(self):
         entered = {n: threading.Event() for n in range(1, 5)}
@@ -115,7 +177,10 @@ class ParallelHTTPTests(unittest.TestCase):
                 self.assertTrue(all(entered[n].wait(3) for n in (1, 2, 3)))
                 futures[4] = pool.submit(self.post, candidate(4))
                 self.assertFalse(entered[4].wait(.15))
-                self.assertEqual(self.get('/healthz'), (200, {'status': 'ok'}))
+                self.assertEqual(
+                    self.get('/healthz'),
+                    (200, {'status': 'ok', 'contract': 'stateless-evaluator-v1'}),
+                )
                 release[2].set()
                 self.assertEqual(futures[2].result(3)[1]['score'], 2)
                 self.assertTrue(entered[4].wait(3))
