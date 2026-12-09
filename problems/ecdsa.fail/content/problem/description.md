@@ -61,6 +61,28 @@ For optional compilation or tests inside that container, install the toolchain
 named in `rust-toolchain` (currently Rust 1.93.0) and the required dependencies
 in your harness Dockerfile. Runtime internet downloads are unavailable.
 
+## Execution resources and memory limits
+
+- **Agent container:** `4` vCPUs and `4 GiB` RAM, shared across all agent
+  processes in the run.
+- **Evaluator container (`evaluate`):** Runs on the execution VM (standard
+  worker: `4` vCPUs / `8 GiB` RAM with swap disabled; evaluator container cap
+  `8 GiB` RAM / `4` vCPUs, `1,800s` build timeout, `1,800s` run timeout).
+- **Candidate and circuit memory budget:** Candidate source under
+  `src/point_add/` is limited to `8 MiB` across at most `2,000` UTF-8 `.rs`
+  files. During scoring, `build_circuit` and `eval_circuit` stream `ops.bin`
+  (`56 bytes` per `Op`) and the bit-sliced 64-shot simulator state is ~`32 KiB`,
+  so physical memory is dominated by `Vec<Op>` (~`0.55 GiB` per `10M` ops;
+  ~`1.3–2.0 GiB` for typical `25M`-op circuits) plus `rustc` (~`0.4–0.7 GiB`).
+  Preallocate or keep emitted op streams well within the evaluator's physical
+  RAM to avoid OOM failures.
+- **Evaluator concurrency:** The default on an `8 GiB / 4 vCPU` VM is **1**
+  active evaluation at a time; additional concurrent `evaluate` calls queue
+  cleanly while sharing the run's submission and time limits. Operators on
+  larger VMs may configure more parallel slots (e.g., `3` on `16 GiB / 8 vCPU`,
+  up to `8` on `32 GiB / 16 vCPU`), advertised as `max_parallel_evaluations` in
+  `GET $DEV_SCORER_URL/status`.
+
 Use `evaluate` for feedback during a research run and retain your best verified
 candidate after the first successful check. For an equivalent local starting
 workspace, use `openrsi-space local run` with the pinned Dungeness runtime.

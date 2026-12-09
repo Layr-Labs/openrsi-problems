@@ -1,4 +1,4 @@
-"""Real HTTP concurrency with deterministic scoring; no model calls or Rust build."""
+"""Real HTTP concurrency for stateless ECDSA scoring; no model calls or Rust build."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import sys
 import tarfile
-import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -25,14 +24,32 @@ def load(name):
     return module
 
 
-def candidate(number):
+def candidate(number, *, filename='mod.rs', raw_bytes=None):
     data = io.BytesIO()
-    content = str(number).encode()
+    content = str(number).encode('utf-8') if raw_bytes is None else raw_bytes
     with tarfile.open(fileobj=data, mode='w') as archive:
-        info = tarfile.TarInfo('mod.rs')
+        info = tarfile.TarInfo(filename)
         info.size = len(content)
         archive.addfile(info, io.BytesIO(content))
     return data.getvalue()
+
+
+def archive_from_files(files):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w') as archive:
+        for name, text in files.items():
+            encoded = text.encode('utf-8')
+            info = tarfile.TarInfo(name)
+            info.size = len(encoded)
+            archive.addfile(info, io.BytesIO(encoded))
+    return data.getvalue()
+
+
+def expected_candidate_digest(files):
+    digest = hashlib.sha256()
+    for name, text in sorted(files.items()):
+        digest.update(name.encode('utf-8') + b'\0' + text.encode('utf-8') + b'\0')
+    return digest.hexdigest()
 
 
 class ParallelHTTPTests(unittest.TestCase):
@@ -41,11 +58,6 @@ class ParallelHTTPTests(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, grade=self.grade))
         self.enterContext(patch.dict(os.environ, MAX_PARALLEL_EVALUATIONS='3'))
         self.server_module = load('serve')
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.server_module.USAGE_DIR = self.root / 'usage'
-        self.records = []
-        self.enterContext(patch.object(self.server_module, '_emit_usage_event',
-                                      side_effect=lambda kind, data, identity: self.records.append((identity, data))))
         self.server = self.server_module.ThreadingHTTPServer(('127.0.0.1', 0), self.server_module.Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -57,6 +69,15 @@ class ParallelHTTPTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join()
 
+    def get(self, path):
+        request = urllib.request.Request(self.url + path, method='GET')
+        try:
+            response = urllib.request.urlopen(request, timeout=2)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            return response.status, json.load(response)
+
     def post(self, data):
         request = urllib.request.Request(self.url + '/score', data=data, method='POST')
         try:
@@ -66,24 +87,79 @@ class ParallelHTTPTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
-    def status(self):
-        with urllib.request.urlopen(self.url + '/status', timeout=2) as response:
-            return json.load(response)
-
     @staticmethod
     def result(n):
         return {'status': 'ok', 'score': n, 'avg_toffoli': n, 'peak_qubits': 1}
 
-    def test_three_overlap_fourth_waits_and_out_of_order_results_match_callers(self):
+    def test_stateless_surface_exposes_healthz_only_and_holds_no_usage_state(self):
+        self.assertEqual(self.server_module.SIDECAR_CONTRACT, 'stateless-evaluator-v1')
+        self.assertEqual(
+            self.get('/healthz'),
+            (200, {'status': 'ok', 'contract': 'stateless-evaluator-v1'}),
+        )
+        self.assertEqual(self.get('/status')[0], 404)
+        for forbidden in ('USAGE_DIR', 'MAX_SUBMISSIONS', '_emit_usage_event', '_best_score'):
+            self.assertFalse(hasattr(self.server_module, forbidden), forbidden)
+
+    def test_multifile_nested_layout_uses_posix_string_ordering(self):
+        # Path sorting orders ('arithmetic', 'mul.rs') before ('arithmetic.rs',),
+        # whereas canonical POSIX string sorting orders 'arithmetic.rs' ('.' == 46)
+        # before 'arithmetic/mul.rs' ('/' == 47).
+        files = {
+            'arithmetic/mul.rs': 'pub fn mul() {}\n',
+            'arithmetic.rs': 'pub mod mul;\n',
+            'mod.rs': 'mod arithmetic;\npub fn build() {}\n',
+        }
+        expected_digest = expected_candidate_digest(files)
+        with patch.object(self.grade, 'score_candidate', return_value=self.result(12)):
+            status, body = self.post(archive_from_files(files))
+        self.assertEqual(status, 200)
+        self.assertEqual(body['candidate_sha256'], expected_digest)
+        self.assertEqual(
+            body['retained_candidate'],
+            {
+                'schema_version': 1,
+                'candidate_sha256': expected_digest,
+                'files': files,
+            },
+        )
+        self.assertEqual(
+            list(body['retained_candidate']['files'].keys()),
+            ['arithmetic.rs', 'arithmetic/mul.rs', 'mod.rs'],
+        )
+
+    def test_large_unicode_source_stays_compact_utf8_and_round_trips(self):
+        # ~6 MiB of 3-byte UTF-8 comments would expand to ~12-18 MiB if ASCII-escaped.
+        comment_line = '// ' + ('数' * 1000) + '\n'
+        large_source = (comment_line * 2000) + 'pub fn build() {}\n'
+        self.assertLess(len(large_source.encode('utf-8')), 8 * 1024 * 1024)
+        files = {'mod.rs': large_source}
+        expected_digest = expected_candidate_digest(files)
+        with patch.object(self.grade, 'score_candidate', return_value=self.result(5)):
+            request = urllib.request.Request(
+                self.url + '/score', data=archive_from_files(files), method='POST'
+            )
+            with urllib.request.urlopen(request, timeout=15) as response:
+                raw_response = response.read()
+                self.assertEqual(response.status, 200)
+        # Compact UTF-8 serialization stays ~6 MiB rather than blowing past 16 MiB.
+        self.assertLess(len(raw_response), 8 * 1024 * 1024)
+        body = json.loads(raw_response.decode('utf-8'))
+        self.assertEqual(body['candidate_sha256'], expected_digest)
+        self.assertEqual(body['retained_candidate']['files']['mod.rs'], large_source)
+
+    def test_three_overlap_fourth_waits_and_out_of_order_results_include_retained_candidate(self):
         entered = {n: threading.Event() for n in range(1, 5)}
         release = {n: threading.Event() for n in range(1, 5)}
         identities, paths = set(), set()
         guard = threading.Lock()
         active = peak = 0
 
-        def score(module, *, workdir, identity):
+        def score(module, *, workdir, identity, cargo_jobs=None):
             nonlocal active, peak
             self.assertEqual(module.stat().st_mode & 0o777, 0o700)
+            self.assertIsInstance(cargo_jobs, int)
+            self.assertGreaterEqual(cargo_jobs, 1)
             n = int((module / 'mod.rs').read_text())
             with guard:
                 identities.add(identity)
@@ -103,7 +179,10 @@ class ParallelHTTPTests(unittest.TestCase):
                 self.assertTrue(all(entered[n].wait(3) for n in (1, 2, 3)))
                 futures[4] = pool.submit(self.post, candidate(4))
                 self.assertFalse(entered[4].wait(.15))
-                self.assertEqual(self.status()['submissions_used'], 3)  # status never waits on grading
+                self.assertEqual(
+                    self.get('/healthz'),
+                    (200, {'status': 'ok', 'contract': 'stateless-evaluator-v1'}),
+                )
                 release[2].set()
                 self.assertEqual(futures[2].result(3)[1]['score'], 2)
                 self.assertTrue(entered[4].wait(3))
@@ -115,57 +194,78 @@ class ParallelHTTPTests(unittest.TestCase):
         self.assertEqual(len(identities), 4)
         self.assertEqual(len(paths), 4)
         self.assertTrue(all(not p.exists() for p in paths))
-        self.assertEqual(len({body['evaluation_id'] for _, body in results.values()}), 4)
         for n, (status, body) in results.items():
             self.assertEqual((status, body['score']), (200, n))
+            self.assertEqual(body['metrics'], {'avg_toffoli': n, 'peak_qubits': 1})
             self.assertEqual(body['source_sha256'], hashlib.sha256(candidate(n)).hexdigest())
-            saved = json.loads((self.server_module.USAGE_DIR / 'passing-candidates' /
-                                (body['candidate_sha256'] + '.json')).read_text())
-            self.assertEqual(saved['files'], {'mod.rs': str(n)})
-            event = next(data for identity, data in self.records if identity == body['evaluation_id'])
-            self.assertEqual((event['score'], event['candidate_sha256']), (n, body['candidate_sha256']))
-        self.assertEqual(self.status()['best_score'], 1)
+            expected_files = {'mod.rs': str(n)}
+            expected_digest = expected_candidate_digest(expected_files)
+            self.assertEqual(body['candidate_sha256'], expected_digest)
+            self.assertEqual(
+                body['retained_candidate'],
+                {
+                    'schema_version': 1,
+                    'candidate_sha256': expected_digest,
+                    'files': expected_files,
+                },
+            )
 
-    def test_shared_budget_is_atomic_and_bad_archive_consumes_no_attempt(self):
-        self.server_module.MAX_SUBMISSIONS = 2
-        self.assertEqual(self.post(b'not a tar')[0], 400)
-        self.assertEqual(self.status()['submissions_used'], 0)
-        with patch.object(self.grade, 'score_candidate', side_effect=lambda *a, **k: self.result(9)), ThreadPoolExecutor(8) as pool:
-            results = list(pool.map(lambda n: self.post(candidate(n)), range(8)))
-        self.assertEqual(sum(status == 200 for status, _ in results), 2)
-        self.assertEqual(sum(status == 429 for status, _ in results), 6)
-        self.assertEqual(self.status()['submissions_used'], 2)
+    def test_malformed_archive_rejected_before_slot_and_non_rust_screen_rejected(self):
+        with patch.object(self.grade, 'score_candidate', side_effect=AssertionError('must not grade')) as mocked:
+            self.assertEqual(self.post(b'not a tar')[0], 400)
+            status, body = self.post(candidate(1, filename='NOTES.md'))
+            self.assertEqual(status, 200)
+            self.assertEqual(body['status'], 'screen_rejected')
+            self.assertNotIn('retained_candidate', body)
+            self.assertEqual(body['screening_findings'], [{'path': 'NOTES.md', 'rule': 'candidate-not-rust', 'line': 1}])
+            self.assertIn('Only UTF-8 .rs files', body['detail'])
+            self.assertEqual(mocked.call_count, 0)
 
-    def test_failed_grading_releases_slot_and_ids_are_never_reused(self):
+    def test_failed_grading_releases_slot_and_uids_remain_distinct(self):
         self.server_module._slots = threading.BoundedSemaphore(1)
-        with patch.object(self.grade, 'score_candidate', side_effect=[RuntimeError('private'), self.result(7)]):
+        seen_uids = []
+
+        def score_side_effect(module, *, workdir, identity, cargo_jobs=None):
+            seen_uids.append(identity)
+            if len(seen_uids) == 1:
+                raise RuntimeError('private')
+            return self.result(7)
+
+        with patch.object(self.grade, 'score_candidate', side_effect=score_side_effect):
             status, failed = self.post(candidate(1))
             self.assertEqual(status, 500)
             self.assertNotIn('private', json.dumps(failed))
             status, passed = self.post(candidate(7))
         self.assertEqual((status, passed['score']), (200, 7))
-        self.assertEqual([r[0] for r in self.records], ['evaluation:1', 'evaluation:2'])
-        self.assertEqual(self.status()['submissions_used'], 2)
+        self.assertEqual(len(set(seen_uids)), 2)
 
     def test_resource_guard_requires_capacity_for_all_slots(self):
+        slot_bytes = self.server_module.SLOT_MEMORY_BYTES
+        self.assertEqual(slot_bytes, 2560 * 1024**2)
         with patch.object(Path, 'exists', return_value=True):
-            for memory in ('max', '100', str(3 * self.grade.MEMORY_LIMIT)):
+            for memory in ('max', '100', str(3 * slot_bytes)):
                 with self.subTest(memory=memory), patch.object(Path, 'read_text', return_value=memory):
                     with self.assertRaises(ValueError):
                         self.server_module.validate_parallel_resources()
-            with patch.object(Path, 'read_text', return_value=str(3 * self.grade.MEMORY_LIMIT + 512 * 1024**2)):
+            # 3 slots require 8.0 GiB (fits on a 16 GiB VM, not 96.5 GiB).
+            with patch.object(Path, 'read_text', return_value=str(3 * slot_bytes + 512 * 1024**2)):
+                self.server_module.validate_parallel_resources()
+            # 8 slots require 20.5 GiB (fits on a 32 GiB VM).
+            self.server_module.MAX_PARALLEL_EVALUATIONS = 8
+            with patch.object(Path, 'read_text', return_value=str(8 * slot_bytes)):
+                with self.assertRaises(ValueError):
+                    self.server_module.validate_parallel_resources()
+            with patch.object(Path, 'read_text', return_value=str(8 * slot_bytes + 512 * 1024**2)):
                 self.server_module.validate_parallel_resources()
         self.server_module.MAX_PARALLEL_EVALUATIONS = 1
         with patch.object(Path, 'read_text', side_effect=AssertionError('single-slot behavior changed')):
             self.server_module.validate_parallel_resources()
 
     def test_invalid_parallel_configuration_rejected(self):
-        for count in ('0', '4', 'bad'):
+        for count in ('0', '17', 'bad'):
             with self.subTest(count=count), patch.dict(os.environ, MAX_PARALLEL_EVALUATIONS=count):
                 with self.assertRaises(ValueError):
                     load('serve')
-
-
 
 
 if __name__ == '__main__':

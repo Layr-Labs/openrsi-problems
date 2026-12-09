@@ -12,8 +12,14 @@ module into a crate, then run the repo's `benchmark.sh`:
 `score.json` is `{"score": T*Q, "metrics": {"toffoli": T, "qubits": Q}}`. Lower
 is better. This runs as an unprivileged user in the clean no-network verifier.
 
-NOT YET COMPILE-TESTED: authored from the upstream sources; needs one real
-Docker+Rust run (the ~15-20 GB simulator) to validate.
+Memory model (with low-memory-ops-streaming.patch):
+- `Simulator` is bit-sliced 64 shots at a time (~32 KiB for ~3k qubits + ~1k bits).
+- `build_circuit` and `eval_circuit` stream `ops.bin` (56 bytes/op) without
+  materializing a second byte copy, so physical RSS is dominated by `Vec<Op>`
+  (~0.55 GiB per 10M ops; ~1.3-2.0 GiB for typical 25M-op circuits) and `rustc`
+  (~0.4-0.7 GiB).
+- `MEMORY_LIMIT_BYTES` configures `prlimit --as` (virtual address space, which
+  `rustc` and glibc thread arenas inflate well above physical RSS).
 """
 
 from __future__ import annotations
@@ -81,7 +87,9 @@ def terminate_candidate(uid: int) -> None:
             pass
 
 
-def run_benchmark(workdir: Path, uid: int, gid: int) -> subprocess.CompletedProcess[str]:
+def run_benchmark(
+    workdir: Path, uid: int, gid: int, *, cargo_jobs: int | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run the upstream benchmark.sh as the unprivileged candidate user."""
     env = {
         **os.environ,
@@ -90,6 +98,8 @@ def run_benchmark(workdir: Path, uid: int, gid: int) -> subprocess.CompletedProc
         "CARGO_NET_OFFLINE": "true",
         "RUSTFLAGS": "-C linker=gcc",
     }
+    if cargo_jobs is not None:
+        env["CARGO_BUILD_JOBS"] = str(max(1, int(cargo_jobs)))
     try:
         # No preexec_fn: this scorer can be called from HTTP handler threads.
         # prlimit applies the same bounds after the safe subprocess spawn.
@@ -109,7 +119,8 @@ def run_benchmark(workdir: Path, uid: int, gid: int) -> subprocess.CompletedProc
 
 
 def score_candidate(candidate_dir: Path, workdir: Path = Path("/tmp/ecdsa-build"),
-                    *, identity: tuple[int, int] | None = None) -> dict:
+                    *, identity: tuple[int, int] | None = None,
+                    cargo_jobs: int | None = None) -> dict:
     """Assemble the crate (trusted harness + candidate module), run benchmark.sh,
     and return the parsed score. Shared by the one-shot verifier and serve.py."""
     if candidate_dir.is_symlink() or not candidate_dir.is_dir():
@@ -133,7 +144,7 @@ def score_candidate(candidate_dir: Path, workdir: Path = Path("/tmp/ecdsa-build"
     status = "ok"
     stdout = stderr = ""
     try:
-        result = run_benchmark(workdir, uid, gid)
+        result = run_benchmark(workdir, uid, gid, cargo_jobs=cargo_jobs)
         stdout, stderr = result.stdout, result.stderr
         if result.returncode != 0:
             status = "invalid"  # build_circuit failed or eval_circuit rejected the circuit
