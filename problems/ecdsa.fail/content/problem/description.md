@@ -72,16 +72,19 @@ in your harness Dockerfile. Runtime internet downloads are unavailable.
   `src/point_add/` is limited to `8 MiB` across at most `2,000` UTF-8 `.rs`
   files. During scoring, `build_circuit` and `eval_circuit` stream `ops.bin`
   (`56 bytes` per `Op`) and the bit-sliced 64-shot simulator state is ~`32 KiB`,
-  so physical memory is dominated by `Vec<Op>` (~`0.55 GiB` per `10M` ops;
-  ~`1.3–2.0 GiB` for typical `25M`-op circuits) plus `rustc` (~`0.4–0.7 GiB`).
-  Preallocate or keep emitted op streams well within the evaluator's physical
-  RAM to avoid OOM failures.
-- **Evaluator concurrency:** The default on an `8 GiB / 4 vCPU` VM is **1**
-  active evaluation at a time; additional concurrent `evaluate` calls queue
-  cleanly while sharing the run's submission and time limits. Operators on
-  larger VMs may configure more parallel slots (e.g., `3` on `16 GiB / 8 vCPU`,
-  up to `8` on `32 GiB / 16 vCPU`), advertised as `max_parallel_evaluations` in
-  `GET $DEV_SCORER_URL/status`.
+  so anonymous memory scales directly with `Vec<Op>`. On a real `11.6M`-op
+  production circuit (compile + circuit build + all 9,024 shots), measured peak
+  memory was `0.62 GiB` anonymous (`1.54 GiB` including file cache) for one
+  evaluation, and `1.83 GiB` anonymous (`3.78 GiB` including file cache) for
+  three concurrent evaluations. Keep emitted op streams well within the
+  evaluator's physical RAM to avoid OOM failures.
+- **Evaluator concurrency:** The default is **1** active evaluation at a time;
+  additional concurrent `evaluate` calls queue cleanly while sharing the run's
+  submission and time limits. Operators may configure parallel evaluation slots
+  based on VM capacity (for example, `3` slots fit within the `8 GiB` evaluator
+  container envelope on measured `11.6M`-op circuits, and `16–32 GiB` VMs add
+  headroom for larger circuits and up to `8` slots), advertised as
+  `max_parallel_evaluations` in `GET $DEV_SCORER_URL/status`.
 
 Use `evaluate` for feedback during a research run and retain your best verified
 candidate after the first successful check. For an equivalent local starting

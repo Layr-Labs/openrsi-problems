@@ -39,9 +39,14 @@ PORT = int(os.environ.get("DEV_SCORER_PORT", "8090"))
 MAX_PARALLEL_EVALUATIONS = int(os.environ.get("MAX_PARALLEL_EVALUATIONS", "1"))
 if not 1 <= MAX_PARALLEL_EVALUATIONS <= 16:
     raise ValueError("MAX_PARALLEL_EVALUATIONS must be 1..16")
-# Physical RSS budget per concurrent evaluation slot (separate from grade.MEMORY_LIMIT,
-# which sets prlimit --as virtual address space for rustc/glibc mappings).
-SLOT_MEMORY_BYTES = int(os.environ.get("SLOT_MEMORY_BYTES", str(2560 * 1024**2)))
+# Operator physical-memory admission budget per concurrent evaluation slot
+# (separate from grade.MEMORY_LIMIT, which sets prlimit --as virtual space).
+# Measured Dec 9, 2026 on an 11,610,514-op production circuit: 0.62 GiB peak
+# anonymous memory (1.54 GiB incl. file cache) for 1 slot, and 1.83 GiB anon
+# (3.78 GiB incl. cache) for 3 concurrent slots. Default 2 GiB/slot leaves
+# headroom for larger circuits while fitting 3 slots in an 8 GiB container
+# (6.5 GiB required) and 8 slots in 16.5 GiB.
+SLOT_MEMORY_BYTES = int(os.environ.get("SLOT_MEMORY_BYTES", str(2 * 1024**3)))
 if SLOT_MEMORY_BYTES <= 0:
     raise ValueError("SLOT_MEMORY_BYTES must be positive")
 MAX_SOURCE_BYTES = int(os.environ.get("MAX_SOURCE_BYTES", str(16 * 1024 * 1024)))
@@ -254,8 +259,8 @@ def validate_parallel_resources() -> None:
     if MAX_PARALLEL_EVALUATIONS == 1:
         return
     # Parallelism is operator-enabled, never selected by a submitted candidate.
-    # Require a finite container memory limit covering the physical per-slot RSS
-    # budget (SLOT_MEMORY_BYTES, default 2.5 GiB) plus 512 MiB sidecar overhead.
+    # Require a finite container memory limit covering the operator per-slot
+    # physical budget (SLOT_MEMORY_BYTES, default 2 GiB) plus 512 MiB overhead.
     limit_file = Path("/sys/fs/cgroup/memory.max")
     if not limit_file.exists():
         limit_file = Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")

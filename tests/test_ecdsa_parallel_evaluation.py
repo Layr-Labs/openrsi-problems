@@ -241,16 +241,16 @@ class ParallelHTTPTests(unittest.TestCase):
 
     def test_resource_guard_requires_capacity_for_all_slots(self):
         slot_bytes = self.server_module.SLOT_MEMORY_BYTES
-        self.assertEqual(slot_bytes, 2560 * 1024**2)
+        self.assertEqual(slot_bytes, 2 * 1024**3)
         with patch.object(Path, 'exists', return_value=True):
             for memory in ('max', '100', str(3 * slot_bytes)):
                 with self.subTest(memory=memory), patch.object(Path, 'read_text', return_value=memory):
                     with self.assertRaises(ValueError):
                         self.server_module.validate_parallel_resources()
-            # 3 slots require 8.0 GiB (fits on a 16 GiB VM, not 96.5 GiB).
+            # 3 slots require 6.5 GiB (fits inside existing 8 GiB evaluator container).
             with patch.object(Path, 'read_text', return_value=str(3 * slot_bytes + 512 * 1024**2)):
                 self.server_module.validate_parallel_resources()
-            # 8 slots require 20.5 GiB (fits on a 32 GiB VM).
+            # 8 slots require 16.5 GiB (fits on a 32 GiB VM).
             self.server_module.MAX_PARALLEL_EVALUATIONS = 8
             with patch.object(Path, 'read_text', return_value=str(8 * slot_bytes)):
                 with self.assertRaises(ValueError):

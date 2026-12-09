@@ -15,9 +15,10 @@ is better. This runs as an unprivileged user in the clean no-network verifier.
 Memory model (with low-memory-ops-streaming.patch):
 - `Simulator` is bit-sliced 64 shots at a time (~32 KiB for ~3k qubits + ~1k bits).
 - `build_circuit` and `eval_circuit` stream `ops.bin` (56 bytes/op) without
-  materializing a second byte copy, so physical RSS is dominated by `Vec<Op>`
-  (~0.55 GiB per 10M ops; ~1.3-2.0 GiB for typical 25M-op circuits) and `rustc`
-  (~0.4-0.7 GiB).
+  materializing a second byte copy, so anonymous RSS scales linearly with op
+  count (~0.62 GiB anon / ~1.54 GiB incl. file cache measured on a real
+  11,610,514-op production circuit; 1.83 GiB anon / 3.78 GiB incl. cache for
+  three concurrent evaluations).
 - `MEMORY_LIMIT_BYTES` configures `prlimit --as` (virtual address space, which
   `rustc` and glibc thread arenas inflate well above physical RSS).
 """
