@@ -1375,6 +1375,43 @@ class PublicationTests(unittest.TestCase):
             contract.research_track(track_dir, author, problem_dir=self.source)
         shutil.rmtree(dup)
 
+        # Tracks declaring runtime overrides fail closed when their bound problem cannot be resolved,
+        # and validate cleanly once --problem-dir is provided.
+        unresolved = self.root / "nested" / "unresolved-track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", unresolved)
+        author.write_json(unresolved / "track.json", {
+            **base_track,
+            "id": "unresolved-runtime-track",
+            "problem": {
+                "id": "unpublished-heavy-problem",
+                "release": "v9",
+                "contract_sha256": "c" * 64,
+            },
+            "runtime": {
+                "workspace": {"cpus": 8, "memory_mib": 16384},
+                "evaluation": {"max_parallel_evaluations": 2},
+                "vm_tier": "compute-large",
+            },
+        })
+        with self.assertRaisesRegex(ValueError, "could not be resolved.*--problem-dir"):
+            contract.research_track(unresolved, author)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(unresolved)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("could not be resolved", output)
+        self.assertIn("--problem-dir", output)
+
+        custom_problem = self.root / "elsewhere" / "unpublished-heavy"
+        shutil.copytree(self.source, custom_problem)
+        author.write_json(custom_problem / "definition.json", {
+            **problem_def, "id": "unpublished-heavy-problem", "release": "v9",
+        })
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(unresolved),
+             "--problem-dir", str(custom_problem)])
+        self.assertEqual(status, 0, output)
+        self.assertTrue(json.loads(output)["valid"])
+
         # Tracks binding a repository beta problem (consensus-fast-full) auto-resolve its 12 GiB protected-stage slots.
         cf_track = self.root / "cf-track"
         shutil.copytree(ROOT / "problems/ecdsa-sprint", cf_track)

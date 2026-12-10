@@ -148,7 +148,8 @@ republishing the underlying problem package. Validate either a problem directory
 or a research-track directory with `python3 script/problem.py validate <folder>`
 (for tracks, `validate` automatically resolves the bound problem directory in the
 repository — or an explicit `--problem-dir PATH` — so inherited workspace and
-evaluator slot requirements are checked against the track's `vm_tier`).
+evaluator slot requirements are checked against the track's `vm_tier`; tracks
+declaring `runtime` fail closed if their bound problem cannot be resolved).
 
 Capabilities:
 

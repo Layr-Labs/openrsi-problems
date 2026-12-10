@@ -192,7 +192,17 @@ class AuthoringTests(unittest.TestCase):
 
         track_dir = self.root / "track"
         shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
-        base_track = author.json_read(track_dir / "track.json")
+        legacy_track = author.json_read(track_dir / "track.json")
+        problem_def = author.json_read(self.source / "definition.json")
+        base_track = {
+            **legacy_track,
+            "id": "addition-chain-sprint",
+            "problem": {
+                "id": problem_def["id"],
+                "release": problem_def["release"],
+                "contract_sha256": legacy_track["problem"]["contract_sha256"],
+            },
+        }
         author.write_json(track_dir / "track.json", {
             **base_track,
             "runtime": {
@@ -205,8 +215,30 @@ class AuthoringTests(unittest.TestCase):
         self.assertEqual(parsed["runtime"]["vm_tier"], "compute-large")
         self.assertEqual(parsed["runtime"]["workspace"]["cpus"], 8)
         self.assertEqual(parsed["runtime"]["evaluation"]["max_parallel_evaluations"], 3)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(track_dir)])
+        self.assertEqual(status, 0, output)
+        self.assertTrue(json.loads(output)["valid"])
+
+        # Tracks declaring runtime overrides must fail closed when their bound problem cannot be resolved.
+        author.write_json(track_dir / "track.json", {
+            **legacy_track,
+            "runtime": {
+                "workspace": {"cpus": 8, "memory_mib": 16384, "storage_mib": 20480},
+                "evaluation": {"max_parallel_evaluations": 3, "max_parallel_model_requests": 16},
+                "vm_tier": "compute-large",
+            },
+        })
+        with self.assertRaisesRegex(ValueError, "could not be resolved.*--problem-dir"):
+            contract.research_track(track_dir, author)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(track_dir)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("could not be resolved", output)
+        self.assertIn("--problem-dir", output)
 
         # Track directories must not double as standalone problem packages.
+        author.write_json(track_dir / "track.json", base_track)
         author.write_json(track_dir / "definition.json", {"id": "conflict"})
         with self.assertRaisesRegex(ValueError, "definition.json"):
             contract.research_track(track_dir, author)
@@ -216,6 +248,7 @@ class AuthoringTests(unittest.TestCase):
         (track_dir / "definition.json").unlink()
 
         for bad_runtime in (
+            None,
             {},
             {"vm_tier": "arbitrary-ec2-metal"},
             {"workspace": {"cpus": 8, "memory_mib": 4096}, "vm_tier": "standard"},

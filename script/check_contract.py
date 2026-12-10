@@ -287,6 +287,14 @@ def research_track(folder, author, *, problem_env=None, problem_dir=None):
         run_limits["max_model_tokens"] = tokens
     if problem_env is None:
         problem_env = resolve_bound_problem_env(folder, problem_ref, author, problem_dir=problem_dir)
+    if "runtime" in track:
+        if track["runtime"] is None:
+            raise ValueError("runtime must be a nonempty object when declared.")
+        if problem_env is None:
+            raise ValueError(
+                f"Track {track['id']!r} declares runtime overrides, but bound problem "
+                f"{problem_ref['id']}@{problem_ref['release']} could not be resolved; "
+                "pass --problem-dir PATH to validate inherited workspace and evaluation slot requirements.")
     slot_memory = (evaluation_slot_memory_mib(problem_env["limits"], problem_env["protected_stages"])
                    if problem_env else 0)
     slot_cpus = (evaluation_slot_cpus(problem_env["limits"], problem_env["protected_stages"])
