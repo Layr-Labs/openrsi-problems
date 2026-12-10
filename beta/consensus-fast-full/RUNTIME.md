@@ -17,9 +17,10 @@ installs no packages.
 [`environment.json`](environment.json) is authoritative. The largest protected
 stage allocation is 10 GiB RAM and four CPUs. The trusted scorer has a
 12,000-second deadline; individual proof (1,800s), audit/replay (900s),
-extraction (1,250s), compilation (1,200s), and protocol (600s per run, 1,500s
-per scenario) stages have separate limits. The 16 GiB free-disk preflight is an
-allowance, not an enforced scratch quota.
+extraction (1,250s), compilation (1,200s), and protocol (1,500s per scenario,
+multiplexing all 21 decoys across seccomp-BPF-confined worker subprocesses)
+stages have separate limits. The 16 GiB free-disk preflight is an allowance,
+not an enforced scratch quota.
 
 Protocol sessions allow 8 MiB JSON messages, 1,000,000 exchanges and 1 GiB total
 output. Baseline measurements do not establish that every candidate fits these
@@ -40,10 +41,11 @@ simulated latency.
   `.c` files and imported candidate extensions, but the Lean compiler,
   kernel-derived recursor translation, native C compiler, and Lean runtime
   remain trusted. The worker's per-callback watchdog is not independently
-  trusted, and OpenRSI isolates candidate execution per run in a protected
-  container rather than per-node seccomp-BPF hosts inside the worker; the
-  platform enforces the outer stage deadline. See the adapter's timing
-  explanation.
+  trusted, and all 21 decoys of a scenario share one protected `protocol`
+  container in separate Linux seccomp-BPF-confined (`confine.c`)
+  `protocol-worker` subprocesses rather than 21 separate containers or per-node
+  hosts; the platform enforces the outer 1,500-second stage deadline. See the
+  adapter's timing explanation.
 - Although the upstream repository (`Layr-Labs/consensus-fast-public`) is
   public, it has no LICENSE/COPYING/NOTICE file and imported formalization and
   simulator licenses remain unverified. Successful tests do not authorize

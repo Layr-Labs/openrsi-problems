@@ -2,7 +2,18 @@
  * driver.c, Lean, dlopen or any candidate-generated object. */
 #include <unistd.h>
 #include "wire.h"
+#include "protocol_layer/driver/confine.h"
 #include "protocol_layer/driver/driver.h"
+
+#ifdef __linux__
+static void enter_confinement(void) {
+  char error[256] = "";
+  if (confine_enter(error, sizeof error) != 0) {
+    fprintf(stderr, "%s\n", error);
+    _exit(125);
+  }
+}
+#endif
 
 int main(int argc, char **argv) {
   if (argc != 2) return 125;
@@ -10,7 +21,15 @@ int main(int argc, char **argv) {
   FILE *transport = fdopen(dup(STDOUT_FILENO), "wb");
   if (!transport || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 125;
   char error[400];
+#ifdef __linux__
+  if (confine_prepare(error, sizeof error) != 0) {
+    fprintf(stderr, "%s\n", error);
+    return 125;
+  }
+  struct protocol_lib *lib = protocol_lib_open_hooked(argv[1], enter_confinement, error, sizeof error);
+#else
   struct protocol_lib *lib = protocol_lib_open(argv[1], error, sizeof error);
+#endif
   if (!lib) { fprintf(stderr, "%s\n", error); return 1; }
   struct protocol_session *session = NULL;
   struct protocol drivers[2] = {{0}};

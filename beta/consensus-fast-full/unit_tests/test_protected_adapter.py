@@ -54,6 +54,48 @@ class CallbackTests(unittest.TestCase):
         value = transport.encode(b"\0" * transport.MAX_FRAME)
         self.assertLessEqual(len(json.dumps(value).encode()) + 1, transport.MAX_MESSAGE)
 
+    def test_batch_roundtrip_bounds_and_rejection(self):
+        calls = [(i, words(6, 0, i, 2) + blob(bytes([i]) * 256)) for i in range(21)]
+        req = transport.encode_batch_request(calls, close=[21, 22])
+        self.assertLessEqual(len(json.dumps(req, separators=(",", ":")).encode()) + 1, transport.MAX_MESSAGE)
+        decoded_calls, decoded_close = transport.decode_batch_request(req)
+        self.assertEqual(decoded_calls, calls)
+        self.assertEqual(decoded_close, [21, 22])
+
+        resp = transport.encode_batch_response(calls)
+        self.assertLessEqual(len(json.dumps(resp, separators=(",", ":")).encode()) + 1, transport.MAX_MESSAGE)
+        self.assertEqual(transport.decode_batch_response(resp, list(range(21))), calls)
+
+        for bad in (
+            {"version": 2, "calls": [], "close": []},
+            {"version": 2, "calls": [{"slot": 0, "frame": ""}, {"slot": 0, "frame": ""}], "close": []},
+            {"version": 2, "calls": [{"slot": True, "frame": ""}], "close": []},
+            {"version": 2, "calls": [{"slot": 0, "frame": ""}], "close": [0]},
+            {"version": 2, "calls": [{"slot": 0, "frame": ""}], "close": [], "score": 0},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(transport.ProtocolError):
+                transport.decode_batch_request(bad)
+
+        with self.assertRaises(transport.ProtocolError):
+            transport.decode_batch_response(resp, list(reversed(range(21))))
+
+        # 21 max-sized calls pack within MAX_MESSAGE when each batch respects max_batch_frame_budget.
+        big_req = transport.encode_batch_request([(0, b"\0" * transport.max_batch_frame_budget(1))])
+        self.assertLessEqual(len(json.dumps(big_req, separators=(",", ":")).encode()) + 1, transport.MAX_MESSAGE)
+        with self.assertRaises(transport.ProtocolError):
+            transport.encode_batch_request([(i, b"\0" * (1024 * 1024)) for i in range(7)])
+
+    @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for evaluator adapter tests.")
+    def test_pack_batches_splits_oversized_waves(self):
+        import score
+        big = [(i, b"\0" * (1024 * 1024)) for i in range(7)]
+        batches = score._pack_batches(big)
+        self.assertEqual(len(batches), 2)
+        self.assertEqual([slot for b in batches for slot, _ in b], list(range(7)))
+        for batch in batches:
+            req = transport.encode_batch_request(batch)
+            self.assertLessEqual(len(json.dumps(req, separators=(",", ":")).encode()) + 1, transport.MAX_MESSAGE)
+
     @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for evaluator adapter tests.")
     def test_stage_infrastructure_failure_cannot_satisfy_invalid_fixture(self):
         import score
