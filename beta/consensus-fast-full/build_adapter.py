@@ -23,7 +23,8 @@ def main():
     flags = ["gcc", "-std=c11", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra",
              "-Werror=implicit-function-declaration",
              "-I", str(src), "-I", str(ADAPTER)]
-    subprocess.run(flags + [str(p) for p in common + sources(src / "protocol_layer/driver")]
+    driver = [src / "protocol_layer/driver/driver.c", src / "protocol_layer/driver/toy_builtin.c"]
+    subprocess.run(flags + [str(p) for p in common + driver]
                    + [str(ADAPTER / "protocol_worker.c"), "-o", str(OUT / "protocol-worker"),
                       "-lm", "-ldl"], check=True)
     # Preserve the pinned runner's scenario setup and execution code verbatim.

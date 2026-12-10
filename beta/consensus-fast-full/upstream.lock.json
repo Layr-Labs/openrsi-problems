@@ -1,23 +1,23 @@
 {
   "schema_version": 1,
   "challenge_url": "https://yukon-dev.vercel.app/eigenlabs-consensus-fast-full",
-  "challenge_page_access": "Page unavailable via browser/search; resolved through Yukon benchmark metadata and authenticated Git clone.",
+  "challenge_page_access": "Public upstream GitHub repository (Layr-Labs/consensus-fast-public), pinned to clean v5 release snapshot ad236f207878dc63db5b9478db5f3e769bc6fa8b.",
   "benchmark": "eigenlabs/consensus-fast/full",
   "benchmark_id": "de9bf2a9-b6bd-40c8-a1ec-2ebc845af8f3",
-  "repository": "https://github.com/Layr-Labs/consensus-fast-dev",
-  "revision": "3a4f0598f01e6ff42fad140ff07a35d1da3ca60b",
-  "retrieved_at": "2026-11-18",
+  "repository": "https://github.com/Layr-Labs/consensus-fast-public",
+  "revision": "ad236f207878dc63db5b9478db5f3e769bc6fa8b",
+  "retrieved_at": "2026-12-10",
   "license": {
-    "repository_visibility": "private",
+    "repository_visibility": "public",
     "repository_license": null,
-    "status": "No LICENSE/COPYING/NOTICE file in the pinned tree and GitHub license metadata is null. Redistribution permission must be established before publication.",
-    "async_lean": "5048ccab8a8914f4761a75a2a08fe76076e672da; upstream license not verified (GitHub 404).",
-    "BFT_simulator": "dc2a8e0154c0b6ed590e2b19f733ac02d595653e; upstream license not verified (GitHub 404)."
+    "status": "Public GitHub repository with no LICENSE/COPYING/NOTICE file in the pinned tree and GitHub license metadata is null. Redistribution permission must be established before publication.",
+    "async_lean": "5048ccab8a8914f4761a75a2a08fe76076e672da; upstream license not verified (GitHub repository unreachable/private).",
+    "BFT_simulator": "b19354b88aaeada65bcbf0008aefb88e58be796f; upstream license not verified (GitHub repository unreachable/private)."
   },
   "excluded": [
     "AGENTS.md",
     "CLAUDE.md",
     ".github/"
   ],
-  "tree_sha256": "f4f4745e12420af495fc085c6c1725a5c6af5b81936732dc4eea75c7c39e0ce7"
+  "tree_sha256": "d1abad77143964efdb949be6211f26ae59b4e436eb2fe882908d0fafc20bad89"
 }

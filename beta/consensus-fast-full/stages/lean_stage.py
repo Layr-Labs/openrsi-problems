@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, "/opt/problem")
 from submission_io import MAX_ARTIFACT, decode, regular_bytes
 
+DEPENDENCIES = Path("/opt/consensus-dependencies")
 UPSTREAM = Path("/opt/consensus-upstream")
 TEMPLATE = Path("/opt/consensus-template")
 WORK = Path("/work")
@@ -59,27 +60,26 @@ def inventory(root):
 def proof():
     root = project()
     before = inventory(root)
-    status = run(["lake", "build", "Solution", "ConsensusSim.Adapter"], root, 1800)
+    sys.path[:0] = [str(UPSTREAM / "verifier")]
+    import stage_artifacts
+    modules = stage_artifacts.candidate_modules(root / "submission")
+    status = run(["lake", "build", *modules], root, 1800)
     if status:
         return status
     if inventory(root) != before:
         return 1
     imports = WORK / "imports"
-    modules = [p.relative_to(root / "submission").with_suffix("")
-               for p in (root / "submission").rglob("*.lean")]
-    modules += [p.relative_to(root / "simulator/adapter").with_suffix("")
-                for p in (root / "simulator/adapter").rglob("*.lean")]
     built = root / ".lake/build/lib/lean"
-    for required in ("Solution.olean", "ConsensusSim/Adapter.olean"):
+    for required in ("Solution.olean", "ConsensusCandidate/Protocol.olean"):
         if not (built / required).is_file():
             raise FileNotFoundError(f"missing proof root output {required}")
     for module in modules:
-        # Lake builds the roots and their imports, not unused source files.
-        # Preserve that closure without requiring unrelated helpers to compile.
-        if not (built / Path(str(module) + ".olean")).exists():
-            continue
-        for suffix in (".olean", ".olean.private", ".olean.server", ".ilean", ".ir"):
-            relative = Path(str(module) + suffix)
+        stem = module.replace(".", "/")
+        if not (built / (stem + ".olean")).is_file():
+            return 1
+        # Replay.lean reads only .olean/.olean.server/.olean.private as raw data.
+        for suffix in (".olean", ".olean.private", ".olean.server"):
+            relative = Path(stem + suffix)
             source = built / relative
             if not source.exists():
                 continue
@@ -92,53 +92,70 @@ def proof():
 
 
 def audit():
-    # A separate stage sees immutable framework/auditor artifacts first.
-    # Candidate imports never replace this tree. Imported .olean assurance
-    # remains a documented upstream limitation, not an independent replay claim.
+    # Declaration-only kernel replay and fresh code generation. Candidate .olean
+    # files in /input/imports are read as data only and are NOT on LEAN_PATH.
     paths = json.loads((TEMPLATE / "audit-path.json").read_text())
-    os.environ["LEAN_PATH"] = ":".join([*paths, "/input/imports"])
-    return run(["lean", "--trust=0", "-M", "8192", str(TEMPLATE / "Challenge.lean")],
-               WORK, 600)
+    os.environ["LEAN_PATH"] = ":".join(paths)
+    replay_json = WORK / "replay.json"
+    adapter_c = WORK / "Adapter.c"
+    status = run(
+        ["lean", "--trust=0", "-M", "8192", "--run",
+         str(UPSTREAM / "verifier/Replay.lean"),
+         "/input/modules.txt", "/input/imports",
+         str(TEMPLATE / "trusted-modules.txt"),
+         str(replay_json), str(adapter_c)],
+        WORK, 900)
+    if status:
+        return status
+    sys.path[:0] = [str(UPSTREAM / "scripts"), str(UPSTREAM / "verifier"), str(UPSTREAM / "simulator")]
+    import verify
+    verify.require_audit_reports(WORK / "stage.log")
+    for artifact in (replay_json, adapter_c):
+        if artifact.is_symlink() or not artifact.is_file():
+            raise ValueError(f"missing replay output: {artifact.name}")
+    return 0
 
 
 def extract():
-    root = project()
-    before = inventory(root)
+    # Package only immutable organizer/dependency C plus the kernel-replayed Adapter.c.
+    # Candidate build trees and candidate .lean sources are never visible here.
     output = WORK / "extracted"
     status = run(
         ["python", str(UPSTREAM / "simulator/extraction/extract_c.py"),
-         "--workspace", str(root), "--root", "ConsensusSim.Adapter",
-         "--out", str(output), "--lean-prefix", "/opt/lean", "--timeout", "1200"],
-        root, 1250)
+         "--workspace", str(TEMPLATE), "--root", "ConsensusSim.Adapter",
+         "--out", str(output), "--no-build",
+         "--module-inventory", "/input/extraction-modules.json",
+         "--regenerated-root", "/input/Adapter.c",
+         "--lean-prefix", "/opt/lean", "--timeout", "1200"],
+        WORK, 1250)
     if status:
         return status
-    if inventory(root) != before:
-        return 1
-    # This metadata is explanatory. The scorer independently derives and
-    # supplies the source binding; no stage receipt grants verification.
-    sys.path[:0] = [str(UPSTREAM / "scripts"), str(UPSTREAM / "simulator")]
-    from common import contract_digest, digest_paths
+    sys.path[:0] = [str(UPSTREAM / "scripts"), str(UPSTREAM / "verifier"), str(UPSTREAM / "simulator")]
     import protocol_package
-    provenance = {"schema_version": 1, "protocol": "ConsensusCandidate.protocol",
-                  "submission_sha256": digest_paths(root / "submission"),
-                  "contract_sha256": contract_digest(UPSTREAM)}
-    (output / "PROVENANCE.json").write_bytes(protocol_package.canonical_json(provenance))
+    provenance_raw = regular_bytes(Path("/input/provenance.json"), protocol_package.MAX_METADATA_BYTES)
+    (output / "PROVENANCE.json").write_bytes(provenance_raw)
     (output / "extract.log").unlink(missing_ok=True)
-    protocol_package.validate(output, provenance)
+    protocol_package.validate(output, protocol_package.strict_json(provenance_raw.decode("utf-8")),
+                              trusted=DEPENDENCIES)
     return 0
 
 
 def compile_native():
     cache = WORK / "cache"
-    status = run([str(UPSTREAM / "simulator/src/build/sim"), "build",
-                  "--protocol_c", "/input/package", "--lean_prefix", "/opt/lean",
-                  "--cache", str(cache), "--jobs", "4"], WORK, 1200)
+    profile = json.loads((UPSTREAM / "profiles/dev/profile.json").read_text())
+    memoize = profile.get("memoize") or []
+    command = [str(UPSTREAM / "simulator/src/build/sim"), "build",
+               "--protocol_c", "/input/package", "--lean_prefix", "/opt/lean",
+               "--cache", str(cache), "--jobs", "4"]
+    if memoize:
+        command += ["--memoize", ",".join(memoize)]
+    status = run(command, WORK, 1200)
     if status:
         return status
-    libraries = list((cache / "lib").glob("*/libprotocol.so"))
-    if len(libraries) != 1 or libraries[0].is_symlink():
-        raise ValueError("compiler did not produce one regular protocol library")
-    shutil.copyfile(libraries[0], WORK / "libprotocol.so")
+    sys.path[:0] = [str(UPSTREAM / "scripts"), str(UPSTREAM / "verifier"), str(UPSTREAM / "simulator")]
+    import evaluate
+    library = evaluate.built_library(WORK)
+    shutil.copyfile(library, WORK / "libprotocol.so")
     return 0
 
 

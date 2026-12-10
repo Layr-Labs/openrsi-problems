@@ -6,9 +6,11 @@ import shutil
 import subprocess
 import sys
 
-SOURCES = Path("/opt/consensus-dependencies/sources")
+DEPENDENCIES = Path("/opt/consensus-dependencies")
+SOURCES = DEPENDENCIES / "sources"
 UPSTREAM = Path("/opt/consensus-upstream")
 TEMPLATE = Path("/opt/consensus-template")
+LEAN = Path("/opt/lean")
 
 
 def local_manifest(path, identities):
@@ -51,6 +53,49 @@ def local_config(folder, identities):
         raise ValueError(f"missing Lake configuration: {folder}")
 
 
+def organizer_modules(folder):
+    modules = ["Consensus"] + sorted(
+        ".".join(path.relative_to(folder).with_suffix("").parts)
+        for path in (folder / "Consensus").rglob("*.lean"))
+    return modules + ["ConsensusSim.Parameters", "ConsensusSim.Runtime"]
+
+
+def trusted_module_owners(lean_prefix, trusted_build, upstream, dependencies_root):
+    """Index immutable toolchain, organizer, and reviewed dependency modules."""
+    sys.path[:0] = [str(upstream / "verifier"), str(upstream / "simulator")]
+    import dependencies
+    import protocol_package
+    import stage_artifacts
+
+    owners = {}
+
+    def add(library, owner, *, package=False):
+        if library.is_symlink() or not library.is_dir():
+            raise ValueError(f"missing or linked trusted module directory: {library}")
+        for path in sorted(library.rglob("*.olean")):
+            relative = path.relative_to(library)
+            if package and dependencies.built_on_this_host(owner, "lib/lean/" + relative.as_posix()):
+                continue
+            if any(p.is_symlink() for p in (path, *path.parents) if p == library or library in p.parents):
+                raise ValueError(f"symlink in trusted module inventory: {path}")
+            if not path.is_file():
+                raise ValueError(f"nonregular trusted module artifact: {path}")
+            module = ".".join(relative.with_suffix("").parts)
+            if not protocol_package.MODULE.fullmatch(module):
+                raise ValueError(f"invalid trusted module name: {module}")
+            if module in owners:
+                raise ValueError(f"duplicate trusted module ownership: {module}")
+            owners[module] = owner
+
+    add(lean_prefix / "lib/lean", stage_artifacts.CORE_OWNER)
+    add(trusted_build / "lib/lean", protocol_package.ROOT_PACKAGE)
+    reviewed = dependencies.read_reviewed(upstream)["packages"]
+    for package, directory in protocol_package.dependency_directories(dependencies_root).items():
+        if reviewed[package]["entries"] != 0:
+            add(directory / ".lake/build/lib/lean", package, package=True)
+    return dict(sorted(owners.items()))
+
+
 def setup():
     lock = json.loads((UPSTREAM / "lake-manifest.json").read_text())
     names = {package["name"] for package in lock["packages"]}
@@ -66,6 +111,8 @@ def setup():
         shutil.copyfile(UPSTREAM / name, TEMPLATE / name)
     shutil.copytree(UPSTREAM / "Consensus", TEMPLATE / "Consensus")
     shutil.copytree(UPSTREAM / "simulator/adapter", TEMPLATE / "simulator/adapter")
+    # Adapter.lean imports candidate code; Replay.lean regenerates it from kernel declarations.
+    (TEMPLATE / "simulator/adapter/ConsensusSim/Adapter.lean").unlink()
     original = (TEMPLATE / "lakefile.lean").read_text()
     expected = ('require mathlib from git\n'
                 '  "https://github.com/leanprover-community/mathlib4" @ '
@@ -84,11 +131,34 @@ def finish():
     if not (cached / "Mathlib.olean").is_file():
         raise ValueError("Pinned Mathlib cache is missing its root module")
     subprocess.run(["lake", "--no-build", "build", "Mathlib", "+Mathlib:c"], cwd=TEMPLATE, check=True)
-    subprocess.run(["lake", "build", "Consensus", "ConsensusTests", "Consensus.Verifier.Audit"],
+    modules = organizer_modules(TEMPLATE)
+    subprocess.run(["lake", "build", *("+" + module + ":c" for module in modules)],
                    cwd=TEMPLATE, check=True)
-    shutil.copyfile(UPSTREAM / "verifier/Challenge.lean.in", TEMPLATE / "Challenge.lean")
+    sys.path[:0] = [str(UPSTREAM / "verifier"), str(UPSTREAM / "simulator")]
+    import protocol_package
+
+    pins = protocol_package.organizer_pins(UPSTREAM)
+    for module in modules:
+        emitted = TEMPLATE / ".lake/build/ir" / (module.replace(".", "/") + ".c")
+        if emitted.is_symlink() or not emitted.is_file():
+            raise ValueError(f"missing organizer C for {module}")
+        if protocol_package.sha256_file(emitted) != pins.get(module):
+            raise ValueError(f"organizer C mismatch against pinned ORGANIZER_C.json: {module}")
+
+    # Expose a symlink-free trusted origin tree for upstream protocol_package.check_origins.
+    upstream_manifest = json.loads((UPSTREAM / "lake-manifest.json").read_text())
+    upstream_manifest["packagesDir"] = "sources"
+    (DEPENDENCIES / "lake-manifest.json").write_text(json.dumps(upstream_manifest, indent=2) + "\n")
+    (DEPENDENCIES / "simulator").mkdir(exist_ok=True)
+    shutil.copyfile(UPSTREAM / "simulator/ORGANIZER_C.json",
+                    DEPENDENCIES / "simulator/ORGANIZER_C.json")
+
+    owners = trusted_module_owners(LEAN, TEMPLATE / ".lake/build", UPSTREAM, DEPENDENCIES)
+    (TEMPLATE / "trusted-owners.json").write_text(json.dumps(owners, indent=2, sort_keys=True) + "\n")
+    (TEMPLATE / "trusted-modules.txt").write_text("".join(module + "\n" for module in owners))
+
     # Record the actual Lake search path while it still refers only to trusted
-    # build products. Audit puts this before narrowly selected candidate imports.
+    # build products. Replay/audit uses this path without any candidate modules.
     env = subprocess.check_output(
         ["lake", "env", "python", "-c", "import os;print(os.environ.get('LEAN_PATH',''))"],
         cwd=TEMPLATE, text=True).strip()

@@ -2,6 +2,7 @@
  * remains in the unchanged simulator engine. Candidate code is never loaded. */
 #include "wire.h"
 #include "protocol_layer/driver/driver.h"
+#include "protocol_layer/driver/isolated.h"
 
 struct protocol_lib { int unused; };
 struct protocol_session { int n; unsigned drivers; };
@@ -21,11 +22,22 @@ struct protocol_lib *protocol_lib_open(const char *path, char *error, size_t siz
   (void)path; (void)error; (void)size;
   return calloc(1, sizeof(struct protocol_lib));
 }
+struct protocol_lib *protocol_lib_open_hooked(const char *path, void (*before_protocol)(void),
+    char *error, size_t size) {
+  (void)before_protocol;
+  return protocol_lib_open(path, error, size);
+}
 void protocol_lib_close(struct protocol_lib *lib) { free(lib); }
 const char *protocol_lib_describe(const struct protocol_lib *lib) {
   (void)lib; return "OpenRSI protected callback worker";
 }
 int64_t protocol_lib_live_states(const struct protocol_lib *lib) { (void)lib; return 0; }
+struct protocol driver_isolated_create(const struct isolated_opts *opts) {
+  (void)opts;
+  wire_die("trusted simulator must not spawn local protocol hosts");
+  return (struct protocol){0};
+}
+int64_t driver_isolated_take_leaks(void) { return 0; }
 void driver_watchdog_install(int64_t ns) { (void)ns; }
 struct protocol_session *protocol_session_new_sampled(struct protocol_lib *lib,
     int n, int q, int weak, uint64_t range, int samples, uint64_t seed) {

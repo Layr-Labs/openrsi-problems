@@ -7,7 +7,7 @@
       "candidate": "tests/valid",
       "expected": {
         "status": "evaluated",
-        "score": 61459150
+        "score": 942923028
       }
     },
     {
@@ -43,7 +43,7 @@
     "path": "reference",
     "expected": {
       "status": "evaluated",
-      "score": 61459150
+      "score": 942923028
     }
   }
 }

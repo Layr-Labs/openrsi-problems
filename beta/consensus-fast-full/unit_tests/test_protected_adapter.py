@@ -88,6 +88,17 @@ class CallbackTests(unittest.TestCase):
         self.assertEqual(env["protected_stages"]["protocol"]["protocol"]["max_message_bytes"],
                          transport.MAX_MESSAGE)
 
+    @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for organizer module checks.")
+    def test_organizer_modules_match_pinned_organizer_c_manifest(self):
+        upstream = ROOT / "content/problem/resources/upstream"
+        modules = prepare_libraries.organizer_modules(upstream)
+        self.assertNotIn("ConsensusSim.Adapter", modules)
+        self.assertIn("ConsensusSim.Parameters", modules)
+        self.assertIn("ConsensusSim.Runtime", modules)
+        self.assertIn("Consensus.Verifier.TailFold", modules)
+        pinned = json.loads((upstream / "simulator/ORGANIZER_C.json").read_text())["modules"]
+        self.assertEqual(set(modules), set(pinned))
+
 
 @unittest.skipUnless(shutil.which("cc"), "a host C compiler is needed for parser tests")
 @unittest.skipUnless(PREPARED, "Prepare the pinned upstream for trusted C parser tests.")

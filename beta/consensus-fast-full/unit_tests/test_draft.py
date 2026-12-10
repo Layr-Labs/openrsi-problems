@@ -40,11 +40,14 @@ class DraftTests(unittest.TestCase):
         for item in inventory["files"]:
             self.assertEqual(hashlib.sha256((UPSTREAM / item["path"]).read_bytes()).hexdigest(),
                              item["sha256"], item["path"])
-        baseline = json.loads((UPSTREAM / "DEV_BASELINE.json").read_text())
+        baseline = json.loads((UPSTREAM / "BASELINE.json").read_text())
+        self.assertEqual(baseline["profile_id"], "consensus-fast-dev-v5")
         self.assertEqual(common.contract_digest(UPSTREAM), baseline["contract_sha256"])
         self.assertEqual(common.digest_paths(UPSTREAM / "profiles/dev"), baseline["profile_sha256"])
         for relative in ("tests/valid", "content/workspace/submission"):
-            self.assertEqual(common.digest_paths(ROOT / relative), baseline["submission_sha256"])
+            self.assertEqual(common.digest_paths(ROOT / relative), baseline["source"]["sha256"])
+        self.assertEqual(common.digest_paths(UPSTREAM / "submission"),
+                         common.digest_paths(UPSTREAM / "baseline/submission"))
 
     def test_valid_source_roundtrip_deterministic(self):
         source = ROOT / "tests/valid"
@@ -142,9 +145,12 @@ class DraftTests(unittest.TestCase):
         for package in lock["packages"]:
             self.assertEqual(env["dependencies"]["identities"][package["name"]],
                              package["rev"])
+        baseline = json.loads((UPSTREAM / "BASELINE.json").read_text())
+        self.assertEqual(env["dependencies"]["identities"]["profile"],
+                         f"{baseline['profile_id']}; sha256:{baseline['profile_sha256']}")
         checks = json.loads((ROOT / "checks.json").read_text())
-        self.assertEqual(checks["reference"]["expected"]["score"],
-                         json.loads((UPSTREAM / "DEV_BASELINE.json").read_text())["score"])
+        self.assertEqual(checks["reference"]["expected"]["score"], baseline["score"])
+        self.assertEqual(checks["tests"][0]["expected"]["score"], baseline["score"])
         self.assertIn("invalid-certificate", [case["name"] for case in checks["tests"]])
 
     def test_missing_artifact_is_invalid(self):
@@ -165,19 +171,22 @@ class DraftTests(unittest.TestCase):
                                 stages["compile"]["transfer_max_bytes"])
 
 
-def synthetic_record(scenario, profile, index, commit):
+def synthetic_record(scenario, profile, index, commit, seed=None):
     """Synthetic trusted-output fixture; not a measured consensus execution."""
     f, n = scenario["f"], 3 * scenario["f"] + 1
-    faulty = list(range(f))
+    faulty = list(scenario["decoys"][index])
+    scenario_seed = evaluate.scenario_seed(profile, scenario, None) if seed is None else seed
     return {
-        "run": index, "seeds": evaluate.execution_seeds(profile["master_seed"], index),
+        "run": index,
+        "seeds": evaluate.execution_seeds(scenario_seed, index, one_way=True),
         "n": n, "f": f, "q": 2 * f + 1, "w": f + 1,
         "completed": True, "reason": "done", "agreement": True,
         "validity": True, "external_validity": True,
         "adversary": {"faulty": faulty}, "ledger_violations": [],
-        "nodes": [{"id": i, "faulty": i in faulty, "crashed": i in faulty,
+        "nodes": [{"id": i, "faulty": i in faulty, "crashed": False,
                    "commit_vote": True, "proposed": 0, "commit": commit,
-                   "retained_bytes": 0} for i in range(n)],
+                   "retained_bytes": 0,
+                   "func_requests": {"hash": 1, "asks_eval": 0}} for i in range(n)],
     }
 
 
@@ -185,44 +194,105 @@ class AggregationTests(unittest.TestCase):
     def setUp(self):
         self.profile = evaluate.profile(UPSTREAM / "profiles/dev/profile.json")
         self.scenario = self.profile["scenarios"][0]
-        self.records = [synthetic_record(self.scenario, self.profile, i, 100 + (i != 0))
-                        for i in range(3)]
+        self.seed = evaluate.scenario_seed(self.profile, self.scenario, None)
+        self.records = [synthetic_record(self.scenario, self.profile, i, 60_000_000 + i, self.seed)
+                        for i in range(len(self.scenario["decoys"]))]
 
-    def test_exact_mean_rounding_once_across_33_synthetic_records(self):
-        self.assertEqual(len(self.profile["scenarios"]), 11)
+    def test_v5_profile_has_84_runs_and_exact_40_20_20_20_worst_decoy_rounding_once(self):
+        self.assertEqual(self.profile["id"], "consensus-fast-dev-v5")
+        self.assertEqual(self.profile["schema_version"], 2)
+        self.assertEqual(len(self.profile["scenarios"]), 4)
+        self.assertEqual(sum(len(s["seeds"]) for s in self.profile["scenarios"]), 84)
+        self.assertEqual([(b["id"], b["weight"]) for b in self.profile["behaviours"]],
+                         [("honest-behaving", 40), ("crash", 20), ("withhold", 20), ("split-brain", 20)])
+
+        # Distinct worst decoys per scenario so fractional 40/20/20/20 mean rounds up once.
+        # Worst commits: 100_000_001, 200_000_000, 300_000_000, 400_000_000 (+10_000 init)
+        # => worst latencies: 100_010_001, 200_010_000, 300_010_000, 400_010_000
+        # Weighted mean = (40*100_010_001 + 20*200_010_000 + 20*300_010_000 + 20*400_010_000)/100
+        #               = 220_010_000.4 => ceil = 220_010_001
+        worst_commits = [100_000_001, 200_000_000, 300_000_000, 400_000_000]
         outcomes = []
         for _ in range(2):
-            means = []
-            for s, scenario in enumerate(self.profile["scenarios"]):
-                records = [synthetic_record(scenario, self.profile, i, 100 + s + (i != 0))
-                           for i in range(3)]
-                mean, _ = evaluate.aggregate(records, scenario, self.profile)
-                means.append(mean)
-            overall = sum(means, Fraction()) / len(means)
-            outcomes.append(-(-overall.numerator // overall.denominator))
-        self.assertEqual(outcomes, [10106, 10106])
-        mean, _ = evaluate.aggregate(self.records, self.scenario, self.profile)
-        self.assertEqual(mean, Fraction(30302, 3))
+            means, details = [], []
+            for scenario, worst_commit in zip(self.profile["scenarios"], worst_commits):
+                seed = evaluate.scenario_seed(self.profile, scenario, None)
+                records = [synthetic_record(scenario, self.profile, i,
+                                            worst_commit - (len(scenario["decoys"]) - 1 - i), seed)
+                           for i in range(len(scenario["decoys"]))]
+                worst, detail = evaluate.aggregate(records, scenario, self.profile, seed)
+                self.assertEqual(worst, Fraction(worst_commit + 10_000))
+                self.assertEqual(detail["worst_ns"], worst_commit + 10_000)
+                means.append(worst)
+                details.append(detail)
+            total_score, metrics = score.aggregate_profile(self.profile, means, details, evaluate)
+            outcomes.append(total_score)
+            self.assertEqual(metrics["profile"], "consensus-fast-dev-v5")
+            self.assertEqual(metrics["simulations"], 84)
+            self.assertEqual(metrics["seeds"], "public")
+            self.assertNotIn("seed_commitment", metrics)
+            self.assertEqual(metrics["latency_floor_ns"], 50_010_000)
+            self.assertEqual(metrics["functionality_requests"], 84 * 5)
+        self.assertEqual(outcomes, [220_010_001, 220_010_001])
 
-    def test_missing_duplicate_unfinished_and_bad_seed_rejected(self):
-        cases = [self.records[:2], self.records + [deepcopy(self.records[0])]]
+    def test_keyed_seed_derivation_commitment_and_scrub(self):
+        key = b"a" * 32
+        keyed_seed = evaluate.scenario_seed(self.profile, self.scenario, key)
+        self.assertNotEqual(keyed_seed, self.seed)
+        records = [synthetic_record(self.scenario, self.profile, i, 60_000_000 + i, keyed_seed)
+                   for i in range(len(self.scenario["decoys"]))]
+        worst, detail = evaluate.aggregate(records, self.scenario, self.profile, keyed_seed)
+        means = [worst] * 4
+        details = [detail] * 4
+        total_score, metrics = score.aggregate_profile(self.profile, means, details, evaluate, key=key)
+        self.assertEqual(total_score, 60_010_020)
+        self.assertEqual(metrics["seeds"], "secret")
+        self.assertEqual(metrics["seed_commitment"], evaluate.seed_commitment(key))
+
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = Path(directory) / "scenario.cfg"
+            cfg.write_text(evaluate.configuration(self.profile, self.scenario, keyed_seed))
+            jsonl = Path(directory) / "run.jsonl"
+            jsonl.write_text(json.dumps(records[0]) + "\n")
+            evaluate.scrub([cfg, jsonl])
+            self.assertNotIn(str(keyed_seed), cfg.read_text())
+            self.assertNotIn("seeds", json.loads(jsonl.read_text()))
+
+    def test_missing_duplicate_unfinished_bad_seed_and_wrong_decoy_rejected(self):
+        cases = [self.records[:20], self.records + [deepcopy(self.records[0])]]
         for field, value in (("completed", False), ("agreement", False),
-                             ("validity", False), ("external_validity", False),
-                             ("seeds", [0] * 7), ("ledger_violations", ["overflow"])):
+                             ("external_validity", False), ("validity", "not-a-bool"),
+                             ("seeds", [0] * 7), ("ledger_violations", ["overflow"]),
+                             ("adversary", {"faulty": [5, 6]})):
             records = deepcopy(self.records)
             records[0][field] = value
             cases.append(records)
         for records in cases:
-            with self.subTest(records=records), self.assertRaises(ValueError):
-                evaluate.aggregate(records, self.scenario, self.profile)
+            with self.subTest(records=records[0] if records else None), self.assertRaises(ValueError):
+                evaluate.aggregate(records, self.scenario, self.profile, self.seed)
 
-    def test_honest_completion_and_ledger_limits_enforced(self):
-        for field, value in (("commit", None), ("commit_vote", False),
-                             ("retained_bytes", 268435457), ("commit", -1)):
+        # In v5, validity=False is recorded and allowed as long as external_validity=True.
+        records = deepcopy(self.records)
+        records[0]["validity"] = False
+        worst, _ = evaluate.aggregate(records, self.scenario, self.profile, self.seed)
+        self.assertEqual(worst, Fraction(60_010_020))
+
+    def test_honest_completion_floor_and_ledger_limits_enforced(self):
+        # Node 2 is honest in decoy 0 ([0, 1] are faulty).
+        for field, value in (("commit", None), ("commit_vote", False), ("crashed", True),
+                             ("retained_bytes", 268435457), ("commit", -1),
+                             ("func_requests", {})):
             records = deepcopy(self.records)
-            records[0]["nodes"][1][field] = value
+            records[0]["nodes"][2][field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
-                evaluate.aggregate(records, self.scenario, self.profile)
+                evaluate.aggregate(records, self.scenario, self.profile, self.seed)
+
+        # Latency below one-hop floor (50_010_000 ns) must be rejected.
+        below_floor = deepcopy(self.records)
+        for node in below_floor[0]["nodes"]:
+            node["commit"] = 49_999_999
+        with self.assertRaisesRegex(ValueError, "floor"):
+            evaluate.aggregate(below_floor, self.scenario, self.profile, self.seed)
 
 
 if __name__ == "__main__":

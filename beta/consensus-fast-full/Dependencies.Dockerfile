@@ -17,7 +17,7 @@ RUN ["python", "/opt/dependency-recipe/prepare_libraries.py", "finish"]
 RUN ["du", "-sk", "/opt/lean", "/opt/consensus-dependencies", "/opt/consensus-template", "/opt/consensus-upstream"]
 
 # Keep prepared layers for local development; publication sizing remains unqualified.
-RUN ["python", "-c", "from pathlib import Path; assert not Path('/opt/openrsi-downloads').exists(); assert Path('/opt/consensus-template/audit-path.json').is_file()"]
+RUN ["python", "-c", "from pathlib import Path; assert not Path('/opt/openrsi-downloads').exists(); assert Path('/opt/consensus-template/audit-path.json').is_file(); assert Path('/opt/consensus-template/trusted-modules.txt').is_file(); assert Path('/opt/consensus-template/trusted-owners.json').is_file(); assert Path('/opt/consensus-dependencies/simulator/ORGANIZER_C.json').is_file()"]
 
 # Runtime limits and verification notes must not invalidate library compilation.
 COPY environment.json /opt/consensus-dependencies/environment.json
