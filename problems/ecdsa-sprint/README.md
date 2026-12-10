@@ -65,7 +65,10 @@ harness-supplied track label is needed. The original feed remains at
 
 `track.json` is an operator deployment policy that reuses a published problem.
 It is not a standalone `definition.json` package or a second source for the
-ECDSA evaluator.
+ECDSA evaluator. A track may optionally declare a `runtime` block (`workspace`,
+`evaluation`, `vm_tier`) as documented in the
+[preparation and delivery contract](../../docs/check-contract.md#hosted-runtime-and-research-track-resources),
+and can be validated with `python3 script/problem.py validate problems/ecdsa-sprint`.
 
 ## Deployment
 

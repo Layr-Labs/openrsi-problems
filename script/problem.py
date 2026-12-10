@@ -421,6 +421,9 @@ def main():
         command = sub.add_parser(name, **({"help": "Compatibility alias for check --runtime docker --local-only."}
                                          if name == "test" else {}))
         command.add_argument("folder", type=Path)
+        if name == "validate":
+            command.add_argument("--problem-dir", type=Path,
+                                 help="Optional bound problem directory for research-track runtime inheritance validation.")
         if name in {"test", "review"}:
             command.add_argument("--report", type=Path, required=True)
         if name == "test":
@@ -535,8 +538,18 @@ def main():
                               "failure_kind": report.get("failure_kind"), "error": report.get("error")}))
             return 0 if report["passed"] else 1
         elif args.command == "validate":
-            definition, _, files = validate(folder)
-            print(json.dumps({"valid": True, "problem_id": definition["id"], "source_sha256": digest(files)}))
+            import check_contract
+            if (folder / "track.json").is_file():
+                files = source_files(folder)
+                track = check_contract.research_track(folder, sys.modules[__name__], problem_dir=args.problem_dir)
+                print(json.dumps({"valid": True, "track_id": track["id"],
+                                  "problem_id": track["problem"]["id"], "source_sha256": digest(files)}))
+            else:
+                if args.problem_dir is not None:
+                    raise CheckError("--problem-dir applies only to research tracks (track.json).")
+                definition, _, files = validate(folder)
+                check_contract.environment(folder, sys.modules[__name__])
+                print(json.dumps({"valid": True, "problem_id": definition["id"], "source_sha256": digest(files)}))
         elif args.command == "review":
             print(review(folder, args.report))
         else:
