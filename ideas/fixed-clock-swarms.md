@@ -118,7 +118,7 @@ Before running the full pilot:
 
 ## Scope and follow-up
 
-- **Single problem ≠ general proof of harness quality.** Although `ecdsa.fail` prevents *circuit* overfitting via op-stream-derived random shots, a *harness* can still overfit to `ecdsa.fail` (which is a single-module problem, `src/point_add/`). Phase 2 should repeat the winning swarm architecture on a **structurally decomposable problem** (e.g., [Consensus Fast](../beta/consensus-fast-full/README.md) or a multi-module/unseen problem delivered via `problem-service`) where workers can own independent components in parallel.
+- **Single problem ≠ general proof of harness quality.** Although `ecdsa.fail` prevents *circuit* overfitting via op-stream-derived random shots, a *harness* can still overfit to `ecdsa.fail` (which is a single-module problem, `src/point_add/`). Phase 2 should repeat the winning swarm architecture on a **structurally decomposable problem** (see the sealed-KB Phase 2 beta design in [`beta/consensus-fast-swarm`](../beta/consensus-fast-swarm/README.md), built on [Consensus Fast](../beta/consensus-fast-full/README.md) / [`consensus-fast-public`](https://github.com/Layr-Labs/consensus-fast-public), or a multi-module/unseen problem delivered via `problem-service`) where workers can own independent components in parallel.
 - **Track decision after the pilot:** Keep [ECDSA Sprint](../problems/ecdsa-sprint/README.md) (`1200 s / $20`) unchanged. If the pilot confirms that `$100` in `1200 s` reliably beats `$20`, publish a second high-budget track on `ecdsa.fail/v1` (BYOK / gated funding) rather than raising Sprint's cap.
 - **No scoring change is proposed.** Time and spend remain execution caps and analysis axes alongside the unchanged verified ECDSA score.
 
