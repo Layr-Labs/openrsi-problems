@@ -1241,7 +1241,8 @@ class PublicationTests(unittest.TestCase):
         path = self.source / "environment.json"
         base = json.loads(path.read_text())
 
-        # Heavy protected-stage problem (10 GiB stage + 2 GiB scorer = 12 GiB/slot) x 3 slots + 24 GiB workspace = 60 GiB.
+        # Heavy protected-stage problem (10 GiB stage + 2 GiB scorer = 12 GiB/slot, 6 CPUs/slot)
+        # x 3 slots + 8 CPU / 24 GiB workspace + 2 GiB overhead = 62 GiB / 26 CPUs <= memory-large (32 CPUs / 256 GiB).
         heavy = {
             **base,
             "requirements": {
@@ -1259,7 +1260,7 @@ class PublicationTests(unittest.TestCase):
                 }
             },
             "runtime": {
-                "workspace": {"cpus": 16, "memory_mib": 24576, "storage_mib": 32768},
+                "workspace": {"cpus": 8, "memory_mib": 24576, "storage_mib": 32768},
                 "evaluation": {"max_parallel_evaluations": 3, "max_parallel_model_requests": 16},
                 "vm_tier": "memory-large",
             },
@@ -1278,7 +1279,7 @@ class PublicationTests(unittest.TestCase):
         }
         self.assertEqual(contract.compatibility(parsed, local_docker), [])
 
-        # Fitting 60 GiB combined (24 GiB workspace + 3 x 12 GiB slots) into "large" (32 GiB) must fail closed.
+        # Fitting 62 GiB combined (24 GiB workspace + 3 x 12 GiB slots + 2 GiB overhead) into "large" (32 GiB) must fail closed.
         overflow = copy.deepcopy(heavy)
         overflow["runtime"]["vm_tier"] = "large"
         overflow["runtime"]["workspace"]["cpus"] = 8
@@ -1286,22 +1287,116 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "vm_tier"):
             contract.environment(self.source, author)
 
-        # Track-level runtime overrides inherit problem runtime defaults and re-verify combined slot memory.
+        # Track-level runtime overrides inherit problem runtime defaults and re-verify combined slot memory,
+        # including via CLI `problem.py validate` without manually passing problem_env.
         author.write_json(path, heavy)
+        problem_def = author.json_read(self.source / "definition.json")
         problem_env = contract.environment(self.source, author)
         track_dir = self.root / "heavy-track"
         shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
-        base_track = author.json_read(track_dir / "track.json")
-        inherited = contract.research_track(track_dir, author, problem_env=problem_env)
+        base_track = {
+            **author.json_read(track_dir / "track.json"),
+            "id": "heavy-track",
+            "problem": {
+                "id": problem_def["id"],
+                "release": problem_def["release"],
+                "contract_sha256": "a" * 64,
+            },
+        }
+        author.write_json(track_dir / "track.json", base_track)
+        inherited = contract.research_track(track_dir, author)
         self.assertEqual(inherited["runtime"], problem_env["runtime"])
+
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(track_dir)])
+        self.assertEqual(status, 0, output)
+        self.assertTrue(json.loads(output)["valid"])
 
         author.write_json(track_dir / "track.json", {
             **base_track,
             "runtime": {"evaluation": {"max_parallel_evaluations": 4}, "vm_tier": "compute-large"},
         })
-        # 24576 + 4 * 12288 = 73728 MiB > 65536 MiB ("compute-large") -> rejected.
-        with self.assertRaisesRegex(ValueError, "compute-large"):
-            contract.research_track(track_dir, author, problem_env=problem_env)
+        # Inherited 8 CPU / 24 GiB workspace + 4 * (6 CPU / 12 GiB) slots + 2 GiB overhead:
+        # 32 CPUs <= 32, but 75776 MiB > 65536 MiB ("compute-large") -> rejected by CLI too!
+        with self.assertRaisesRegex(ValueError, "compute-large.*75776 MiB"):
+            contract.research_track(track_dir, author)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(track_dir)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("compute-large", output)
+        self.assertIn("75776 MiB", output)
+
+        # CPU-only overflow (16 workspace CPUs + 4 * 6 slot CPUs = 40 > 32 vCPUs, even when memory fits) fails closed.
+        author.write_json(track_dir / "track.json", {
+            **base_track,
+            "runtime": {
+                "workspace": {"cpus": 16, "memory_mib": 4096},
+                "evaluation": {"max_parallel_evaluations": 4},
+                "vm_tier": "compute-large",
+            },
+        })
+        with self.assertRaisesRegex(ValueError, "compute-large.*40 cpus required"):
+            contract.research_track(track_dir, author)
+
+        # Restore memory-overflow track for --problem-dir and ambiguity checks.
+        author.write_json(track_dir / "track.json", {
+            **base_track,
+            "runtime": {"evaluation": {"max_parallel_evaluations": 4}, "vm_tier": "compute-large"},
+        })
+
+        # Explicit --problem-dir also resolves a bound problem outside sibling directories.
+        isolated = self.root / "nested" / "isolated-track"
+        shutil.copytree(track_dir, isolated)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(isolated),
+             "--problem-dir", str(self.source)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("compute-large", output)
+        self.assertIn("75776 MiB", output)
+
+        # --problem-dir rejects mismatched problem id/release and standalone problem folders.
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(isolated),
+             "--problem-dir", str(ROOT / "beta/echo.42")])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("echo.42", output)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(self.source),
+             "--problem-dir", str(self.source)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("--problem-dir", output)
+
+        # Duplicate local sibling matches fail closed until disambiguated with --problem-dir.
+        dup = self.root / "duplicate-source"
+        shutil.copytree(self.source, dup)
+        with self.assertRaisesRegex(ValueError, "Multiple problem directories match"):
+            contract.research_track(track_dir, author)
+        with self.assertRaisesRegex(ValueError, "compute-large.*75776 MiB"):
+            contract.research_track(track_dir, author, problem_dir=self.source)
+        shutil.rmtree(dup)
+
+        # Tracks binding a repository beta problem (consensus-fast-full) auto-resolve its 12 GiB protected-stage slots.
+        cf_track = self.root / "cf-track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", cf_track)
+        author.write_json(cf_track / "track.json", {
+            **base_track,
+            "id": "consensus-fast-overflow",
+            "problem": {
+                "id": "consensus-fast-full",
+                "release": "draft-v1",
+                "contract_sha256": "b" * 64,
+            },
+            "runtime": {
+                "workspace": {"cpus": 8, "memory_mib": 24576},
+                "evaluation": {"max_parallel_evaluations": 4},
+                "vm_tier": "compute-large",
+            },
+        })
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(cf_track)])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("compute-large", output)
+        self.assertIn("75776 MiB", output)
 
 
 if __name__ == "__main__":

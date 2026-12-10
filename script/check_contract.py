@@ -15,6 +15,7 @@ CAPABILITIES = [*BASE_CAPABILITIES, "isolated-candidate-subprocess-v1"]
 MIB = 1024**2
 DEFAULT_RUNTIME_WORKSPACE = {"cpus": 4, "memory_mib": 4096, "storage_mib": 10240}
 DEFAULT_RUNTIME_EVALUATION = {"max_parallel_evaluations": 1, "max_parallel_model_requests": 4}
+SYSTEM_OVERHEAD_MIB = 2048
 VM_TIER_ENVELOPES = {
     "standard": {"max_cpus": 4, "max_memory_mib": 8192},
     "large": {"max_cpus": 8, "max_memory_mib": 32768},
@@ -119,25 +120,43 @@ def evaluation_slot_memory_mib(limits, protected_stages):
     return max(limits["candidate"]["memory_mib"], limits["scorer"]["memory_mib"])
 
 
-def check_runtime_envelope(runtime_cfg, *, slot_memory_mib=0):
+def evaluation_slot_cpus(limits, protected_stages):
+    if protected_stages:
+        return limits["scorer"]["cpus"] + max(stage["limits"]["cpus"] for stage in protected_stages.values())
+    return max(limits["candidate"]["cpus"], limits["scorer"]["cpus"])
+
+
+def check_runtime_envelope(runtime_cfg, *, slot_memory_mib=0, slot_cpus=0):
     tier = runtime_cfg["vm_tier"]
     envelope = VM_TIER_ENVELOPES[tier]
     workspace = runtime_cfg["workspace"]
+    slots = runtime_cfg["evaluation"]["max_parallel_evaluations"]
     if workspace["cpus"] > envelope["max_cpus"] or workspace["memory_mib"] > envelope["max_memory_mib"]:
         raise ValueError(
             f"runtime.vm_tier {tier!r} supports at most {envelope['max_cpus']} workspace cpus and "
             f"{envelope['max_memory_mib']} MiB workspace memory.")
-    if slot_memory_mib > 0:
-        slots = runtime_cfg["evaluation"]["max_parallel_evaluations"]
-        combined_mib = workspace["memory_mib"] + slots * slot_memory_mib
-        if combined_mib > envelope["max_memory_mib"]:
+    if slot_cpus > 0:
+        combined_cpus = workspace["cpus"] + slots * slot_cpus if slots > 1 else max(workspace["cpus"], slot_cpus)
+        if combined_cpus > envelope["max_cpus"]:
+            raise ValueError(
+                f"runtime.vm_tier {tier!r} ({envelope['max_cpus']} vCPUs) cannot fit workspace "
+                f"({workspace['cpus']} cpus) with {slots} parallel evaluation slot(s) "
+                f"({slot_cpus} cpus each = {combined_cpus} cpus required).")
+    combined_mib = workspace["memory_mib"] + slots * slot_memory_mib + SYSTEM_OVERHEAD_MIB
+    if combined_mib > envelope["max_memory_mib"]:
+        if slot_memory_mib > 0:
             raise ValueError(
                 f"runtime.vm_tier {tier!r} ({envelope['max_memory_mib']} MiB) cannot fit workspace "
                 f"({workspace['memory_mib']} MiB) plus {slots} parallel evaluation slot(s) "
-                f"({slot_memory_mib} MiB each = {combined_mib} MiB total).")
+                f"({slot_memory_mib} MiB each) and {SYSTEM_OVERHEAD_MIB} MiB system overhead "
+                f"({combined_mib} MiB total).")
+        raise ValueError(
+            f"runtime.vm_tier {tier!r} ({envelope['max_memory_mib']} MiB) cannot fit workspace "
+            f"({workspace['memory_mib']} MiB) plus {SYSTEM_OVERHEAD_MIB} MiB system overhead "
+            f"({combined_mib} MiB total).")
 
 
-def runtime_resources(raw, *, base=None, slot_memory_mib=0):
+def runtime_resources(raw, *, base=None, slot_memory_mib=0, slot_cpus=0):
     """Validate optional live hosted workspace, concurrency and host VM-tier declarations."""
     if raw is None:
         if base is None:
@@ -147,7 +166,7 @@ def runtime_resources(raw, *, base=None, slot_memory_mib=0):
             "evaluation": dict(base["evaluation"]),
             "vm_tier": base["vm_tier"],
         }
-        check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib)
+        check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib, slot_cpus=slot_cpus)
         return resolved
     if not isinstance(raw, dict) or not raw:
         raise ValueError("runtime must be a nonempty object when declared.")
@@ -174,11 +193,67 @@ def runtime_resources(raw, *, base=None, slot_memory_mib=0):
         allowed = ", ".join(VM_TIER_ENVELOPES)
         raise ValueError(f"runtime.vm_tier must be one of: {allowed}.")
     resolved = {"workspace": workspace, "evaluation": evaluation, "vm_tier": vm_tier}
-    check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib)
+    check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib, slot_cpus=slot_cpus)
     return resolved
 
 
-def research_track(folder, author, *, problem_env=None):
+def _matching_problem_dirs(roots, problem_ref, author, *, exclude):
+    seen = set()
+    matches = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for def_path in sorted(root.glob("*/definition.json")):
+            candidate = def_path.parent.resolve()
+            if candidate in seen or candidate == exclude:
+                continue
+            seen.add(candidate)
+            try:
+                definition = author.json_read(def_path)
+            except (OSError, ValueError):
+                continue
+            if (isinstance(definition, dict)
+                    and definition.get("id") == problem_ref["id"]
+                    and definition.get("release") == problem_ref["release"]):
+                matches.append(candidate)
+    return matches
+
+
+def resolve_bound_problem_env(folder, problem_ref, author, *, problem_dir=None):
+    """Resolve the bound problem's environment.json for inherited runtime and slot validation."""
+    if problem_dir is not None:
+        candidate = Path(problem_dir).resolve()
+        if not (candidate / "definition.json").is_file():
+            raise ValueError(f"Bound problem directory is missing definition.json: {candidate}")
+        definition = author.json_read(candidate / "definition.json")
+        if (not isinstance(definition, dict)
+                or definition.get("id") != problem_ref["id"]
+                or definition.get("release") != problem_ref["release"]):
+            found_id = definition.get("id") if isinstance(definition, dict) else None
+            found_rel = definition.get("release") if isinstance(definition, dict) else None
+            raise ValueError(
+                f"Bound problem directory {candidate} declares {found_id}@{found_rel}, "
+                f"not {problem_ref['id']}@{problem_ref['release']}.")
+        return environment(candidate, author)
+
+    resolved_folder = Path(folder).resolve()
+    local_roots = [resolved_folder.parent, *(resolved_folder.parent.parent / group for group in ("problems", "beta", "examples"))]
+    scopes = [local_roots]
+    repo_root = getattr(author, "ROOT", None)
+    if repo_root is not None:
+        scopes.append([Path(repo_root) / group for group in ("problems", "beta", "examples")])
+    for roots in scopes:
+        matches = _matching_problem_dirs(roots, problem_ref, author, exclude=resolved_folder)
+        if len(matches) > 1:
+            raise ValueError(
+                f"Multiple problem directories match {problem_ref['id']}@{problem_ref['release']}; "
+                "pass --problem-dir to disambiguate.")
+        if len(matches) == 1:
+            return environment(matches[0], author)
+    return None
+
+
+def research_track(folder, author, *, problem_env=None, problem_dir=None):
     """Validate an operator research-track policy (track.json) reusing a published problem."""
     if (folder / "definition.json").exists():
         raise ValueError("A research track directory must not also contain definition.json.")
@@ -210,10 +285,15 @@ def research_track(folder, author, *, problem_env=None):
         if tokens is not None:
             integer(tokens, 1, 10**12, "run_limits.max_model_tokens")
         run_limits["max_model_tokens"] = tokens
+    if problem_env is None:
+        problem_env = resolve_bound_problem_env(folder, problem_ref, author, problem_dir=problem_dir)
     slot_memory = (evaluation_slot_memory_mib(problem_env["limits"], problem_env["protected_stages"])
                    if problem_env else 0)
+    slot_cpus = (evaluation_slot_cpus(problem_env["limits"], problem_env["protected_stages"])
+                 if problem_env else 0)
     base_runtime = problem_env.get("runtime") if problem_env else None
-    resolved_runtime = runtime_resources(track.get("runtime"), base=base_runtime, slot_memory_mib=slot_memory)
+    resolved_runtime = runtime_resources(
+        track.get("runtime"), base=base_runtime, slot_memory_mib=slot_memory, slot_cpus=slot_cpus)
     return {
         **track,
         "run_limits": run_limits,
@@ -308,7 +388,8 @@ def environment(folder, author):
                          "transfer_max_bytes": integer(stage.get("transfer_max_bytes", 64 * MIB), 1, 8 * 1024**3, name + ".transfer_max_bytes"),
                          "transfer_max_files": integer(stage.get("transfer_max_files", 2000), 1, 50000, name + ".transfer_max_files")}
     slot_memory = evaluation_slot_memory_mib(limits, prepared)
-    runtime_cfg = runtime_resources(value.get("runtime"), slot_memory_mib=slot_memory)
+    slot_cpus = evaluation_slot_cpus(limits, prepared)
+    runtime_cfg = runtime_resources(value.get("runtime"), slot_memory_mib=slot_memory, slot_cpus=slot_cpus)
     return {"version": 1, "requirements": requirement, "limits": limits, "protected_stages": prepared,
             "artifact": artifact, "score": score, "dependencies": deps, "verification_gaps": gaps,
             "runtime": runtime_cfg}

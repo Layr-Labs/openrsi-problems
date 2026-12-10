@@ -123,20 +123,21 @@ parallel model requests, `"standard"` tier). When `runtime` is present, omitted
 subfields inherit those defaults and are checked against the allowlisted
 `vm_tier` ceiling:
 
-| `vm_tier` | Max workspace CPUs | Max host memory (`memory_mib`) | Typical hosted class |
+| `vm_tier` | Max vCPUs | Max host memory (`memory_mib`) | Typical hosted class |
 | --- | --- | --- | --- |
 | `standard` | `4` | `8192` | `c7i.xlarge` (`4 vCPU / 8 GiB`) |
 | `large` | `8` | `32768` | `m7i.2xlarge` / `r7i.2xlarge` |
 | `compute-large` | `32` | `65536` | `c7i.4xlarge` / `c7i.8xlarge` |
 | `memory-large` | `32` | `262144` | `r7i.4xlarge` / `r7i.8xlarge` |
 
-Validation fails closed if `workspace` exceeds the selected `vm_tier`, or if
-`workspace.memory_mib + max_parallel_evaluations × evaluation_slot_memory_mib`
-(where one slot is `scorer + max(protected_stages)` or `max(candidate, scorer)`)
-exceeds `vm_tier`'s memory envelope. Offline `problem.py check --runtime docker`
-continues to preflight local Docker capacity against `limits` and
-`protected_stages` only, so authors can still test reference harnesses on smaller
-developer machines.
+Validation fails closed if `workspace` exceeds the selected `vm_tier`, if
+`workspace.memory_mib + max_parallel_evaluations × evaluation_slot_memory_mib + 2048`
+(including `2048 MiB` host/gateway overhead, where one slot is `scorer + max(protected_stages)`
+or `max(candidate, scorer)`) exceeds `vm_tier`'s memory envelope, or if concurrent
+slot CPUs plus workspace CPUs exceed `vm_tier`'s vCPU ceiling. Offline
+`problem.py check --runtime docker` continues to preflight local Docker capacity
+against `limits` and `protected_stages` only, so authors can still test reference
+harnesses on smaller developer machines.
 
 Research tracks (`track.json`, `kind: "research-track"`, such as
 [`problems/ecdsa-sprint/track.json`](../problems/ecdsa-sprint/track.json)) reuse
@@ -144,7 +145,10 @@ an immutable published problem under `run_limits` (`max_seconds`,
 `max_model_credits`) and may also declare an optional `runtime` block to pin or
 override `workspace`, `evaluation` and `vm_tier` for that track without
 republishing the underlying problem package. Validate either a problem directory
-or a research-track directory with `python3 script/problem.py validate <folder>`.
+or a research-track directory with `python3 script/problem.py validate <folder>`
+(for tracks, `validate` automatically resolves the bound problem directory in the
+repository — or an explicit `--problem-dir PATH` — so inherited workspace and
+evaluator slot requirements are checked against the track's `vm_tier`).
 
 Capabilities:
 
