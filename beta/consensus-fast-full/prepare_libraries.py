@@ -60,40 +60,40 @@ def organizer_modules(folder):
     return modules + ["ConsensusSim.Parameters", "ConsensusSim.Runtime"]
 
 
-def trusted_module_owners(lean_prefix, trusted_build, upstream, dependencies_root):
+def module_package_index(lean_prefix, template_build, upstream, dependencies_root):
     """Index immutable toolchain, organizer, and reviewed dependency modules."""
     sys.path[:0] = [str(upstream / "verifier"), str(upstream / "simulator")]
     import dependencies
     import protocol_package
     import stage_artifacts
 
-    owners = {}
+    index = {}
 
-    def add(library, owner, *, package=False):
+    def add(library, package_name, *, package=False):
         if library.is_symlink() or not library.is_dir():
-            raise ValueError(f"missing or linked trusted module directory: {library}")
+            raise ValueError(f"missing or linked module directory: {library}")
         for path in sorted(library.rglob("*.olean")):
             relative = path.relative_to(library)
-            if package and dependencies.built_on_this_host(owner, "lib/lean/" + relative.as_posix()):
+            if package and dependencies.built_on_this_host(package_name, "lib/lean/" + relative.as_posix()):
                 continue
             if any(p.is_symlink() for p in (path, *path.parents) if p == library or library in p.parents):
-                raise ValueError(f"symlink in trusted module inventory: {path}")
+                raise ValueError(f"symlink in module inventory: {path}")
             if not path.is_file():
-                raise ValueError(f"nonregular trusted module artifact: {path}")
+                raise ValueError(f"nonregular module artifact: {path}")
             module = ".".join(relative.with_suffix("").parts)
             if not protocol_package.MODULE.fullmatch(module):
-                raise ValueError(f"invalid trusted module name: {module}")
-            if module in owners:
-                raise ValueError(f"duplicate trusted module ownership: {module}")
-            owners[module] = owner
+                raise ValueError(f"invalid module name: {module}")
+            if module in index:
+                raise ValueError(f"duplicate module package entry: {module}")
+            index[module] = package_name
 
     add(lean_prefix / "lib/lean", stage_artifacts.CORE_OWNER)
-    add(trusted_build / "lib/lean", protocol_package.ROOT_PACKAGE)
+    add(template_build / "lib/lean", protocol_package.ROOT_PACKAGE)
     reviewed = dependencies.read_reviewed(upstream)["packages"]
     for package, directory in protocol_package.dependency_directories(dependencies_root).items():
         if reviewed[package]["entries"] != 0:
             add(directory / ".lake/build/lib/lean", package, package=True)
-    return dict(sorted(owners.items()))
+    return dict(sorted(index.items()))
 
 
 def setup():
@@ -153,9 +153,9 @@ def finish():
     shutil.copyfile(UPSTREAM / "simulator/ORGANIZER_C.json",
                     DEPENDENCIES / "simulator/ORGANIZER_C.json")
 
-    owners = trusted_module_owners(LEAN, TEMPLATE / ".lake/build", UPSTREAM, DEPENDENCIES)
-    (TEMPLATE / "trusted-owners.json").write_text(json.dumps(owners, indent=2, sort_keys=True) + "\n")
-    (TEMPLATE / "trusted-modules.txt").write_text("".join(module + "\n" for module in owners))
+    index = module_package_index(LEAN, TEMPLATE / ".lake/build", UPSTREAM, DEPENDENCIES)
+    (TEMPLATE / "trusted-owners.json").write_text(json.dumps(index, indent=2, sort_keys=True) + "\n")
+    (TEMPLATE / "trusted-modules.txt").write_text("".join(module + "\n" for module in index))
 
     # Record the actual Lake search path while it still refers only to trusted
     # build products. Replay/audit uses this path without any candidate modules.
