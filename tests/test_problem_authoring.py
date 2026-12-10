@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -221,8 +222,10 @@ class AuthoringTests(unittest.TestCase):
         self.assertTrue(json.loads(output)["valid"])
 
         # Tracks declaring runtime overrides must fail closed when their bound problem cannot be resolved.
+        # (ECDSA v1 itself now resolves as a release contract; see the shared-evaluator tests.)
         author.write_json(track_dir / "track.json", {
             **legacy_track,
+            "problem": {"id": "unpublished-problem", "release": "v9", "contract_sha256": "c" * 64},
             "runtime": {
                 "workspace": {"cpus": 8, "memory_mib": 16384, "storage_mib": 20480},
                 "evaluation": {"max_parallel_evaluations": 3, "max_parallel_model_requests": 16},
@@ -257,10 +260,184 @@ class AuthoringTests(unittest.TestCase):
             {"evaluation": {"max_parallel_evaluations": 0}},
             {"evaluation": {"max_parallel_model_requests": 65}},
             {"unknown": 1},
+            # Null sections are rejected, matching the verifier and client.
+            {"workspace": None},
+            {"evaluation": None, "vm_tier": "standard"},
         ):
             author.write_json(track_dir / "track.json", {**base_track, "runtime": bad_runtime})
             with self.subTest(bad_runtime=bad_runtime), self.assertRaises(ValueError):
                 contract.research_track(track_dir, author)
+
+    def sprint_track(self, **changes):
+        track_dir = self.root / "sprint"
+        if not track_dir.exists():
+            shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
+        track = {**author.json_read(ROOT / "problems/ecdsa-sprint/track.json"), **changes}
+        author.write_json(track_dir / "track.json", track)
+        return track_dir
+
+    def test_vm_tier_envelopes_are_pinned(self):
+        # verifier-dev keeps the same literal table; each tier's selectable
+        # instance types provide at least these values.
+        self.assertEqual(contract.VM_TIER_ENVELOPES, {
+            "standard": {"max_cpus": 4, "max_memory_mib": 8192},
+            "large": {"max_cpus": 8, "max_memory_mib": 32768},
+            "compute-large": {"max_cpus": 32, "max_memory_mib": 65536},
+            "memory-large": {"max_cpus": 32, "max_memory_mib": 262144},
+        })
+        self.assertEqual(contract.SYSTEM_OVERHEAD_MIB, 2048)
+
+    def test_track_run_limits_match_verifier_bounds(self):
+        limits = author.json_read(ROOT / "problems/ecdsa-sprint/track.json")["run_limits"]
+        for good in ({"max_seconds": 21600}, {"max_seconds": 1}, {"max_model_credits": 200},
+                     {"max_model_credits": 0.5}, {"max_model_credits": 199.99}):
+            with self.subTest(good=good):
+                parsed = contract.research_track(self.sprint_track(run_limits={**limits, **good}), author)
+                self.assertEqual(parsed["run_limits"], {**limits, **good})
+        for bad in ({"max_seconds": 21601}, {"max_seconds": 0}, {"max_seconds": True}, {"max_seconds": 600.0},
+                    {"max_model_credits": 200.5}, {"max_model_credits": 0}, {"max_model_credits": -1},
+                    {"max_model_credits": True}, {"max_model_credits": "20"}, {"max_model_credits": None}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "run_limits"):
+                contract.research_track(self.sprint_track(run_limits={**limits, **bad}), author)
+        track_dir = self.sprint_track()
+        for literal in ("NaN", "Infinity", "1e309"):
+            # NaN/Infinity are rejected while reading JSON; 1e309 parses to inf.
+            text = (track_dir / "track.json").read_text()
+            (track_dir / "track.json").write_text(re.sub(r'"max_model_credits": [^,\n}]+',
+                                                         f'"max_model_credits": {literal}', text))
+            with self.subTest(literal=literal), self.assertRaises(ValueError):
+                contract.research_track(track_dir, author)
+
+    def test_track_contract_digest_is_checked_for_release_contracts(self):
+        release = author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")
+        expected = contract.digest(release["problems"])
+        self.assertEqual(expected, "f225a401aebee96e742a6836bb0fd4b55fccbf3e597847c34b1a6d2df0b1addd")
+        self.assertEqual(author.json_read(ROOT / "problems/ecdsa-sprint/track.json")["problem"]["contract_sha256"],
+                         expected)
+        problem = {"id": "ecdsa.fail", "release": "v1", "contract_sha256": "0" * 64}
+        with self.assertRaisesRegex(ValueError, "contract_sha256 0{64}.*has digest " + expected):
+            contract.research_track(self.sprint_track(problem=problem), author)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(self.root / "sprint")])
+        self.assertNotEqual(status, 0, output)
+        self.assertIn(expected, output)
+
+    def test_ecdsa_track_runtime_uses_the_shared_evaluator_budget(self):
+        # One dev-scorer container (8192 MiB / 4 cpus) serves every slot with a
+        # 2048 MiB budget each; the workspace inherits the 4 cpu / 4096 MiB agent.
+        sprint = {"evaluation": {"max_parallel_evaluations": 1}}
+        parsed = contract.research_track(self.sprint_track(runtime=sprint), author)
+        self.assertEqual(parsed["runtime"], sprint)
+        status, output = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(self.root / "sprint")])
+        self.assertEqual(status, 0, output)
+
+        entry = author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")["problems"][0]
+        workspace, evaluator = contract.contract_workspace(entry), contract.shared_evaluator(entry)
+        self.assertEqual(workspace, {"cpus": 4, "memory_mib": 4096, "storage_mib": 10240})
+        self.assertEqual(contract.check_runtime_envelope(sprint, workspace, evaluator)["memory_mib"], 8192)
+        self.assertEqual(contract.check_runtime_envelope(
+            {"evaluation": {"max_parallel_evaluations": 2}, "vm_tier": "large"}, workspace, evaluator),
+            {"vm_tier": "large", "workspace": workspace, "max_parallel_evaluations": 2,
+             "memory_mib": 10240, "cpus": 8})
+
+        for runtime, message in (
+            ({"evaluation": {"max_parallel_evaluations": 2}}, "'standard'.*10240 MiB total"),
+            # Omitted workspace cpus stay 4, so two slots need 4 + 4 cpus.
+            ({"evaluation": {"max_parallel_evaluations": 2}, "vm_tier": "large", "workspace": {"cpus": 5}},
+             "'large'.*9 cpus required"),
+            ({"workspace": {"memory_mib": 6144}}, "'standard'.*10240 MiB total"),
+            # 4 x 2048 + 512 MiB sidecar overhead exceeds the 8192 MiB container.
+            ({"evaluation": {"max_parallel_evaluations": 4}, "vm_tier": "memory-large"}, "8704 MiB required"),
+        ):
+            with self.subTest(runtime=runtime), self.assertRaisesRegex(ValueError, message):
+                contract.research_track(self.sprint_track(runtime=runtime), author)
+        for runtime in ({"evaluation": {"max_parallel_evaluations": 2}, "vm_tier": "large"},
+                        {"evaluation": {"max_parallel_evaluations": 3}, "vm_tier": "large"},
+                        {"evaluation": {"max_parallel_model_requests": 16}}):
+            with self.subTest(runtime=runtime):
+                self.assertEqual(contract.research_track(self.sprint_track(runtime=runtime), author)["runtime"],
+                                 runtime)
+
+    def test_unknown_shared_evaluator_fails_closed(self):
+        entry = author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")["problems"][0]
+        other = {**entry, "id": "other.problem", "dungeness": {**entry["dungeness"], "verifier": "other/verifier"}}
+        with self.assertRaisesRegex(ValueError, "other/verifier.*per-slot memory budget is unknown"):
+            contract.shared_evaluator(other)
+        # A repository-local release contract with an unknown sidecar validates
+        # without a runtime, and fails closed once a runtime is declared.
+        releases = self.root / "problems/other.problem/content/problem/releases"
+        releases.mkdir(parents=True)
+        author.write_json(releases / "v1.json", {"schema_version": 1, "problems": [other]})
+        track_dir = self.root / "problems/other-track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
+        track = {**author.json_read(track_dir / "track.json"), "id": "other-track",
+                 "problem": {"id": "other.problem", "release": "v1", "contract_sha256": contract.digest([other])}}
+        author.write_json(track_dir / "track.json", track)
+        self.assertIsNone(contract.research_track(track_dir, author)["runtime"])
+        author.write_json(track_dir / "track.json", {**track, "runtime": {"vm_tier": "large"}})
+        with self.assertRaisesRegex(ValueError, "per-slot memory budget is unknown"):
+            contract.research_track(track_dir, author)
+
+    def test_shared_evaluator_budget_matches_the_sidecar_source(self):
+        import ast
+        source = (ROOT / "problems/ecdsa.fail/content/problem/verifiers/benchmark-sh/serve.py").read_text()
+
+        def constant(node):
+            if isinstance(node, ast.Constant) and type(node.value) is int:
+                return node.value
+            operators = {ast.Mult: lambda a, b: a * b, ast.Pow: lambda a, b: a ** b}
+            if isinstance(node, ast.BinOp) and type(node.op) in operators:
+                return operators[type(node.op)](constant(node.left), constant(node.right))
+            raise AssertionError(ast.dump(node))
+
+        values = {}
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["SLOT_MEMORY_BYTES"]:
+                # int(os.environ.get("SLOT_MEMORY_BYTES", str(<default>)))
+                values["slot"] = constant(node.value.args[0].args[1].args[0])
+            if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["required"]:
+                # MAX_PARALLEL_EVALUATIONS * SLOT_MEMORY_BYTES + <overhead>
+                values["overhead"] = constant(node.value.right)
+        self.assertEqual(values, {
+            "slot": contract.SHARED_EVALUATOR_SLOT_MEMORY_MIB["ecdsa-fail/benchmark-sh"] * contract.MIB,
+            "overhead": contract.SHARED_EVALUATOR_OVERHEAD_MIB * contract.MIB,
+        })
+        entry = author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")["problems"][0]
+        self.assertEqual(entry["dungeness"]["verifier"], "ecdsa-fail/benchmark-sh")
+
+    def test_package_runtime_keeps_undeclared_fields_inherited(self):
+        path = self.source / "environment.json"
+        original = author.json_read(path)
+        self.assertIsNone(contract.environment(self.source, author)["runtime"])
+        for declared in ({"vm_tier": "standard"}, {"evaluation": {"max_parallel_evaluations": 2}},
+                         {"workspace": {"memory_mib": 5000}}):
+            author.write_json(path, {**original, "runtime": declared})
+            with self.subTest(declared=declared):
+                runtime = contract.environment(self.source, author)["runtime"]
+                # No 4 CPU / 4096 MiB / 4-request defaults are filled in.
+                self.assertEqual(runtime, declared)
+                self.assertNotIn("4096", json.dumps(runtime))
+        # Four slots: the inherited 1-cpu harness plus 4 x 1-cpu slots needs 5 cpus.
+        author.write_json(path, {**original, "runtime": {"evaluation": {"max_parallel_evaluations": 4}}})
+        with self.assertRaisesRegex(ValueError, "'standard'.*5 cpus required"):
+            contract.environment(self.source, author)
+        author.write_json(path, original)
+        limits = contract.environment(self.source, author)["limits"]
+        self.assertEqual(contract.hosted_workspace(limits), {"cpus": 1, "memory_mib": 512, "storage_mib": 10240})
+
+        # A track over the package also emits only declared fields.
+        track_dir = self.root / "package-track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
+        definition = author.json_read(self.source / "definition.json")
+        track = {**author.json_read(track_dir / "track.json"), "id": "package-track",
+                 "problem": {"id": definition["id"], "release": definition["release"], "contract_sha256": "a" * 64},
+                 "runtime": {"vm_tier": "large"}}
+        author.write_json(track_dir / "track.json", track)
+        self.assertEqual(contract.research_track(track_dir, author)["runtime"], {"vm_tier": "large"})
+        author.write_json(path, {**original, "runtime": {"workspace": {"cpus": 2}}})
+        self.assertEqual(contract.research_track(track_dir, author)["runtime"],
+                         {"workspace": {"cpus": 2}, "vm_tier": "large"})
 
 
 if __name__ == "__main__":

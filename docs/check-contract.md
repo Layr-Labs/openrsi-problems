@@ -97,8 +97,7 @@ which this backend rejects. Available space may change after preflight.
 bound offline `problem.py check` containers and trusted evaluator stages. To
 declare the **live hosted solver workspace, concurrency policy and host VM tier**
 consumed by Dungeness (`resources.agent`, `dev-scorer`) and the remote verifier
-scheduler instead of relying on fixed `4 CPU / 4 GiB` or `c7i.xlarge` defaults,
-add an optional `runtime` block to `environment.json`:
+scheduler, add an optional `runtime` block to `environment.json`:
 
 ```json
 {
@@ -117,39 +116,73 @@ add an optional `runtime` block to `environment.json`:
 }
 ```
 
-When `runtime` is omitted, hosted services apply their default single-run
-envelope (`4 CPU / 4096 MiB / 10240 MiB` workspace, `1` evaluation slot, `4`
-parallel model requests, `"standard"` tier). When `runtime` is present, omitted
-subfields inherit those defaults and are checked against the allowlisted
-`vm_tier` ceiling:
+A `runtime` block is partial. Omitted fields keep the problem's current hosted
+values; nothing is filled with fixed defaults:
 
-| `vm_tier` | Max vCPUs | Max host memory (`memory_mib`) | Typical hosted class |
+| Field | Package problem (`environment.json`) | Release contract (`content/problem/releases/*.json`) |
+| --- | --- | --- |
+| `workspace.cpus`, `workspace.memory_mib` | `limits.harness` (`1` CPU / `512` MiB unless set) | `dungeness.resources.agent` `cpus` / `memory_mb` |
+| `workspace.storage_mib` | `10240` | `dungeness.resources.agent.storage_mb`, else `10240` |
+| `evaluation.max_parallel_evaluations` | `1` | `1` |
+| `evaluation.max_parallel_model_requests` | The hosted service's current value | The hosted service's current value |
+| `vm_tier` | `standard` | `standard` |
+
+The validated runtime (`check_contract.environment()` for a package,
+`check_contract.research_track()` for a track) keeps exactly the declared fields. A track's `runtime` merges over the bound problem's own
+declaration field by field. The resolved values are only used to check the
+declaration against its `vm_tier`:
+
+| `vm_tier` | vCPUs | Host memory (MiB) | Instance types the verifier may select |
 | --- | --- | --- | --- |
-| `standard` | `4` | `8192` | `c7i.xlarge` (`4 vCPU / 8 GiB`) |
-| `large` | `8` | `32768` | `m7i.2xlarge` / `r7i.2xlarge` |
-| `compute-large` | `32` | `65536` | `c7i.4xlarge` / `c7i.8xlarge` |
-| `memory-large` | `32` | `262144` | `r7i.4xlarge` / `r7i.8xlarge` |
+| `standard` | `4` | `8192` | `c7i.xlarge` |
+| `large` | `8` | `32768` | `m7i.2xlarge`, `r7i.2xlarge` |
+| `compute-large` | `32` | `65536` | `c7i.8xlarge` |
+| `memory-large` | `32` | `262144` | `r7i.8xlarge` |
 
-Validation fails closed if `workspace` exceeds the selected `vm_tier`, if
-`workspace.memory_mib + max_parallel_evaluations × evaluation_slot_memory_mib + 2048`
-(including `2048 MiB` host/gateway overhead, where one slot is `scorer + max(protected_stages)`
-or `max(candidate, scorer)`) exceeds `vm_tier`'s memory envelope, or if concurrent
-slot CPUs plus workspace CPUs exceed `vm_tier`'s vCPU ceiling. Offline
-`problem.py check --runtime docker` continues to preflight local Docker capacity
-against `limits` and `protected_stages` only, so authors can still test reference
-harnesses on smaller developer machines.
+Each tier guarantees at least these values on every instance type the verifier
+may select for it. An instance may be larger; a declaration may not rely on that.
+
+Validation fails closed when the workspace alone exceeds the tier, or when the
+workspace, the evaluation slots and `2048` MiB host/gateway overhead do not fit.
+How slots are counted depends on the evaluator:
+
+- **Package problems** start separate evaluator containers for each slot. One
+  slot is `scorer + max(protected_stages)`, or `max(candidate, scorer)`.
+  Memory is `workspace + slots × slot + 2048`. CPUs are `workspace + slots ×
+  slot` with more than one slot, otherwise `max(workspace, slot)`.
+- **Release contracts** run one shared Dungeness `dev-scorer` container
+  (`resources.verifier`) that serves every slot. Each slot uses the sidecar's own
+  per-slot budget (`2048` MiB for `ecdsa-fail/benchmark-sh`, its
+  `SLOT_MEMORY_BYTES` default). Memory is `workspace + slots × budget + 2048`.
+  CPUs are `workspace + verifier cpus` with more than one slot, otherwise
+  `max(workspace, verifier cpus)`. The container must also hold `slots × budget
+  + 512` MiB, the sidecar's own check. A runtime for a contract whose sidecar
+  budget is unknown fails closed. For example, ECDSA v1 fits one slot on
+  `standard` (`4096 + 2048 + 2048 = 8192` MiB) and needs `large` for two or
+  three slots; four slots do not fit its `8192` MiB container.
+
+Offline `problem.py check --runtime docker` continues to preflight local Docker
+capacity against `limits` and `protected_stages` only, so authors can still test
+reference harnesses on smaller developer machines.
 
 Research tracks (`track.json`, `kind: "research-track"`, such as
 [`problems/ecdsa-sprint/track.json`](../problems/ecdsa-sprint/track.json)) reuse
-an immutable published problem under `run_limits` (`max_seconds`,
-`max_model_credits`) and may also declare an optional `runtime` block to pin or
-override `workspace`, `evaluation` and `vm_tier` for that track without
-republishing the underlying problem package. Validate either a problem directory
-or a research-track directory with `python3 script/problem.py validate <folder>`
-(for tracks, `validate` automatically resolves the bound problem directory in the
-repository — or an explicit `--problem-dir PATH` — so inherited workspace and
-evaluator slot requirements are checked against the track's `vm_tier`; tracks
-declaring `runtime` fail closed if their bound problem cannot be resolved).
+an immutable published problem under `run_limits` and may also declare an
+optional `runtime` block for that track without republishing the problem.
+`run_limits` use the verifier's bounds: `max_seconds` is an integer from `1` to
+`21600`; `max_model_credits` is a finite number greater than `0` and at most
+`200`.
+
+Validate either a problem directory or a research-track directory with
+`python3 script/problem.py validate <folder>`. For tracks, `validate` resolves
+the bound problem in the repository, or uses an explicit `--problem-dir PATH`
+for a package. Tracks declaring `runtime` fail closed if their bound problem
+cannot be resolved. When the bound problem is a release contract, `validate`
+also requires `problem.contract_sha256` to equal the SHA-256 of the canonical
+JSON list holding that contract, the digest the verifier binds. A package's
+served contract is built by the client, so this repository cannot recompute its
+digest; the verifier rejects a mismatched `contract_sha256` when it loads the
+track.
 
 Capabilities:
 

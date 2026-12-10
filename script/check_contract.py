@@ -1,7 +1,9 @@
 """Versioned authoring requirements, separate from the signed execution manifest."""
+from copy import deepcopy
 import hashlib
 import gzip
 import json
+import math
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,15 +15,34 @@ IMAGE = re.compile(r"[a-zA-Z0-9./_:-]+@sha256:[0-9a-f]{64}\Z")
 BASE_CAPABILITIES = ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"]
 CAPABILITIES = [*BASE_CAPABILITIES, "isolated-candidate-subprocess-v1"]
 MIB = 1024**2
-DEFAULT_RUNTIME_WORKSPACE = {"cpus": 4, "memory_mib": 4096, "storage_mib": 10240}
-DEFAULT_RUNTIME_EVALUATION = {"max_parallel_evaluations": 1, "max_parallel_model_requests": 4}
+# Hosted runtime declarations are partial: omitted fields keep the problem's
+# current hosted values (see hosted_workspace and contract_workspace). These
+# values are only used to check a declaration against its VM tier.
+DEFAULT_STORAGE_MIB = 10240
 SYSTEM_OVERHEAD_MIB = 2048
+RUNTIME_FIELDS = {
+    "workspace": (("cpus", 1, 1024), ("memory_mib", 64, 1048576), ("storage_mib", 256, 1048576)),
+    "evaluation": (("max_parallel_evaluations", 1, 64), ("max_parallel_model_requests", 1, 64)),
+}
+# Every instance type the verifier may select for a tier provides at least this
+# envelope. verifier-dev keeps an identical table and restricts its instance lists
+# to types that meet it.
 VM_TIER_ENVELOPES = {
     "standard": {"max_cpus": 4, "max_memory_mib": 8192},
     "large": {"max_cpus": 8, "max_memory_mib": 32768},
     "compute-large": {"max_cpus": 32, "max_memory_mib": 65536},
     "memory-large": {"max_cpus": 32, "max_memory_mib": 262144},
 }
+# Legacy release contracts run one shared Dungeness dev-scorer container
+# (mem_limit = resources.verifier.memory_mb) that serves every evaluation slot.
+# Each value is that sidecar's own per-slot physical budget, keyed by the
+# contract's dungeness.verifier; tests pin it to the sidecar source default.
+# The container must also hold the sidecar's fixed overhead.
+SHARED_EVALUATOR_SLOT_MEMORY_MIB = {"ecdsa-fail/benchmark-sh": 2048}
+SHARED_EVALUATOR_OVERHEAD_MIB = 512
+# Matches the verifier's research-track bounds exactly.
+TRACK_MAX_SECONDS = 21600
+TRACK_MAX_MODEL_CREDITS = 200
 
 
 def canonical(value):
@@ -126,75 +147,133 @@ def evaluation_slot_cpus(limits, protected_stages):
     return max(limits["candidate"]["cpus"], limits["scorer"]["cpus"])
 
 
-def check_runtime_envelope(runtime_cfg, *, slot_memory_mib=0, slot_cpus=0):
-    tier = runtime_cfg["vm_tier"]
+def declared_runtime(raw):
+    """Validate a hosted runtime declaration and return only its declared fields.
+
+    Nothing is filled in: omitted fields keep the problem's current hosted values.
+    """
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("runtime must be a nonempty object when declared.")
+    fields(raw, [], ["workspace", "evaluation", "vm_tier"])
+    declared = {}
+    for section, bounds in RUNTIME_FIELDS.items():
+        if section not in raw:
+            continue
+        value = raw[section]
+        if not isinstance(value, dict) or not value:
+            raise ValueError(f"runtime.{section} must be a nonempty object when declared.")
+        fields(value, [], [key for key, _, _ in bounds])
+        for key, low, high in bounds:
+            if key in value:
+                integer(value[key], low, high, f"runtime.{section}.{key}")
+        declared[section] = dict(value)
+    if "vm_tier" in raw:
+        if not isinstance(raw["vm_tier"], str) or raw["vm_tier"] not in VM_TIER_ENVELOPES:
+            raise ValueError(f"runtime.vm_tier must be one of: {', '.join(VM_TIER_ENVELOPES)}.")
+        declared["vm_tier"] = raw["vm_tier"]
+    return declared
+
+
+def merge_runtime(base, override):
+    """Deep-merge declared runtimes per section; override fields win."""
+    if base is None or override is None:
+        return deepcopy(override if base is None else base)
+    merged = deepcopy(base)
+    for key, value in override.items():
+        merged[key] = {**merged.get(key, {}), **value} if key in RUNTIME_FIELDS else value
+    return merged
+
+
+def hosted_workspace(limits):
+    """A package problem's current hosted workspace is its harness stage limit."""
+    return {"cpus": limits["harness"]["cpus"], "memory_mib": limits["harness"]["memory_mib"],
+            "storage_mib": DEFAULT_STORAGE_MIB}
+
+
+def per_slot_evaluator(limits, protected_stages):
+    """Package problems start separate evaluator containers for each slot."""
+    return {"shared": False, "memory_mib": evaluation_slot_memory_mib(limits, protected_stages),
+            "cpus": evaluation_slot_cpus(limits, protected_stages)}
+
+
+def _positive(value):
+    return type(value) is int and value > 0
+
+
+def contract_workspace(contract):
+    """A legacy contract's current hosted workspace is its Dungeness agent resources."""
+    dungeness = contract.get("dungeness")
+    resources = dungeness.get("resources") if isinstance(dungeness, dict) else None
+    agent = resources.get("agent") if isinstance(resources, dict) else None
+    if (not isinstance(agent, dict) or not _positive(agent.get("cpus")) or not _positive(agent.get("memory_mb"))
+            or not _positive(agent.get("storage_mb", DEFAULT_STORAGE_MIB))):
+        raise ValueError(f"{contract.get('id')}@{contract.get('release')} has no Dungeness agent "
+                         "cpus/memory_mb to inherit; cannot size a hosted runtime for it.")
+    return {"cpus": agent["cpus"], "memory_mib": agent["memory_mb"],
+            "storage_mib": agent.get("storage_mb", DEFAULT_STORAGE_MIB)}
+
+
+def shared_evaluator(contract):
+    """Legacy contracts run one shared dev-scorer container for every slot."""
+    dungeness = contract.get("dungeness")
+    name = dungeness.get("verifier") if isinstance(dungeness, dict) else None
+    resources = dungeness.get("resources") if isinstance(dungeness, dict) else None
+    verifier = resources.get("verifier") if isinstance(resources, dict) else None
+    label = f"{contract.get('id')}@{contract.get('release')}"
+    if not isinstance(name, str) or name not in SHARED_EVALUATOR_SLOT_MEMORY_MIB:
+        raise ValueError(f"{label} uses shared evaluator {name!r}, whose per-slot memory budget is unknown; "
+                         "add it to SHARED_EVALUATOR_SLOT_MEMORY_MIB before declaring a hosted runtime.")
+    if not isinstance(verifier, dict) or not _positive(verifier.get("memory_mb")) or not _positive(verifier.get("cpus")):
+        raise ValueError(f"{label} has no Dungeness verifier memory_mb/cpus; cannot size its shared evaluator.")
+    return {"shared": True, "name": name, "slot_memory_mib": SHARED_EVALUATOR_SLOT_MEMORY_MIB[name],
+            "memory_mib": verifier["memory_mb"], "cpus": verifier["cpus"]}
+
+
+def check_runtime_envelope(declared, workspace, evaluator):
+    """Resolve declared fields over current hosted values and check the VM tier.
+
+    `workspace` holds the problem's current hosted workspace values. `evaluator`
+    is per_slot_evaluator(...) or shared_evaluator(...). Returns the resolved
+    requirement; the declaration itself stays partial.
+    """
+    tier = declared.get("vm_tier", "standard")
     envelope = VM_TIER_ENVELOPES[tier]
-    workspace = runtime_cfg["workspace"]
-    slots = runtime_cfg["evaluation"]["max_parallel_evaluations"]
+    workspace = {**workspace, **declared.get("workspace", {})}
+    slots = declared.get("evaluation", {}).get("max_parallel_evaluations", 1)
     if workspace["cpus"] > envelope["max_cpus"] or workspace["memory_mib"] > envelope["max_memory_mib"]:
         raise ValueError(
             f"runtime.vm_tier {tier!r} supports at most {envelope['max_cpus']} workspace cpus and "
             f"{envelope['max_memory_mib']} MiB workspace memory.")
-    if slot_cpus > 0:
-        combined_cpus = workspace["cpus"] + slots * slot_cpus if slots > 1 else max(workspace["cpus"], slot_cpus)
-        if combined_cpus > envelope["max_cpus"]:
+    if evaluator["shared"]:
+        name, guard = evaluator["name"], evaluator["slot_memory_mib"]
+        container = slots * guard + SHARED_EVALUATOR_OVERHEAD_MIB
+        if container > evaluator["memory_mib"]:
             raise ValueError(
-                f"runtime.vm_tier {tier!r} ({envelope['max_cpus']} vCPUs) cannot fit workspace "
-                f"({workspace['cpus']} cpus) with {slots} parallel evaluation slot(s) "
-                f"({slot_cpus} cpus each = {combined_cpus} cpus required).")
-    combined_mib = workspace["memory_mib"] + slots * slot_memory_mib + SYSTEM_OVERHEAD_MIB
-    if combined_mib > envelope["max_memory_mib"]:
-        if slot_memory_mib > 0:
-            raise ValueError(
-                f"runtime.vm_tier {tier!r} ({envelope['max_memory_mib']} MiB) cannot fit workspace "
-                f"({workspace['memory_mib']} MiB) plus {slots} parallel evaluation slot(s) "
-                f"({slot_memory_mib} MiB each) and {SYSTEM_OVERHEAD_MIB} MiB system overhead "
-                f"({combined_mib} MiB total).")
+                f"Shared evaluator {name!r} ({evaluator['memory_mib']} MiB container) cannot hold {slots} "
+                f"evaluation slot(s) ({guard} MiB each) plus {SHARED_EVALUATOR_OVERHEAD_MIB} MiB overhead "
+                f"({container} MiB required).")
+        slot_memory, evaluation_cpus = guard, evaluator["cpus"]
+        slot_text = f"in shared evaluator {name!r} ({guard} MiB each)"
+        cpu_text = f"in shared evaluator {name!r} ({evaluation_cpus} cpus total"
+    else:
+        slot_memory, evaluation_cpus = evaluator["memory_mib"], slots * evaluator["cpus"]
+        slot_text = f"({slot_memory} MiB each)"
+        cpu_text = f"({evaluator['cpus']} cpus each"
+    memory = workspace["memory_mib"] + slots * slot_memory + SYSTEM_OVERHEAD_MIB
+    if memory > envelope["max_memory_mib"]:
         raise ValueError(
             f"runtime.vm_tier {tier!r} ({envelope['max_memory_mib']} MiB) cannot fit workspace "
-            f"({workspace['memory_mib']} MiB) plus {SYSTEM_OVERHEAD_MIB} MiB system overhead "
-            f"({combined_mib} MiB total).")
-
-
-def runtime_resources(raw, *, base=None, slot_memory_mib=0, slot_cpus=0):
-    """Validate optional live hosted workspace, concurrency and host VM-tier declarations."""
-    if raw is None:
-        if base is None:
-            return None
-        resolved = {
-            "workspace": dict(base["workspace"]),
-            "evaluation": dict(base["evaluation"]),
-            "vm_tier": base["vm_tier"],
-        }
-        check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib, slot_cpus=slot_cpus)
-        return resolved
-    if not isinstance(raw, dict) or not raw:
-        raise ValueError("runtime must be a nonempty object when declared.")
-    fields(raw, [], ["workspace", "evaluation", "vm_tier"])
-    ws_raw = raw.get("workspace")
-    if ws_raw is not None:
-        if not isinstance(ws_raw, dict) or not ws_raw:
-            raise ValueError("runtime.workspace must be a nonempty object when declared.")
-        fields(ws_raw, [], ["cpus", "memory_mib", "storage_mib"])
-    workspace = {**(base["workspace"] if base else DEFAULT_RUNTIME_WORKSPACE), **(ws_raw or {})}
-    integer(workspace["cpus"], 1, 1024, "runtime.workspace.cpus")
-    integer(workspace["memory_mib"], 64, 1048576, "runtime.workspace.memory_mib")
-    integer(workspace["storage_mib"], 256, 1048576, "runtime.workspace.storage_mib")
-    ev_raw = raw.get("evaluation")
-    if ev_raw is not None:
-        if not isinstance(ev_raw, dict) or not ev_raw:
-            raise ValueError("runtime.evaluation must be a nonempty object when declared.")
-        fields(ev_raw, [], ["max_parallel_evaluations", "max_parallel_model_requests"])
-    evaluation = {**(base["evaluation"] if base else DEFAULT_RUNTIME_EVALUATION), **(ev_raw or {})}
-    integer(evaluation["max_parallel_evaluations"], 1, 64, "runtime.evaluation.max_parallel_evaluations")
-    integer(evaluation["max_parallel_model_requests"], 1, 64, "runtime.evaluation.max_parallel_model_requests")
-    vm_tier = raw.get("vm_tier", base["vm_tier"] if base else "standard")
-    if not isinstance(vm_tier, str) or vm_tier not in VM_TIER_ENVELOPES:
-        allowed = ", ".join(VM_TIER_ENVELOPES)
-        raise ValueError(f"runtime.vm_tier must be one of: {allowed}.")
-    resolved = {"workspace": workspace, "evaluation": evaluation, "vm_tier": vm_tier}
-    check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib, slot_cpus=slot_cpus)
-    return resolved
+            f"({workspace['memory_mib']} MiB) plus {slots} parallel evaluation slot(s) {slot_text} "
+            f"and {SYSTEM_OVERHEAD_MIB} MiB system overhead ({memory} MiB total).")
+    # One slot may share CPUs with the workspace; parallel slots need their own.
+    cpus = workspace["cpus"] + evaluation_cpus if slots > 1 else max(workspace["cpus"], evaluation_cpus)
+    if cpus > envelope["max_cpus"]:
+        raise ValueError(
+            f"runtime.vm_tier {tier!r} ({envelope['max_cpus']} vCPUs) cannot fit workspace "
+            f"({workspace['cpus']} cpus) with {slots} parallel evaluation slot(s) "
+            f"{cpu_text} = {cpus} cpus required).")
+    return {"vm_tier": tier, "workspace": workspace, "max_parallel_evaluations": slots,
+            "memory_mib": memory, "cpus": cpus}
 
 
 def _matching_problem_dirs(roots, problem_ref, author, *, exclude):
@@ -219,6 +298,49 @@ def _matching_problem_dirs(roots, problem_ref, author, *, exclude):
     return matches
 
 
+def _search_scopes(resolved_folder, author):
+    groups = ("problems", "beta", "examples")
+    scopes = [[resolved_folder.parent, *(resolved_folder.parent.parent / group for group in groups)]]
+    repo_root = getattr(author, "ROOT", None)
+    if repo_root is not None:
+        scopes.append([Path(repo_root) / group for group in groups])
+    return scopes
+
+
+def resolve_bound_release_contract(folder, problem_ref, author):
+    """Find the legacy release contract (content/problem/releases/*.json) a track binds."""
+    for roots in _search_scopes(Path(folder).resolve(), author):
+        matches, seen = [], set()
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for path in sorted(root.glob("*/content/problem/releases/*.json")):
+                if path.resolve() in seen:
+                    continue
+                seen.add(path.resolve())
+                try:
+                    document = author.json_read(path)
+                except (OSError, ValueError):
+                    continue
+                entries = document.get("problems") if isinstance(document, dict) else None
+                matches.extend(entry for entry in (entries if isinstance(entries, list) else [])
+                               if isinstance(entry, dict) and entry.get("id") == problem_ref["id"]
+                               and entry.get("release") == problem_ref["release"])
+        if len(matches) > 1:
+            raise ValueError(f"Multiple release contracts match {problem_ref['id']}@{problem_ref['release']}.")
+        if matches:
+            return matches[0]
+    return None
+
+
+def contract_runtime(contract):
+    """A legacy contract's own runtime declaration, read where the verifier reads it."""
+    raw = contract.get("runtime")
+    if raw is None and isinstance(contract.get("dungeness"), dict):
+        raw = contract["dungeness"].get("runtime")
+    return None if raw is None else declared_runtime(raw)
+
+
 def resolve_bound_problem_env(folder, problem_ref, author, *, problem_dir=None):
     """Resolve the bound problem's environment.json for inherited runtime and slot validation."""
     if problem_dir is not None:
@@ -237,12 +359,7 @@ def resolve_bound_problem_env(folder, problem_ref, author, *, problem_dir=None):
         return environment(candidate, author)
 
     resolved_folder = Path(folder).resolve()
-    local_roots = [resolved_folder.parent, *(resolved_folder.parent.parent / group for group in ("problems", "beta", "examples"))]
-    scopes = [local_roots]
-    repo_root = getattr(author, "ROOT", None)
-    if repo_root is not None:
-        scopes.append([Path(repo_root) / group for group in ("problems", "beta", "examples")])
-    for roots in scopes:
+    for roots in _search_scopes(resolved_folder, author):
         matches = _matching_problem_dirs(roots, problem_ref, author, exclude=resolved_folder)
         if len(matches) > 1:
             raise ValueError(
@@ -277,35 +394,59 @@ def research_track(folder, author, *, problem_env=None, problem_dir=None):
         raise ValueError("track problem.contract_sha256 must be a 64-character lowercase SHA-256 hex digest.")
     limits_ref = track["run_limits"]
     fields(limits_ref, ["max_seconds", "max_model_credits"], ["max_model_tokens"])
-    max_seconds = integer(limits_ref["max_seconds"], 1, 86400, "run_limits.max_seconds")
-    max_credits = integer(limits_ref["max_model_credits"], 1, 10000, "run_limits.max_model_credits")
+    max_seconds = integer(limits_ref["max_seconds"], 1, TRACK_MAX_SECONDS, "run_limits.max_seconds")
+    max_credits = limits_ref["max_model_credits"]
+    # Same bounds the verifier applies when it loads the track; bool is not a number here.
+    if (type(max_credits) not in (int, float) or not math.isfinite(max_credits)
+            or not 0 < max_credits <= TRACK_MAX_MODEL_CREDITS):
+        raise ValueError("run_limits.max_model_credits must be a finite number greater than 0 "
+                         f"and at most {TRACK_MAX_MODEL_CREDITS}.")
     run_limits = {"max_seconds": max_seconds, "max_model_credits": max_credits}
     if "max_model_tokens" in limits_ref:
         tokens = limits_ref["max_model_tokens"]
         if tokens is not None:
             integer(tokens, 1, 10**12, "run_limits.max_model_tokens")
         run_limits["max_model_tokens"] = tokens
+    track_runtime = declared_runtime(track["runtime"]) if "runtime" in track else None
+    release_contract = None
     if problem_env is None:
         problem_env = resolve_bound_problem_env(folder, problem_ref, author, problem_dir=problem_dir)
-    if "runtime" in track:
-        if track["runtime"] is None:
-            raise ValueError("runtime must be a nonempty object when declared.")
-        if problem_env is None:
+        if problem_dir is None:
+            release_contract = resolve_bound_release_contract(folder, problem_ref, author)
+            if problem_env is not None and release_contract is not None:
+                raise ValueError(
+                    f"Both a problem package and a release contract match "
+                    f"{problem_ref['id']}@{problem_ref['release']}; pass --problem-dir to disambiguate.")
+    if release_contract is not None:
+        # The verifier binds digest([contract]); legacy release contracts are
+        # served verbatim, so this repository can check the pinned value.
+        expected = digest([release_contract])
+        if problem_ref["contract_sha256"] != expected:
             raise ValueError(
-                f"Track {track['id']!r} declares runtime overrides, but bound problem "
-                f"{problem_ref['id']}@{problem_ref['release']} could not be resolved; "
-                "pass --problem-dir PATH to validate inherited workspace and evaluation slot requirements.")
-    slot_memory = (evaluation_slot_memory_mib(problem_env["limits"], problem_env["protected_stages"])
-                   if problem_env else 0)
-    slot_cpus = (evaluation_slot_cpus(problem_env["limits"], problem_env["protected_stages"])
-                 if problem_env else 0)
-    base_runtime = problem_env.get("runtime") if problem_env else None
-    resolved_runtime = runtime_resources(
-        track.get("runtime"), base=base_runtime, slot_memory_mib=slot_memory, slot_cpus=slot_cpus)
+                f"Track {track['id']!r} pins contract_sha256 {problem_ref['contract_sha256']}, but release "
+                f"contract {problem_ref['id']}@{problem_ref['release']} has digest {expected}.")
+        runtime = merge_runtime(contract_runtime(release_contract), track_runtime)
+        if runtime is not None:
+            check_runtime_envelope(runtime, contract_workspace(release_contract), shared_evaluator(release_contract))
+    elif problem_env is not None:
+        # A package's served contract is built by the client from this source, so
+        # its digest cannot be recomputed here. The verifier rejects a track whose
+        # contract_sha256 matches no configured problem when it loads the track.
+        runtime = merge_runtime(problem_env.get("runtime"), track_runtime)
+        if runtime is not None:
+            check_runtime_envelope(runtime, hosted_workspace(problem_env["limits"]),
+                                   per_slot_evaluator(problem_env["limits"], problem_env["protected_stages"]))
+    elif track_runtime is not None:
+        raise ValueError(
+            f"Track {track['id']!r} declares runtime overrides, but bound problem "
+            f"{problem_ref['id']}@{problem_ref['release']} could not be resolved; "
+            "pass --problem-dir PATH to validate inherited workspace and evaluation slot requirements.")
+    else:
+        runtime = None
     return {
         **track,
         "run_limits": run_limits,
-        "runtime": resolved_runtime,
+        "runtime": runtime,
     }
 
 
@@ -395,9 +536,10 @@ def environment(folder, author):
         prepared[name] = {**stage, "limits": limit, "protocol": protocol,
                          "transfer_max_bytes": integer(stage.get("transfer_max_bytes", 64 * MIB), 1, 8 * 1024**3, name + ".transfer_max_bytes"),
                          "transfer_max_files": integer(stage.get("transfer_max_files", 2000), 1, 50000, name + ".transfer_max_files")}
-    slot_memory = evaluation_slot_memory_mib(limits, prepared)
-    slot_cpus = evaluation_slot_cpus(limits, prepared)
-    runtime_cfg = runtime_resources(value.get("runtime"), slot_memory_mib=slot_memory, slot_cpus=slot_cpus)
+    runtime_cfg = None
+    if value.get("runtime") is not None:
+        runtime_cfg = declared_runtime(value["runtime"])
+        check_runtime_envelope(runtime_cfg, hosted_workspace(limits), per_slot_evaluator(limits, prepared))
     return {"version": 1, "requirements": requirement, "limits": limits, "protected_stages": prepared,
             "artifact": artifact, "score": score, "dependencies": deps, "verification_gaps": gaps,
             "runtime": runtime_cfg}
