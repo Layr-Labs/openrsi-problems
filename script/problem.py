@@ -535,8 +535,16 @@ def main():
                               "failure_kind": report.get("failure_kind"), "error": report.get("error")}))
             return 0 if report["passed"] else 1
         elif args.command == "validate":
-            definition, _, files = validate(folder)
-            print(json.dumps({"valid": True, "problem_id": definition["id"], "source_sha256": digest(files)}))
+            import check_contract
+            if (folder / "track.json").is_file():
+                files = source_files(folder)
+                track = check_contract.research_track(folder, sys.modules[__name__])
+                print(json.dumps({"valid": True, "track_id": track["id"],
+                                  "problem_id": track["problem"]["id"], "source_sha256": digest(files)}))
+            else:
+                definition, _, files = validate(folder)
+                check_contract.environment(folder, sys.modules[__name__])
+                print(json.dumps({"valid": True, "problem_id": definition["id"], "source_sha256": digest(files)}))
         elif args.command == "review":
             print(review(folder, args.report))
         else:

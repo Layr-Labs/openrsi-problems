@@ -91,6 +91,61 @@ These are authoring backend limits, not promises about another runtime.
 quota**. Problems needing a hard disk quota must request `scratch-quota-v1`,
 which this backend rejects. Available space may change after preflight.
 
+### Hosted runtime and research-track resources
+
+`limits.harness`, `limits.candidate`, `limits.scorer` and `protected_stages`
+bound offline `problem.py check` containers and trusted evaluator stages. To
+declare the **live hosted solver workspace, concurrency policy and host VM tier**
+consumed by Dungeness (`resources.agent`, `dev-scorer`) and the remote verifier
+scheduler instead of relying on fixed `4 CPU / 4 GiB` or `c7i.xlarge` defaults,
+add an optional `runtime` block to `environment.json`:
+
+```json
+{
+  "runtime": {
+    "workspace": {
+      "cpus": 12,
+      "memory_mib": 24576,
+      "storage_mib": 20480
+    },
+    "evaluation": {
+      "max_parallel_evaluations": 3,
+      "max_parallel_model_requests": 16
+    },
+    "vm_tier": "memory-large"
+  }
+}
+```
+
+When `runtime` is omitted, hosted services apply their default single-run
+envelope (`4 CPU / 4096 MiB / 10240 MiB` workspace, `1` evaluation slot, `4`
+parallel model requests, `"standard"` tier). When `runtime` is present, omitted
+subfields inherit those defaults and are checked against the allowlisted
+`vm_tier` ceiling:
+
+| `vm_tier` | Max workspace CPUs | Max host memory (`memory_mib`) | Typical hosted class |
+| --- | --- | --- | --- |
+| `standard` | `4` | `8192` | `c7i.xlarge` (`4 vCPU / 8 GiB`) |
+| `large` | `8` | `32768` | `m7i.2xlarge` / `r7i.2xlarge` |
+| `compute-large` | `32` | `65536` | `c7i.4xlarge` / `c7i.8xlarge` |
+| `memory-large` | `32` | `262144` | `r7i.4xlarge` / `r7i.8xlarge` |
+
+Validation fails closed if `workspace` exceeds the selected `vm_tier`, or if
+`workspace.memory_mib + max_parallel_evaluations × evaluation_slot_memory_mib`
+(where one slot is `scorer + max(protected_stages)` or `max(candidate, scorer)`)
+exceeds `vm_tier`'s memory envelope. Offline `problem.py check --runtime docker`
+continues to preflight local Docker capacity against `limits` and
+`protected_stages` only, so authors can still test reference harnesses on smaller
+developer machines.
+
+Research tracks (`track.json`, `kind: "research-track"`, such as
+[`problems/ecdsa-sprint/track.json`](../problems/ecdsa-sprint/track.json)) reuse
+an immutable published problem under `run_limits` (`max_seconds`,
+`max_model_credits`) and may also declare an optional `runtime` block to pin or
+override `workspace`, `evaluation` and `vm_tier` for that track without
+republishing the underlying problem package. Validate either a problem directory
+or a research-track directory with `python3 script/problem.py validate <folder>`.
+
 Capabilities:
 
 | Capability | Guarantee |

@@ -13,6 +13,14 @@ IMAGE = re.compile(r"[a-zA-Z0-9./_:-]+@sha256:[0-9a-f]{64}\Z")
 BASE_CAPABILITIES = ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"]
 CAPABILITIES = [*BASE_CAPABILITIES, "isolated-candidate-subprocess-v1"]
 MIB = 1024**2
+DEFAULT_RUNTIME_WORKSPACE = {"cpus": 4, "memory_mib": 4096, "storage_mib": 10240}
+DEFAULT_RUNTIME_EVALUATION = {"max_parallel_evaluations": 1, "max_parallel_model_requests": 4}
+VM_TIER_ENVELOPES = {
+    "standard": {"max_cpus": 4, "max_memory_mib": 8192},
+    "large": {"max_cpus": 8, "max_memory_mib": 32768},
+    "compute-large": {"max_cpus": 32, "max_memory_mib": 65536},
+    "memory-large": {"max_cpus": 32, "max_memory_mib": 262144},
+}
 
 
 def canonical(value):
@@ -105,11 +113,119 @@ def dependency_downloads(recipe, folder):
     return expanded
 
 
+def evaluation_slot_memory_mib(limits, protected_stages):
+    if protected_stages:
+        return limits["scorer"]["memory_mib"] + max(stage["limits"]["memory_mib"] for stage in protected_stages.values())
+    return max(limits["candidate"]["memory_mib"], limits["scorer"]["memory_mib"])
+
+
+def check_runtime_envelope(runtime_cfg, *, slot_memory_mib=0):
+    tier = runtime_cfg["vm_tier"]
+    envelope = VM_TIER_ENVELOPES[tier]
+    workspace = runtime_cfg["workspace"]
+    if workspace["cpus"] > envelope["max_cpus"] or workspace["memory_mib"] > envelope["max_memory_mib"]:
+        raise ValueError(
+            f"runtime.vm_tier {tier!r} supports at most {envelope['max_cpus']} workspace cpus and "
+            f"{envelope['max_memory_mib']} MiB workspace memory.")
+    if slot_memory_mib > 0:
+        slots = runtime_cfg["evaluation"]["max_parallel_evaluations"]
+        combined_mib = workspace["memory_mib"] + slots * slot_memory_mib
+        if combined_mib > envelope["max_memory_mib"]:
+            raise ValueError(
+                f"runtime.vm_tier {tier!r} ({envelope['max_memory_mib']} MiB) cannot fit workspace "
+                f"({workspace['memory_mib']} MiB) plus {slots} parallel evaluation slot(s) "
+                f"({slot_memory_mib} MiB each = {combined_mib} MiB total).")
+
+
+def runtime_resources(raw, *, base=None, slot_memory_mib=0):
+    """Validate optional live hosted workspace, concurrency and host VM-tier declarations."""
+    if raw is None:
+        if base is None:
+            return None
+        resolved = {
+            "workspace": dict(base["workspace"]),
+            "evaluation": dict(base["evaluation"]),
+            "vm_tier": base["vm_tier"],
+        }
+        check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib)
+        return resolved
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("runtime must be a nonempty object when declared.")
+    fields(raw, [], ["workspace", "evaluation", "vm_tier"])
+    ws_raw = raw.get("workspace")
+    if ws_raw is not None:
+        if not isinstance(ws_raw, dict) or not ws_raw:
+            raise ValueError("runtime.workspace must be a nonempty object when declared.")
+        fields(ws_raw, [], ["cpus", "memory_mib", "storage_mib"])
+    workspace = {**(base["workspace"] if base else DEFAULT_RUNTIME_WORKSPACE), **(ws_raw or {})}
+    integer(workspace["cpus"], 1, 1024, "runtime.workspace.cpus")
+    integer(workspace["memory_mib"], 64, 1048576, "runtime.workspace.memory_mib")
+    integer(workspace["storage_mib"], 256, 1048576, "runtime.workspace.storage_mib")
+    ev_raw = raw.get("evaluation")
+    if ev_raw is not None:
+        if not isinstance(ev_raw, dict) or not ev_raw:
+            raise ValueError("runtime.evaluation must be a nonempty object when declared.")
+        fields(ev_raw, [], ["max_parallel_evaluations", "max_parallel_model_requests"])
+    evaluation = {**(base["evaluation"] if base else DEFAULT_RUNTIME_EVALUATION), **(ev_raw or {})}
+    integer(evaluation["max_parallel_evaluations"], 1, 64, "runtime.evaluation.max_parallel_evaluations")
+    integer(evaluation["max_parallel_model_requests"], 1, 64, "runtime.evaluation.max_parallel_model_requests")
+    vm_tier = raw.get("vm_tier", base["vm_tier"] if base else "standard")
+    if not isinstance(vm_tier, str) or vm_tier not in VM_TIER_ENVELOPES:
+        allowed = ", ".join(VM_TIER_ENVELOPES)
+        raise ValueError(f"runtime.vm_tier must be one of: {allowed}.")
+    resolved = {"workspace": workspace, "evaluation": evaluation, "vm_tier": vm_tier}
+    check_runtime_envelope(resolved, slot_memory_mib=slot_memory_mib)
+    return resolved
+
+
+def research_track(folder, author, *, problem_env=None):
+    """Validate an operator research-track policy (track.json) reusing a published problem."""
+    if (folder / "definition.json").exists():
+        raise ValueError("A research track directory must not also contain definition.json.")
+    track = author.json_read(folder / "track.json")
+    fields(track, ["schema_version", "kind", "id", "title", "description", "problem", "run_limits"], ["runtime"])
+    if type(track["schema_version"]) is not int or track["schema_version"] != 1:
+        raise ValueError("track.json requires schema_version 1.")
+    if track["kind"] != "research-track":
+        raise ValueError("track.json kind must be 'research-track'.")
+    if not isinstance(track["id"], str) or not author.IDENTIFIER.fullmatch(track["id"]):
+        raise ValueError("Invalid track id.")
+    for key, maximum in (("title", 512), ("description", 16384)):
+        if not isinstance(track[key], str) or not 0 < len(track[key].encode()) <= maximum:
+            raise ValueError(f"Invalid track {key}.")
+    problem_ref = track["problem"]
+    fields(problem_ref, ["id", "release", "contract_sha256"])
+    for key in ("id", "release"):
+        if not isinstance(problem_ref[key], str) or not author.IDENTIFIER.fullmatch(problem_ref[key]):
+            raise ValueError(f"Invalid track problem.{key}.")
+    if not isinstance(problem_ref["contract_sha256"], str) or not HASH.fullmatch(problem_ref["contract_sha256"]):
+        raise ValueError("track problem.contract_sha256 must be a 64-character lowercase SHA-256 hex digest.")
+    limits_ref = track["run_limits"]
+    fields(limits_ref, ["max_seconds", "max_model_credits"], ["max_model_tokens"])
+    max_seconds = integer(limits_ref["max_seconds"], 1, 86400, "run_limits.max_seconds")
+    max_credits = integer(limits_ref["max_model_credits"], 1, 10000, "run_limits.max_model_credits")
+    run_limits = {"max_seconds": max_seconds, "max_model_credits": max_credits}
+    if "max_model_tokens" in limits_ref:
+        tokens = limits_ref["max_model_tokens"]
+        if tokens is not None:
+            integer(tokens, 1, 10**12, "run_limits.max_model_tokens")
+        run_limits["max_model_tokens"] = tokens
+    slot_memory = (evaluation_slot_memory_mib(problem_env["limits"], problem_env["protected_stages"])
+                   if problem_env else 0)
+    base_runtime = problem_env.get("runtime") if problem_env else None
+    resolved_runtime = runtime_resources(track.get("runtime"), base=base_runtime, slot_memory_mib=slot_memory)
+    return {
+        **track,
+        "run_limits": run_limits,
+        "runtime": resolved_runtime,
+    }
+
+
 def environment(folder, author):
     path = folder / "environment.json"
     value = author.json_read(path) if path.exists() else {"version": 1}
     fields(value, ["version"], ["requirements", "limits", "dependencies", "artifact", "score",
-                               "verification_gaps", "protected_stages"])
+                               "verification_gaps", "protected_stages", "runtime"])
     if type(value["version"]) is not int or value["version"] != 1:
         raise ValueError("environment.json requires version 1.")
     requirement = value.get("requirements", {})
@@ -191,8 +307,11 @@ def environment(folder, author):
         prepared[name] = {**stage, "limits": limit, "protocol": protocol,
                          "transfer_max_bytes": integer(stage.get("transfer_max_bytes", 64 * MIB), 1, 8 * 1024**3, name + ".transfer_max_bytes"),
                          "transfer_max_files": integer(stage.get("transfer_max_files", 2000), 1, 50000, name + ".transfer_max_files")}
+    slot_memory = evaluation_slot_memory_mib(limits, prepared)
+    runtime_cfg = runtime_resources(value.get("runtime"), slot_memory_mib=slot_memory)
     return {"version": 1, "requirements": requirement, "limits": limits, "protected_stages": prepared,
-            "artifact": artifact, "score": score, "dependencies": deps, "verification_gaps": gaps}
+            "artifact": artifact, "score": score, "dependencies": deps, "verification_gaps": gaps,
+            "runtime": runtime_cfg}
 
 
 def check_dockerfile(path, *, dependencies=False):

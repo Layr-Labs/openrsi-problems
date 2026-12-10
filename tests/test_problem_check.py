@@ -1236,6 +1236,73 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verification gaps"):
             delivery.publish(directory, self.source, private, self.root / "other-store", author)
 
+    def test_environment_and_track_runtime_envelopes_fail_closed_on_tier_overflow(self):
+        self.assertIsNone(self.env["runtime"])
+        path = self.source / "environment.json"
+        base = json.loads(path.read_text())
+
+        # Heavy protected-stage problem (10 GiB stage + 2 GiB scorer = 12 GiB/slot) x 3 slots + 24 GiB workspace = 60 GiB.
+        heavy = {
+            **base,
+            "requirements": {
+                **base.get("requirements", {}),
+                "capabilities": contract.CAPABILITIES,
+            },
+            "limits": {
+                **base.get("limits", {}),
+                "scorer": {"memory_mib": 2048, "timeout_seconds": 1200, "cpus": 2},
+            },
+            "protected_stages": {
+                "proof": {
+                    "command": ["python", "/opt/problem/proof.py"],
+                    "limits": {"memory_mib": 10240, "cpus": 4, "timeout_seconds": 1800},
+                }
+            },
+            "runtime": {
+                "workspace": {"cpus": 16, "memory_mib": 24576, "storage_mib": 32768},
+                "evaluation": {"max_parallel_evaluations": 3, "max_parallel_model_requests": 16},
+                "vm_tier": "memory-large",
+            },
+        }
+        author.write_json(path, heavy)
+        parsed = contract.environment(self.source, author)
+        self.assertEqual(parsed["runtime"]["vm_tier"], "memory-large")
+        self.assertEqual(parsed["runtime"]["workspace"]["memory_mib"], 24576)
+        self.assertEqual(parsed["runtime"]["evaluation"]["max_parallel_evaluations"], 3)
+
+        # Offline Docker check preflights local Docker against offline limits/stages, not hosted workspace size.
+        local_docker = {
+            "backend": "docker", "os": "linux", "architecture": "arm64",
+            "capabilities": contract.CAPABILITIES, "memory_mib": 16384, "cpus": 8,
+            "local_free_disk_mib": 4096,
+        }
+        self.assertEqual(contract.compatibility(parsed, local_docker), [])
+
+        # Fitting 60 GiB combined (24 GiB workspace + 3 x 12 GiB slots) into "large" (32 GiB) must fail closed.
+        overflow = copy.deepcopy(heavy)
+        overflow["runtime"]["vm_tier"] = "large"
+        overflow["runtime"]["workspace"]["cpus"] = 8
+        author.write_json(path, overflow)
+        with self.assertRaisesRegex(ValueError, "vm_tier"):
+            contract.environment(self.source, author)
+
+        # Track-level runtime overrides inherit problem runtime defaults and re-verify combined slot memory.
+        author.write_json(path, heavy)
+        problem_env = contract.environment(self.source, author)
+        track_dir = self.root / "heavy-track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
+        base_track = author.json_read(track_dir / "track.json")
+        inherited = contract.research_track(track_dir, author, problem_env=problem_env)
+        self.assertEqual(inherited["runtime"], problem_env["runtime"])
+
+        author.write_json(track_dir / "track.json", {
+            **base_track,
+            "runtime": {"evaluation": {"max_parallel_evaluations": 4}, "vm_tier": "compute-large"},
+        })
+        # 24576 + 4 * 12288 = 73728 MiB > 65536 MiB ("compute-large") -> rejected.
+        with self.assertRaisesRegex(ValueError, "compute-large"):
+            contract.research_track(track_dir, author, problem_env=problem_env)
+
 
 if __name__ == "__main__":
     unittest.main()

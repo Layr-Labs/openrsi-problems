@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("problem_authoring", ROOT / "script/problem.py")
 author = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(author)
+contract_spec = importlib.util.spec_from_file_location("check_contract", ROOT / "script/check_contract.py")
+contract = importlib.util.module_from_spec(contract_spec)
+contract_spec.loader.exec_module(contract)
 
 
 class AuthoringTests(unittest.TestCase):
@@ -171,6 +174,60 @@ class AuthoringTests(unittest.TestCase):
         (self.source / "checks.json").write_text('{"version":1,"version":2}')
         with self.assertRaisesRegex(ValueError, "Duplicate JSON"):
             author.validate(self.source)
+
+    def test_research_tracks_and_runtime_resources_validate(self):
+        tracks = [path.parent for group in ("problems", "beta")
+                  for path in (ROOT / group).glob("*/track.json")]
+        self.assertIn(ROOT / "problems/ecdsa-sprint", tracks)
+        for folder in tracks:
+            with self.subTest(track=folder.name):
+                parsed = contract.research_track(folder, author)
+                self.assertEqual(parsed["kind"], "research-track")
+                status, output = author.run_command(
+                    [sys.executable, str(ROOT / "script/problem.py"), "validate", str(folder)])
+                self.assertEqual(status, 0, output)
+                payload = json.loads(output)
+                self.assertTrue(payload["valid"])
+                self.assertEqual(payload["track_id"], parsed["id"])
+
+        track_dir = self.root / "track"
+        shutil.copytree(ROOT / "problems/ecdsa-sprint", track_dir)
+        base_track = author.json_read(track_dir / "track.json")
+        author.write_json(track_dir / "track.json", {
+            **base_track,
+            "runtime": {
+                "workspace": {"cpus": 8, "memory_mib": 16384, "storage_mib": 20480},
+                "evaluation": {"max_parallel_evaluations": 3, "max_parallel_model_requests": 16},
+                "vm_tier": "compute-large",
+            },
+        })
+        parsed = contract.research_track(track_dir, author)
+        self.assertEqual(parsed["runtime"]["vm_tier"], "compute-large")
+        self.assertEqual(parsed["runtime"]["workspace"]["cpus"], 8)
+        self.assertEqual(parsed["runtime"]["evaluation"]["max_parallel_evaluations"], 3)
+
+        # Track directories must not double as standalone problem packages.
+        author.write_json(track_dir / "definition.json", {"id": "conflict"})
+        with self.assertRaisesRegex(ValueError, "definition.json"):
+            contract.research_track(track_dir, author)
+        status, _ = author.run_command(
+            [sys.executable, str(ROOT / "script/problem.py"), "validate", str(track_dir)])
+        self.assertNotEqual(status, 0)
+        (track_dir / "definition.json").unlink()
+
+        for bad_runtime in (
+            {},
+            {"vm_tier": "arbitrary-ec2-metal"},
+            {"workspace": {"cpus": 8, "memory_mib": 4096}, "vm_tier": "standard"},
+            {"workspace": {"cpus": 4, "memory_mib": 16384}, "vm_tier": "standard"},
+            {"workspace": {"cpus": True}},
+            {"evaluation": {"max_parallel_evaluations": 0}},
+            {"evaluation": {"max_parallel_model_requests": 65}},
+            {"unknown": 1},
+        ):
+            author.write_json(track_dir / "track.json", {**base_track, "runtime": bad_runtime})
+            with self.subTest(bad_runtime=bad_runtime), self.assertRaises(ValueError):
+                contract.research_track(track_dir, author)
 
 
 if __name__ == "__main__":
