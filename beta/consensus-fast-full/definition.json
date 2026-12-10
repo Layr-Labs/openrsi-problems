@@ -2,7 +2,7 @@
   "id": "consensus-fast-full",
   "release": "draft-v1",
   "title": "Consensus Fast \u2014 Full Development Track",
-  "description": "Proof-certified one-shot consensus minimizing simulated latency on the consensus-fast-dev-v2 development profile.",
+  "description": "Proof-certified one-shot consensus minimizing simulated latency on the consensus-fast-dev-v5 development profile.",
   "evaluator": {
     "candidate_path": "submission",
     "build": [

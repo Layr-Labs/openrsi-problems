@@ -1,7 +1,7 @@
 {
-  "content/workspace/submission": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
-  "tests/valid": "020ee3722ec0d0e1cbca91c5a15d40b28c6758f2cf738fef03525cd7f00160e4",
-  "tests/invalid-proof": "029857c9520143ff5aabca56d42bfd730c56d8e22da89466b7c353d51bc31e8a",
-  "tests/invalid-certificate": "460b0a9a89adef732164b05f034b27e36ab389f81cd085e20f7c2a1a8bf2b71e",
-  "tests/unexpected-file": "0570d9442b09b9cbfc00ba945e46caff9f9bd3594b0e022f6d73a98671eb2262"
+  "content/workspace/submission": "bbdd9e8475ff25c6d01caefef7e9832ac751eded2fdc65bdd6a538b7d0a35a33",
+  "tests/valid": "bbdd9e8475ff25c6d01caefef7e9832ac751eded2fdc65bdd6a538b7d0a35a33",
+  "tests/invalid-proof": "9e6106c9cd09536f3ecfc3ba52791b40b0b9b074fd682f5ea97ce281a5cb7d18",
+  "tests/invalid-certificate": "fcb88104a55292d41e034b4361d3929ab6f83583ef66ec422493771d92d90260",
+  "tests/unexpected-file": "17d5806f6190fa75ee12dd33b3f38a90421ab3609c00c6568e69e05452d7bba9"
 }
