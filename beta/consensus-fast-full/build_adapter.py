@@ -23,7 +23,9 @@ def main():
     flags = ["gcc", "-std=c11", "-D_GNU_SOURCE", "-O2", "-Wall", "-Wextra",
              "-Werror=implicit-function-declaration",
              "-I", str(src), "-I", str(ADAPTER)]
-    driver = [src / "protocol_layer/driver/driver.c", src / "protocol_layer/driver/toy_builtin.c"]
+    driver = [src / "protocol_layer/driver/driver.c",
+              src / "protocol_layer/driver/confine.c",
+              src / "protocol_layer/driver/toy_builtin.c"]
     subprocess.run(flags + [str(p) for p in common + driver]
                    + [str(ADAPTER / "protocol_worker.c"), "-o", str(OUT / "protocol-worker"),
                       "-lm", "-ldl"], check=True)
