@@ -29,8 +29,15 @@ in `ConsensusSim.Runtime`), and all stage outcomes. Exit codes 125–127 remain
 infrastructure failures.
 
 `protocol_worker.c` is the only adapter binary linked with the original native
-loader (`driver.c` and `toy_builtin.c`). It lives in the protected worker and
-supports both primary and shadow protocol instances. `proxy.c` replaces that
+loader (`driver.c`, `confine.c`, and `toy_builtin.c`). On Linux it installs
+upstream's two-phase seccomp-BPF filter (`confine_prepare` before `dlopen` and
+`confine_enter` via `protocol_lib_open_hooked` before candidate code runs) so
+each worker subprocess cannot open files, create sockets/pipes/processes, or
+signal other processes. It supports both primary and shadow protocol instances.
+To keep 84-run IPC latency within the 1,500-second scenario budget, `score.py`
+and `protocol.py` multiplex all 21 decoys of a scenario in wave batches over
+one protected `protocol` session, running each decoy in its own confined
+`protocol-worker` subprocess across the stage's 4 CPUs. `proxy.c` replaces that
 driver in the trusted simulator and stubs local host-spawning entry points to
 abort if ever called. `build_adapter.py` keeps the upstream runner's scenario
 construction and execution code, excludes its native loader, and checks the
@@ -47,22 +54,25 @@ the platform SDK; it supplies neither another sandbox nor another network servic
 
 ## Limits and remaining qualification
 
-An 8 MiB message carries at most 6 MiB minus 256 bytes of callback fields. This
-fits individual upstream 1 MiB payloads, but a batch of many actions can exceed
-that ceiling. Each protocol session permits at most 1,000,000 exchanges and
-1 GiB output. These development runtime ceilings can reject larger candidate
-workloads even when the baseline fits. They do not change the latency formula.
+An 8 MiB message carries at most 6 MiB minus 256 bytes of callback fields
+(minus 64 bytes per slot in batched per-scenario exchanges). This fits individual
+upstream 1 MiB payloads, though larger action batches or concurrent multi-decoy
+megabyte payloads can exceed that ceiling. Each per-scenario protocol session
+permits at most 1,000,000 exchanges and 1 GiB output. These development runtime
+ceilings can reject larger candidate workloads even when the baseline fits.
+They do not change the latency formula.
 
-The original native driver's 5-second per-call watchdog remains in the worker;
-a compromised native worker could bypass it, and OpenRSI isolates candidate
-execution per run in a protected stage container rather than spawning per-node
-seccomp-BPF hosts inside the worker. The platform independently enforces the
-outer 600-second stage deadline. The trusted scorer rejects a whole scenario
-that exceeds the profile's 1,500-second deadline (`scenario_timeout_s`),
-checking between SDK exchanges so it never interrupts an outstanding request.
-Cleanup can therefore lag the scenario deadline while a bounded exchange
-completes. Transport time is excluded from simulated costs but consumes the
-scenario wall deadline. These differences remain verification gaps.
+The original native driver's 5-second per-call watchdog remains in each
+`protocol-worker` subprocess; a compromised native worker could bypass it, and
+while each decoy subprocess is confined by Linux seccomp-BPF (`confine.c`), all
+21 decoys of a scenario share one protected `protocol` container rather than
+separate containers or per-node hosts. The platform independently enforces the
+outer 1,500-second stage deadline (`scenario_timeout_s`). The trusted scorer
+also rejects a whole scenario that exceeds 1,500 seconds, checking between SDK
+exchanges so it never interrupts an outstanding request. Cleanup can therefore
+lag the scenario deadline while a bounded exchange completes. Transport time is
+excluded from simulated costs but consumes the scenario wall deadline. These
+differences remain verification gaps.
 
 Kernel replay and organizer C origin checks eliminate candidate-built `.c` files
 and imported candidate extensions, but the Lean compiler, kernel-derived

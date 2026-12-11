@@ -179,7 +179,8 @@ with a reset sequence inside the same scorer. The Python SDK is the reference im
 
 The [Consensus Fast adapter](../beta/consensus-fast-full/stages/README.md) uses
 protected stages for proof processing and candidate callbacks. Its
-[recorded checks](drafts/consensus-fast-full/README.md) and
+[historical v2 recorded checks](drafts/consensus-fast-full/README.md) preserve
+the retired v2 baseline reports while linking to the current v5 adapter, and its
 [runtime requirements](../beta/consensus-fast-full/RUNTIME.md) retain the tested
 source identities and upstream trust, timing and redistribution gaps.
 The small platform example does not qualify another problem's workload.

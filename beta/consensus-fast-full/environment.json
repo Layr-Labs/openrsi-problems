@@ -117,6 +117,9 @@
       "cpus": 1
     }
   },
+  "runtime": {
+    "vm_tier": "large"
+  },
   "artifact": {
     "format": "UTF-8 JSON object with exactly version=1 and files={canonical Lean module path: UTF-8 source}. No binary outputs, scores or verification receipts; bounded parsing in submission_io.py.",
     "schema_version": "1",
@@ -131,8 +134,8 @@
   "verification_gaps": [
     "The released Mac attested runtime does not implement protected stages. Passing Docker authoring checks would not establish Mac attested compatibility.",
     "Publication archive export and the 2 GiB compressed package limit remain unqualified. Use --local-only for development checks; successful cached builds or early stages alone do not establish full evaluation success.",
-    "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange, including action lists. This fits individual upstream 1 MiB payloads, but larger action batches may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per run are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
-    "Upstream per-callback 5-second checks run with the native driver inside the protected worker; the broker enforces the outer stage deadline. The per-call checks are not independently trusted against a compromised native worker, and OpenRSI isolates candidate execution per run in a protected container rather than per-node seccomp-BPF hosts inside the worker. Transport time is excluded from simulated cost but consumes the 1500-second per-scenario wall deadline. Callback timing and host-runtime budgets need qualification.",
+    "The adapter carries up to 6 MiB minus 256 bytes of encoded callback fields per exchange (minus 64 bytes per slot in batched per-scenario exchanges), including action lists. This fits individual upstream 1 MiB payloads, but larger action batches or concurrent multi-decoy megabyte payloads may exceed the platform message ceiling. The 1000000-exchange and 1 GiB total-output ceilings per scenario session are additional development runtime limits, not changes to the latency formula. Baseline measurements do not qualify every possible candidate workload.",
+    "Upstream per-callback 5-second checks run with the native driver inside each seccomp-BPF-confined protocol-worker subprocess; the broker enforces the outer 1500-second stage deadline. The per-call checks are not independently trusted against a compromised native worker. To keep 84-run IPC overhead within the 1500-second scenario budget, all 21 decoys of a scenario share one protected protocol container in separate seccomp-BPF-confined (confine.c) protocol-worker subprocesses rather than 21 separate containers or per-node hosts. Transport time is excluded from simulated cost but consumes the 1500-second per-scenario wall deadline. Callback timing and host-runtime budgets need qualification.",
     "Audit runs upstream declaration-only kernel replay (verifier/Replay.lean) and regenerates ConsensusSim.Adapter C from replayed declarations while checking organizer/dependency C origins against simulator/ORGANIZER_C.json. The Lean compiler, kernel-derived recursor translation, native C compiler, and Lean runtime remain trusted; no proof-to-executable equivalence is claimed. See resources/upstream/docs/verifier-provenance.md and resources/upstream/docs/THREAT-MODEL.md.",
     "Although the upstream repository (Layr-Labs/consensus-fast-public) is public, it contains no LICENSE/COPYING/NOTICE file and GitHub license metadata is null; licenses for the imported formalization (async_lean) and simulator (BFT_simulator) are unverified. Redistribution permissions remain unresolved and no publication or signing is authorized."
   ],
@@ -210,8 +213,8 @@
       "limits": {
         "memory_mib": 10240,
         "cpus": 4,
-        "timeout_seconds": 600,
-        "pids": 256,
+        "timeout_seconds": 1500,
+        "pids": 512,
         "tmp_mib": 1024
       },
       "protocol": {

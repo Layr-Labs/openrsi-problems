@@ -195,18 +195,30 @@ Capabilities:
 
 Unknown capabilities fail before preparation. Scorers that execute candidate
 programs while protecting an auditor or simulator must declare
-`protected_stages` and use the supported isolation API. Interactive evaluation
+`protected_stages` and use the supported isolation API. In the offline authoring
+checker (`problem.py check`) and the released Mac VM, interactive evaluation
 **from the participant harness**, hard scratch quotas, and this new stage API
-inside the released Mac VM remain unsupported. A protected-stage Docker check
-retains that publication/qualification gap.
+remain unsupported. A protected-stage Docker check retains that
+publication/qualification gap.
 
 The initial problem workspace is optional and separate from the participant's
 harness. Preparing evaluator dependencies does not automatically install solver
 tools in arbitrary harness images. Authors can use the same prepared image for
 their reference harness and document the tools available to harness authors.
-The current offline check supplies no feedback service or model access. Existing
-problems using `evaluator.research` receive an explicit unsupported result,
-instead of a partial pass that silently omits interactive evaluation.
+
+Offline `problem.py check` supplies no feedback service or model access;
+problems declaring `evaluator.research` receive an explicit unsupported result
+instead of a partial pass that silently omits interactive evaluation. Hosted
+`openrsi-space-verifier` package runs remain **one-shot by default**
+(`interactive_evaluation: false`, with `task.json` reporting
+`"interactive": false`). Operators may **explicitly opt in**
+(`interactive_evaluation: true`) to host-brokered interactive `/evaluate` for
+packages without `evaluator.research` whose `score.py` safely runs public dev
+grading without exposing held-out final secrets (for example,
+`consensus-fast-full` when `CONSENSUS_SEED_KEY` is absent). Packages declaring
+`evaluator.research` fail closed when `interactive_evaluation: true` rather than
+silently substituting final `score.py`, and hosted interactive runs still
+perform an independent final grading pass after the harness exits.
 
 ## Dependencies
 

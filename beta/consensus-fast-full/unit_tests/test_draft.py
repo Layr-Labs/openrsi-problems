@@ -139,6 +139,7 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(env["score"]["direction"], "minimize")
         self.assertEqual(env["score"]["unit"], "nanoseconds")
         self.assertEqual(env["artifact"]["max_bytes"], submission_io.MAX_ARTIFACT)
+        self.assertEqual(env["runtime"], {"vm_tier": "large"})
         dependency_lock = json.loads((ROOT / "dependency-lock.json").read_text())
         self.assertEqual(dependency_lock["dependencies"], env["dependencies"])
         lock = json.loads((UPSTREAM / "lake-manifest.json").read_text())
@@ -293,6 +294,23 @@ class AggregationTests(unittest.TestCase):
             node["commit"] = 49_999_999
         with self.assertRaisesRegex(ValueError, "floor"):
             evaluate.aggregate(below_floor, self.scenario, self.profile, self.seed)
+
+    def test_non_schema_2_profile_rejected(self):
+        worst, detail = evaluate.aggregate(self.records, self.scenario, self.profile, self.seed)
+        for bad_version in (1, 0, 3, None):
+            bad_profile = deepcopy(self.profile)
+            if bad_version is None:
+                bad_profile.pop("schema_version", None)
+            else:
+                bad_profile["schema_version"] = bad_version
+            with self.subTest(schema_version=bad_version):
+                with self.assertRaisesRegex(ValueError, "schema_version") as ctx:
+                    score.aggregate_profile(bad_profile, [worst] * 4, [detail] * 4, evaluate)
+                self.assertNotIsInstance(ctx.exception, score.Rejected)
+                with self.assertRaisesRegex(ValueError, "schema_version") as sim_ctx:
+                    score.simulate(None, Path("libprotocol.so"), Path("."), bad_profile,
+                                   evaluate, RuntimeError)
+                self.assertNotIsInstance(sim_ctx.exception, score.Rejected)
 
 
 if __name__ == "__main__":
