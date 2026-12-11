@@ -17,7 +17,11 @@ installs no packages.
 [`environment.json`](environment.json) is authoritative. It declares hosted
 `"runtime": {"vm_tier": "large"}` (8 vCPUs / 32 GiB host envelope, fitting the
 1 CPU / 512 MiB workspace, one 5 CPU / 12,288 MiB evaluator slot, and 2,048 MiB
-host overhead = 5 CPUs / 14,848 MiB). The largest protected
+host overhead = 5 CPUs / 14,848 MiB). On hosted `openrsi-space-verifier`,
+`consensus-fast-full` is intended to run with opt-in interactive `/evaluate`
+(`interactive_evaluation: true`) grading against public dev seeds (when
+`CONSENSUS_SEED_KEY` is absent) within that 1-slot `large` budget; final
+grading remains an independent pass after the harness exits. The largest protected
 stage allocation is 10 GiB RAM and four CPUs. The trusted scorer has a
 12,000-second deadline; individual proof (1,800s), audit/replay (900s),
 extraction (1,250s), compilation (1,200s), and protocol (1,500s per scenario,
