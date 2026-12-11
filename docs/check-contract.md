@@ -22,7 +22,11 @@ uv run --locked python script/problem.py run-draft problems/my-problem
 
 These commands retain source identities, results and logs without exporting
 publication archives. They require no Mac app or VM. A passing local report is
-review evidence, not a publishable package or attestation qualification.
+review evidence, not a publishable package or attestation qualification. For
+metered local harness runs (with optional interactive `/evaluate`) against a
+local `openrsi-problem-v1` directory, `openrsi-space local run --problem-dir`
+delegates container execution to `dungeness run-package` (recording
+`evidence: "local-development"` only).
 
 ## Publication preparation
 
@@ -208,17 +212,26 @@ their reference harness and document the tools available to harness authors.
 
 Offline `problem.py check` supplies no feedback service or model access;
 problems declaring `evaluator.research` receive an explicit unsupported result
-instead of a partial pass that silently omits interactive evaluation. Hosted
-`openrsi-space-verifier` package runs remain **one-shot by default**
-(`interactive_evaluation: false`, with `task.json` reporting
-`"interactive": false`). Operators may **explicitly opt in**
-(`interactive_evaluation: true`) to host-brokered interactive `/evaluate` for
-packages without `evaluator.research` whose `score.py` safely runs public dev
-grading without exposing held-out final secrets (for example,
-`consensus-fast-full` when `CONSENSUS_SEED_KEY` is absent). Packages declaring
-`evaluator.research` fail closed when `interactive_evaluation: true` rather than
-silently substituting final `score.py`, and hosted interactive runs still
-perform an independent final grading pass after the harness exits.
+instead of a partial pass that silently omits interactive evaluation.
+
+`dungeness run-package` is the shared execution engine for `openrsi-problem-v1`
+packages (used by local `openrsi-space` runs and aligned with hosted
+`openrsi-space-verifier` package runs). Package runs remain **one-shot by
+default** (`interactive_evaluation.enabled: false`, with `task.json` reporting
+`"interactive": false`). Callers may **explicitly opt in**
+(`interactive_evaluation.enabled: true`) to interactive `/evaluate` routed
+through Dungeness's existing `gateway_evaluator.py` (`stateless-evaluator-v1`
+host bridge) for packages without `evaluator.research` whose `score.py` safely
+runs public dev grading without held-out final secrets (for example,
+`consensus-fast-full` when `CONSENSUS_SEED_KEY` is absent). Both code-level
+safety gates fail closed:
+- Packages declaring `evaluator.research` fail closed when interactive
+  evaluation is requested (no override or silent substitution of final
+  `score.py`) until the pluggable `research` backend is supported.
+- Interactive runs carrying held-out final grading secrets (`final_scorer_env`
+  non-empty) fail closed so secrets never cross into interactive evaluation.
+- All interactive containers are torn down before an independent final grading
+  pass on the frozen candidate computes the authoritative result.
 
 ## Dependencies
 
