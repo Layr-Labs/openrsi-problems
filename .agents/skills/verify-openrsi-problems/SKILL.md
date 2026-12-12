@@ -36,6 +36,7 @@ make verify
 - The `duplicate-authorized-skip` fault uses synthetic unittest output. It checks that verification rejects a repeated Consensus skip and names the test.
 - The `final-sweep-failure` fault calls the verifier's final sweep-and-discard step in a disposable directory and simulates a sweep failure. It checks that the run fails, records the sweep error, and keeps the diagnostic archive byte for byte. This fault runs without Docker.
 - The `republish-retired-release` fault publishes the checked Echo 42 delivery to a second disposable store and retires it with `publish-problem.py retire`. It then offers the same id and release with one more file in the package. `release-prepared` must exit 1 with `Release was already published with different contents`. The catalog must stay empty, `history.json` must keep its bytes, and the store must hold only the first archive.
+- The `commit-golf-score-ceiling` fault removes the product ceiling in a scratch copy. The offline scorer test must fail because the changed scorer accepts a product one above the safe integer ceiling. This fault runs without Docker.
 - The pinned ECDSA scorer derives its test cases from the submission. This loop does not test ECDSA.
 
 ## Evidence

@@ -294,6 +294,23 @@ class Verification:
                    and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
                    "The child check reported the corrupt dependency manifest cleanly.")
 
+    def prove_commit_golf_score_ceiling(self, scratch):
+        name = "commit-golf-score-ceiling"
+        source = scratch / name
+        shutil.copytree(ROOT / "beta/commit.golf", source, ignore=shutil.ignore_patterns("__pycache__"))
+        scoring = source / "upstream/verifier/scoring.py"
+        original = scoring.read_text()
+        ceiling = "if max(size, cycles, score) > MAX_SCORE:"
+        require(original.count(ceiling) == 1, "Commit Golf scorer no longer has the expected product ceiling.")
+        scoring.write_text(original.replace(ceiling, "if max(size, cycles) > MAX_SCORE:"))
+        test = "EvaluatorTests.test_score_ceiling"
+        code, log = self.run(f"fault-{name}", [PYTHON, "-B", "tests/test_commit_golf.py", test],
+                             env={"OPENRSI_COMMIT_GOLF_DIR": source})
+        self.proof(name, code == 1 and f"FAIL: test_score_ceiling (__main__.{test})" in log
+                   and "score ceiling accepted an out-of-range product" in log
+                   and "'score': 9007199254740992" in log and "FAILED (failures=1)" in log,
+                   "The scorer test rejected acceptance of a product above the safe integer ceiling.")
+
     def prove_republish_retired(self, scratch, echo_delivery):
         name = "republish-retired-release"
         directory = scratch / "republish-retired"
@@ -410,6 +427,7 @@ class Verification:
         self.prove_final_sweep_failure(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
         self.prove_republish_retired(scratch, echo_delivery)
+        self.prove_commit_golf_score_ceiling(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
         fake = bin_dir / "docker"
