@@ -1,0 +1,9 @@
+/SOURCES.json
+/upstream/
+/content/workspace/
+/tests/baseline/
+/tests/artifact-mismatch/
+/tests/score-over-limit/
+/tests/step-09-tagged-128b-salt/
+/tests/disallowed-axiom/
+/tests/unchecked-declaration/

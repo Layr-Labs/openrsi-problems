@@ -1,0 +1,11 @@
+{
+  "id": "commit.golf",
+  "release": "v1",
+  "title": "commit.golf (product track)",
+  "description": "Make a hiding vector commitment cheaper to produce and open, with a Lean proof of correctness and security.",
+  "evaluator": {
+    "candidate_path": "submission",
+    "build": ["python3", "/opt/commit-golf/build.py"],
+    "score": ["python3", "/opt/commit-golf/score.py"]
+  }
+}

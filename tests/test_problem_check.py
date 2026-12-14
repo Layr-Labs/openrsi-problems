@@ -882,19 +882,29 @@ class CheckTests(unittest.TestCase):
             def open(self, *args, **kwargs):
                 return io.BytesIO(data)
         cache = self.root / "cache"
-        with patch.object(checker.urllib.request, "build_opener", return_value=Opener()):
+        opener = Opener()
+        with patch.object(checker.urllib.request, "build_opener", return_value=opener):
             checker.downloads({"downloads": [item]}, cache, self.root / "first")
+        self.assertIn(("User-Agent", "openrsi-problem-check/1.0"), opener.addheaders)
         with patch.object(checker.urllib.request, "build_opener") as opener:
             checker.downloads({"downloads": [item]}, cache, self.root / "second")
             opener.return_value.open.assert_not_called()
         (cache / item["sha256"]).write_bytes(b"tampered cache")
         class BadOpener:
             def open(self, *args, **kwargs):
-                return io.BytesIO(b"wrong response")
+                return io.BytesIO(data[:-1])
         with patch.object(checker.urllib.request, "build_opener", return_value=BadOpener()):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 checker.downloads({"downloads": [item]}, cache, self.root / "third")
         self.assertFalse((self.root / "third/toolchain.tar").exists())
+        for status in (404, 429):
+            with self.subTest(status=status), patch.object(checker.urllib.request, "build_opener") as opener:
+                request = opener.return_value.open
+                request.side_effect = checker.urllib.error.HTTPError(item["url"], status, "failed", {}, None)
+                with self.assertRaises(checker.urllib.error.HTTPError):
+                    checker.downloads({"downloads": [item]}, cache, self.root / f"failed-{status}")
+                request.assert_called_once()
+                self.assertFalse((self.root / f"failed-{status}/toolchain.tar").exists())
 
     def test_cache_manifest_and_architecture_filter(self):
         data = b"official cached artifact"

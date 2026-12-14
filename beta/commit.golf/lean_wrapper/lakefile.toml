@@ -1,0 +1,17 @@
+name = "CommitGolfVerifier"
+
+[[require]]
+name = "Comparator"
+path = "/opt/commit-golf-dependencies/sources/comparator"
+
+[[lean_lib]]
+name = "Targets"
+
+[[lean_exe]]
+name = "commit-golf-verify"
+root = "Verify"
+
+[[lean_exe]]
+name = "commit-golf-fastcheck"
+root = "FastCheck"
+supportInterpreter = true
