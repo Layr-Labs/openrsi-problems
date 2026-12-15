@@ -24,7 +24,7 @@ resources, evaluator source, package definition, and examples.
 The manager downloads signed releases from the configured catalog;
 solvers do not need to clone this repository.
 
-## ECDSA dev package
+## ECDSA execution package
 
 ECDSA Fail and Sprint share one archive. The [build recipe](packages/ecdsa.fail/package-dev-v1/build.py)
 uses the evaluator and scaffold revisions pinned by the original problem publisher.
@@ -38,9 +38,11 @@ uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py ecdsa-pack
 sha256sum -c packages/ecdsa.fail/package-dev-v1/SHA256SUMS
 ```
 
-After merge, maintainers can attach the verified main-branch artifact to the
-`ecdsa-package-dev-v1` GitHub prerelease. Keep this release immutable. Changes
-to approved inputs require a new release and matching dev approval.
+The [registered contract](packages/ecdsa.fail/package-dev-v1/problem-set.json)
+pins the hosted evaluator and source. Keep the release ID `package-dev-v1` on
+promotion. Renaming it changes the source digest. The archive contains the
+solver inputs and tools. Operators also need the matching hosted evaluator
+image. A fresh Docker build can have a different image ID.
 
 ## Develop and publish
 
