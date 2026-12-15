@@ -19,6 +19,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 import check_contract
+import pinned_source
 import problem
 import problem_check
 import problem_delivery
@@ -27,6 +28,11 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+SPRINT = ROOT / "problems/ecdsa-sprint"
+INVALID_ACCEPTANCE_ANCHOR = 'Path("/output/result.json").write_text'
+INVALID_ACCEPTANCE_PATCH = 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + INVALID_ACCEPTANCE_ANCHOR
+GRADE_DRIFT_ANCHOR = "1 if correct else 0"
+GRADE_DRIFT_PATCH = '__import__("time").monotonic_ns() // 1000 if correct else 0'
 ARCHIVE_NAMES = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
@@ -404,11 +410,87 @@ class Verification:
                    and archive.is_file() and archive.read_bytes() == original,
                    "A failed final image sweep marked the run failed and kept diagnostic archives intact.")
 
+    def prove_sprint_track_contract_mismatch(self, scratch):
+        name = "sprint-track-contract-mismatch"
+        source = scratch / name
+        shutil.copytree(SPRINT, source)
+        track_path = source / "track.json"
+        track = problem.json_read(track_path)
+        original = track["problem"]["contract_sha256"]
+        track["problem"]["contract_sha256"] = ("1" if original.startswith("0") else "0") + original[1:]
+        problem.write_json(track_path, track)
+        code, log = self.run(f"fault-{name}", [PYTHON, "script/problem.py", "validate", source])
+        self.proof(name, code == 1
+                   and "Track differs from the pinned package contract." in log
+                   and "Traceback" not in log,
+                   "Track validation rejected the mismatched Sprint contract digest.")
+
+    def prove_pinned_source(self, scratch):
+        work = scratch / "pinned-source"
+        problem_root = work / "problem"
+        problem_root.mkdir(parents=True)
+        checkout = work / "upstream"
+        shutil.copytree(ECHO / "content", checkout)
+        expected = problem.digest(pinned_source.local_files(checkout))
+        git_env = {**self.env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_CEILING_DIRECTORIES": str(scratch)}
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(checkout), "-c", "user.name=Verification Probe",
+                 "-c", "user.email=verify@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", *args],
+                env=git_env, text=True, stderr=subprocess.PIPE)
+
+        git("init", "--quiet", "--template=")
+        git("add", ".")
+        git("commit", "--quiet", "--no-gpg-sign", "-m", "Pinned source fixture")
+        revision = git("rev-parse", "HEAD").strip()
+        pin = {"repository": "https://example.invalid/echo-fixture", "revision": revision,
+               "excluded": [], "tree_sha256": ("1" if expected.startswith("0") else "0") + expected[1:]}
+        lock = problem_root / "upstream.lock.json"
+        problem.write_json(lock, pin)
+        target = problem_root / "content/problem/resources/upstream"
+        manifest = target.parent / "SOURCES.json"
+        expected_error = "Upstream tree differs from the pinned checksum; existing files were preserved."
+
+        def run_prepare():
+            saved_git = {key: os.environ.pop(key) for key in list(os.environ) if key.startswith("GIT_")}
+            try:
+                pinned_source.prepare(problem_root, checkout, target, manifest)
+            except ValueError as failure:
+                return str(failure)
+            finally:
+                os.environ.update(saved_git)
+            return ""
+
+        mismatch_error = run_prepare()
+        self.proof("pinned-source-checksum-mismatch",
+                   mismatch_error == expected_error and not target.exists() and not manifest.exists(),
+                   "Pinned source preparation rejected the mismatched checksum without writing files.")
+
+        pin["tree_sha256"] = expected
+        problem.write_json(lock, pin)
+        prepare_error = run_prepare()
+        require(prepare_error == "", f"Valid pinned source fixture failed to prepare: {prepare_error}")
+        manifest_before = manifest.read_bytes()
+        edited = target / "workspace/answer/answer.txt"
+        marker = b"local edit\n"
+        edited.write_bytes(marker)
+        edit_error = run_prepare()
+        self.proof("pinned-source-preserve-edits",
+                   edit_error == expected_error
+                   and edited.read_bytes() == marker
+                   and manifest.read_bytes() == manifest_before,
+                   "Pinned source preparation rejected the modified tree and preserved local edits.")
+
     def prove(self, scratch, arch, catalog, echo_delivery):
         self.prove_head_drift(scratch)
         self.prove_duplicate_authorized_skip()
         self.prove_final_sweep_failure(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
+        self.prove_sprint_track_contract_mismatch(scratch)
+        self.prove_pinned_source(scratch)
         self.prove_republish_retired(scratch, echo_delivery)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
@@ -449,8 +531,8 @@ class Verification:
         shutil.copytree(ADDITION_CHAIN, source)
         scorer = source / "score.py"
         original = scorer.read_text()
-        write = 'Path("/output/result.json").write_text'
-        scorer.write_text(original.replace(write, 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + write))
+        require(INVALID_ACCEPTANCE_ANCHOR in original, "Seeded fault anchor missing in addition-chain score.py.")
+        scorer.write_text(original.replace(INVALID_ACCEPTANCE_ANCHOR, INVALID_ACCEPTANCE_PATCH, 1))
         report = self.check("fault-invalid-acceptance", source, target=arch, expected_exit=1)
         cases = {case["name"]: case for case in report["checks"]}
         self.proof("invalid-acceptance", report["failure_kind"] == "expectation_mismatch"
@@ -461,8 +543,9 @@ class Verification:
         source = scratch / "grade-drift"
         shutil.copytree(ECHO, source)
         scorer = source / "score.py"
-        scorer.write_text(scorer.read_text().replace("1 if correct else 0",
-                          '__import__("time").monotonic_ns() // 1000 if correct else 0'))
+        original = scorer.read_text()
+        require(GRADE_DRIFT_ANCHOR in original, "Seeded fault anchor missing in echo.42 score.py.")
+        scorer.write_text(original.replace(GRADE_DRIFT_ANCHOR, GRADE_DRIFT_PATCH, 1))
         report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
         grades = grade_rows(report).get("correct", [])
         self.proof("grade-drift", report["failure_kind"] == "repeatability_mismatch"
@@ -535,7 +618,9 @@ raise SystemExit(24)
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
             self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
         self.evidence["skips"]["ecdsa-case-selection"] = (
-            "The pinned scorer derives test cases from the submission. This loop does not test ECDSA.")
+            "The loop runs ECDSA process-isolation tests in Docker and validates ECDSA Sprint track binding "
+            "in unit tests and prove mode, but does not execute the pinned ECDSA scorer or qualify its "
+            "submission-derived case selection.")
         protected = self.directory / "protected-delivery"
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)
