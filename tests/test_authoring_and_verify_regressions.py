@@ -318,14 +318,14 @@ class AuthoringRegressionTests(unittest.TestCase):
     @REGRESSION_TEST_SETTINGS
     @given(parent=TOKEN, leaf=TOKEN, separator=st.sampled_from((" ", "'", " - ")))
     def test_prb_035_consensus_points_to_adjacent_prepare_script(self, parent, leaf, separator):
-        pinning = load_script("consensus_pinned_source", ROOT / "beta/consensus-fast-full/pinned_source.py")
+        develop = load_script("consensus_develop", ROOT / "beta/consensus-fast-full/develop.py")
         with TemporaryDirectory() as temporary:
             root = Path(temporary) / parent / f"{leaf}{separator}draft"
             root.mkdir(parents=True)
             for name in ("upstream.lock.json", "develop.py"):
                 shutil.copyfile(ROOT / "beta/consensus-fast-full" / name, root / name)
             with self.assertRaisesRegex(ValueError, "Upstream source is not prepared") as error:
-                pinning.prepare(root)
+                develop.prepare(root)
             _, _, command = str(error.exception).partition(": python3 ")
             self.assertEqual(shlex.split("python3 " + command),
                              ["python3", str(root / "develop.py"), "--upstream", "/path/to/checkout", "prepare"])

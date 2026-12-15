@@ -58,10 +58,10 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def relative(value):
+def relative(value, *, forbidden="\\\0\n\r,"):
     if (not isinstance(value, str) or not value or value.startswith("/")
             or any(part in {"", ".", ".."} for part in value.split("/"))
-            or any(c in value for c in "\\\0\n\r,")):
+            or any(c in value for c in forbidden)):
         raise CheckError(f"Expected a relative path without traversal: {value!r}")
     return Path(value)
 
@@ -96,18 +96,22 @@ def source_files(folder):
     return files
 
 
+def inventory(files):
+    return [{"path": name, "sha256": hashlib.sha256(raw).hexdigest(), "executable": executable}
+            for name, (raw, executable) in sorted(files.items())]
+
+
 def digest(files):
-    inventory = [{"path": name, "sha256": hashlib.sha256(raw).hexdigest(), "executable": executable}
-                 for name, (raw, executable) in sorted(files.items())]
-    return hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(inventory(files), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def copy_files(files, target):
+def copy_files(files, target, *, exclusive=False):
     target.mkdir(parents=True, exist_ok=True)
     for name, (raw, executable) in files.items():
         path = target / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
+        with path.open("xb" if exclusive else "wb") as stream:
+            stream.write(raw)
         path.chmod(0o755 if executable else 0o644)
 
 

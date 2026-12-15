@@ -1,14 +1,14 @@
 """Materialize baseline copies, then call the repository's authoring CLI."""
-import argparse
 import hashlib
 import json
 from pathlib import Path
 import stat
-import subprocess
 import sys
-import pinned_source
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parents[1] / "script"))
+import pinned_source
+
 GENERATED = {
     "content/workspace/submission": None,
     "tests/valid": None,
@@ -33,8 +33,8 @@ def read_tree(folder):
 
 
 def prepare(root=ROOT, upstream=None):
-    pinned_source.prepare(root, upstream)
     resources = root / "content/problem/resources"
+    pinned_source.prepare(root, upstream, resources / "upstream", resources / "SOURCES.json")
     baseline = read_tree(resources / "upstream/submission")
     inventory = json.loads((resources / "SOURCES.json").read_text())["files"]
     pinned = {Path(item["path"]).relative_to("submission"): item["sha256"]
@@ -42,61 +42,11 @@ def prepare(root=ROOT, upstream=None):
     if {name: hashlib.sha256(data).hexdigest() for name, data in baseline.items()} != pinned:
         raise ValueError("Upstream baseline differs from the pinned SOURCES.json inventory.")
 
-    # Inspect every destination before writing anything. Existing edits are never
-    # overwritten; interrupted preparation may safely fill missing files.
-    pending = []
-    for relative, overlay in GENERATED.items():
-        target = root / relative
-        expected = baseline | (read_tree(root / "fixtures" / overlay) if overlay else {})
-        directories = {parent for name in expected for parent in name.parents}
-        for parent in (target, *target.parents):
-            if parent == root:
-                break
-            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
-                raise ValueError(f"Refusing non-directory output: {parent}")
-        if target.exists():
-            for path in target.rglob("*"):
-                name, mode = path.relative_to(target), path.lstat().st_mode
-                if stat.S_ISDIR(mode) and name in directories:
-                    continue
-                if (stat.S_ISREG(mode) and name in expected
-                        and path.read_bytes() == expected[name]):
-                    continue
-                raise ValueError(f"Preserving unexpected or edited generated path: {path}")
-        pending.extend((target / name, data) for name, data in expected.items()
-                       if not (target / name).exists())
-    for path, data in pending:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as stream:
-            stream.write(data)
-        path.chmod(0o644)
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upstream", type=Path,
-                        help="Local Git checkout containing the revision in upstream.lock.json.")
-    parser.add_argument("command", choices=[
-        "prepare", "validate", "test", "check", "run-draft", "review", "register", "attach-check",
-    ])
-    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="authoring CLI options")
-    args = parser.parse_args(argv)
-    if args.command == "prepare" and args.arguments:
-        parser.error("prepare takes no additional arguments")
-    try:
-        prepare(upstream=args.upstream)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"Preparation failed: {error}", file=sys.stderr)
-        return 2
-    if args.command == "prepare":
-        return 0
-    repo = ROOT.parents[1]
-    return subprocess.call(
-        [sys.executable, "-B", str(repo / "script/problem.py"),
-         args.command, str(ROOT), *args.arguments],
-        cwd=repo,
-    )
+    pinned_source.write_trees(root, {
+        relative: baseline | (read_tree(root / "fixtures" / overlay) if overlay else {})
+        for relative, overlay in GENERATED.items()
+    })
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(pinned_source.main(ROOT, prepare))
