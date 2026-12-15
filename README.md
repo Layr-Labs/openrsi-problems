@@ -15,6 +15,23 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 The [ECDSA Sprint track](problems/ecdsa-sprint) reuses published ECDSA with its
 papers under a shared $20 budget and 20-minute research limit.
 
+For local runs against the dev server, ECDSA Fail and Sprint share the
+[complete dev package](packages/ecdsa.fail/package-dev-v1). Use the revision
+pinned in the dev client guide so the package and tools match the server.
+Build the trusted evaluator once from this checkout. Cargo needs network
+access to download the dependencies pinned in its lockfile.
+
+```sh
+docker build --platform linux/amd64 -t openrsi-ecdsa:package-dev-v1 packages/ecdsa.fail/package-dev-v1
+```
+
+Pass `--problem-dir packages/ecdsa.fail/package-dev-v1`,
+`--evaluator-image openrsi-ecdsa:package-dev-v1` and `--interactive-evaluation`
+to `openrsi-space local run`. The package includes a blank workspace.
+The reference circuit is only for
+testing the evaluator. Keep this snapshot immutable and add a new directory
+for the next release.
+
 Experimental sources live under `beta/<problem-id>/`; other sources live under
 `problems/<problem-id>/`. These folders classify source maturity, not publication
 or runtime approval. See [beta problems](beta/README.md).

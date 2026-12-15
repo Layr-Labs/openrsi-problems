@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "constraints": [
+    {
+      "id": "general-purpose-research-harness",
+      "version": 1,
+      "scope": "harness",
+      "rule": "Submit a general-purpose research harness. Do not bundle or preselect problem-specific material in its source, prompts, configuration, dependencies or built image, including ECDSA solutions, solving strategies, papers or research notes from previous runs. Develop the solution during execution using the supplied task and resources.",
+      "exceptions": [
+        "General-purpose research loops, coding agents, model clients, compilers and libraries are allowed when they do not embed a problem-specific solution or strategy.",
+        "Interface adapters may handle task identifiers, paths, protocol parsing and metric names without embedding problem-specific solving material.",
+        "The agent may use problem-supplied resources and discover research material during execution, subject to the task's rules."
+      ]
+    }
+  ]
+}

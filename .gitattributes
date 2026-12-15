@@ -1,1 +1,5 @@
 *.pdf binary
+# Approved source digests include exact bytes, including line endings.
+packages/ecdsa.fail/package-dev-v1/** -text
+packages/ecdsa.fail/package-dev-v1/**/candidate/*.rs linguist-vendored
+packages/ecdsa.fail/package-dev-v1/tests/reference/*.rs linguist-vendored
