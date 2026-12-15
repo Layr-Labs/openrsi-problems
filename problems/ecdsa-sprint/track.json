@@ -6,8 +6,8 @@
   "description": "Develop the best valid ECDSA circuit within 20 minutes and $20 of model usage, shared across all agents. Uses the existing ECDSA problem, blank scaffold, paper library and trusted evaluator.",
   "problem": {
     "id": "ecdsa.fail",
-    "release": "v1",
-    "contract_sha256": "f225a401aebee96e742a6836bb0fd4b55fccbf3e597847c34b1a6d2df0b1addd"
+    "release": "package-dev-v1",
+    "contract_sha256": "2d59620f857749945f3fb8880c39c4cb8f90465a1bac6cee6b54fbb7d7453a6f"
   },
   "run_limits": {
     "max_seconds": 1200,

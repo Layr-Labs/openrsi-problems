@@ -408,6 +408,18 @@ def research_track(folder, author, *, problem_env=None, problem_dir=None):
             integer(tokens, 1, 10**12, "run_limits.max_model_tokens")
         run_limits["max_model_tokens"] = tokens
     track_runtime = declared_runtime(track["runtime"]) if "runtime" in track else None
+    # A prepared package may publish its exact, image-bound problem set
+    # separately from the problem's authoring sources and legacy releases.
+    repo = getattr(author, "ROOT", None)
+    if repo is not None:
+        pin = Path(repo) / "packages" / problem_ref["id"] / problem_ref["release"] / "problem-set.json"
+        if pin.exists():
+            entries = author.json_read(pin)
+            if (not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict)
+                    or entries[0].get("id") != problem_ref["id"]
+                    or entries[0].get("release") != problem_ref["release"]
+                    or digest(entries) != problem_ref["contract_sha256"]):
+                raise ValueError("Track differs from the pinned package contract.")
     release_contract = None
     if problem_env is None:
         problem_env = resolve_bound_problem_env(folder, problem_ref, author, problem_dir=problem_dir)

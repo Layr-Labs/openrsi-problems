@@ -1,0 +1,53 @@
+[
+  {
+    "adapter": "openrsi-problem-v1",
+    "candidate_paths": [
+      "src/point_add"
+    ],
+    "description": "Optimize elliptic-curve point addition. Use evaluate for iterative compiler and scoring feedback. Full statement and references are available at /problem.",
+    "enforcement": {
+      "constraints": [
+        {
+          "id": "general-purpose-research-harness",
+          "scope": "harness",
+          "version": 1
+        }
+      ],
+      "constraints_sha256": "d3bde69cb86124407248e325ca86544b735bca0415e8302bcf7601dfcb94bf0d",
+      "id": "ecdsa-general-purpose",
+      "problem_id": "ecdsa.fail",
+      "version": 1
+    },
+    "evaluator_image": "sha256:7160c8443769eb57235ebc1330b2008a84a2d4b4e9d911900984ceec10e7bfd6",
+    "id": "ecdsa.fail",
+    "judge": {
+      "fields": {
+        "scores": true,
+        "validity": true
+      },
+      "policies": {
+        "scoring": {
+          "version": "openrsi-final-candidate-v1"
+        },
+        "validity": {
+          "version": "openrsi-package-evaluator-v1"
+        }
+      }
+    },
+    "metric": {
+      "direction": "minimize",
+      "kind": "integer",
+      "name": "Toffoli × peak qubits",
+      "unit": ""
+    },
+    "release": "package-dev-v1",
+    "repository": {
+      "commit": "6b98ea4d66cffb941391a6d78cc7f918abe42f9b",
+      "path": "problems/ecdsa.fail",
+      "url": "https://github.com/Layr-Labs/openrsi-problems.git"
+    },
+    "source_sha256": "dfcc2b2d327d836e11274eb984bcef48a426578e945f95e4b40464b56c0230f4",
+    "title": "ECDSA Fail",
+    "verification_gaps": []
+  }
+]

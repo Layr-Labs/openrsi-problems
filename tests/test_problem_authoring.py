@@ -312,8 +312,8 @@ class AuthoringTests(unittest.TestCase):
         release = author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")
         expected = contract.digest(release["problems"])
         self.assertEqual(expected, "f225a401aebee96e742a6836bb0fd4b55fccbf3e597847c34b1a6d2df0b1addd")
-        self.assertEqual(author.json_read(ROOT / "problems/ecdsa-sprint/track.json")["problem"]["contract_sha256"],
-                         expected)
+        self.assertEqual(contract.research_track(self.sprint_track(problem={
+            "id": "ecdsa.fail", "release": "v1", "contract_sha256": expected}), author)["problem"]["release"], "v1")
         problem = {"id": "ecdsa.fail", "release": "v1", "contract_sha256": "0" * 64}
         with self.assertRaisesRegex(ValueError, "contract_sha256 0{64}.*has digest " + expected):
             contract.research_track(self.sprint_track(problem=problem), author)
@@ -322,11 +322,27 @@ class AuthoringTests(unittest.TestCase):
         self.assertNotEqual(status, 0, output)
         self.assertIn(expected, output)
 
-    def test_ecdsa_track_runtime_uses_the_shared_evaluator_budget(self):
+    def test_sprint_matches_the_qualified_execution_package(self):
+        package = ROOT / "packages/ecdsa.fail/package-dev-v1"
+        problem, = author.json_read(package / "problem-set.json")
+        track = contract.research_track(ROOT / "problems/ecdsa-sprint", author)
+        self.assertEqual(track["problem"], {"id": "ecdsa.fail", "release": package.name,
+                                            "contract_sha256": contract.digest([problem])})
+        self.assertEqual(problem["adapter"], "openrsi-problem-v1")
+        self.assertEqual(problem["release"], package.name)
+        self.assertEqual(problem["id"], track["problem"]["id"])
+        self.assertEqual(track["run_limits"], {"max_seconds": 1200, "max_model_credits": 20})
+        changed = {**track["problem"], "contract_sha256": "0" * 64}
+        with self.assertRaisesRegex(ValueError, "pinned package contract"):
+            contract.research_track(self.sprint_track(problem=changed), author)
+
+    def test_legacy_ecdsa_track_runtime_uses_the_shared_evaluator_budget(self):
         # One dev-scorer container (8192 MiB / 4 cpus) serves every slot with a
         # 2048 MiB budget each; the workspace inherits the 4 cpu / 4096 MiB agent.
+        legacy = {"id": "ecdsa.fail", "release": "v1", "contract_sha256":
+                  contract.digest(author.json_read(ROOT / "problems/ecdsa.fail/content/problem/releases/v1.json")["problems"])}
         sprint = {"evaluation": {"max_parallel_evaluations": 1}}
-        parsed = contract.research_track(self.sprint_track(runtime=sprint), author)
+        parsed = contract.research_track(self.sprint_track(problem=legacy, runtime=sprint), author)
         self.assertEqual(parsed["runtime"], sprint)
         status, output = author.run_command(
             [sys.executable, str(ROOT / "script/problem.py"), "validate", str(self.root / "sprint")])
@@ -351,12 +367,12 @@ class AuthoringTests(unittest.TestCase):
             ({"evaluation": {"max_parallel_evaluations": 4}, "vm_tier": "memory-large"}, "8704 MiB required"),
         ):
             with self.subTest(runtime=runtime), self.assertRaisesRegex(ValueError, message):
-                contract.research_track(self.sprint_track(runtime=runtime), author)
+                contract.research_track(self.sprint_track(problem=legacy, runtime=runtime), author)
         for runtime in ({"evaluation": {"max_parallel_evaluations": 2}, "vm_tier": "large"},
                         {"evaluation": {"max_parallel_evaluations": 3}, "vm_tier": "large"},
                         {"evaluation": {"max_parallel_model_requests": 16}}):
             with self.subTest(runtime=runtime):
-                self.assertEqual(contract.research_track(self.sprint_track(runtime=runtime), author)["runtime"],
+                self.assertEqual(contract.research_track(self.sprint_track(problem=legacy, runtime=runtime), author)["runtime"],
                                  runtime)
 
     def test_unknown_shared_evaluator_fails_closed(self):
