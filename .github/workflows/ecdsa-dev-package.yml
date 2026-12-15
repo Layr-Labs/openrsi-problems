@@ -1,0 +1,37 @@
+name: ECDSA dev package
+
+on:
+  pull_request:
+    paths:
+      - packages/ecdsa.fail/package-dev-v1/**
+      - .github/workflows/ecdsa-dev-package.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/ecdsa.fail/package-dev-v1/**
+      - .github/workflows/ecdsa-dev-package.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: "0.12.3"
+          python-version: "3.12"
+      - run: |
+          uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py ecdsa-package-dev-v1.tar
+          sha256sum -c packages/ecdsa.fail/package-dev-v1/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ecdsa-package-dev-v1
+          path: ecdsa-package-dev-v1.tar
+          if-no-files-found: error

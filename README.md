@@ -15,23 +15,6 @@ For persistent local drafts, agent registration and offline Workspace tests, see
 The [ECDSA Sprint track](problems/ecdsa-sprint) reuses published ECDSA with its
 papers under a shared $20 budget and 20-minute research limit.
 
-For local runs against the dev server, ECDSA Fail and Sprint share the
-[complete dev package](packages/ecdsa.fail/package-dev-v1). Use the revision
-pinned in the dev client guide so the package and tools match the server.
-Build the trusted evaluator once from this checkout. Cargo needs network
-access to download the dependencies pinned in its lockfile.
-
-```sh
-docker build --platform linux/amd64 -t openrsi-ecdsa:package-dev-v1 packages/ecdsa.fail/package-dev-v1
-```
-
-Pass `--problem-dir packages/ecdsa.fail/package-dev-v1`,
-`--evaluator-image openrsi-ecdsa:package-dev-v1` and `--interactive-evaluation`
-to `openrsi-space local run`. The package includes a blank workspace.
-The reference circuit is only for
-testing the evaluator. Keep this snapshot immutable and add a new directory
-for the next release.
-
 Experimental sources live under `beta/<problem-id>/`; other sources live under
 `problems/<problem-id>/`. These folders classify source maturity, not publication
 or runtime approval. See [beta problems](beta/README.md).
@@ -40,6 +23,24 @@ Each problem owns its statement, [public constraints](docs/authoring.md#public-c
 resources, evaluator source, package definition, and examples.
 The manager downloads signed releases from the configured catalog;
 solvers do not need to clone this repository.
+
+## ECDSA dev package
+
+ECDSA Fail and Sprint share one archive. The [build recipe](packages/ecdsa.fail/package-dev-v1/build.py)
+uses the evaluator and scaffold revisions pinned by the original problem publisher.
+Only the dev-specific inputs live alongside the recipe. The blank workspace,
+reference circuit, trusted evaluator and matching tools are assembled in CI.
+
+To reproduce the CI artifact locally, run these commands from a clean checkout.
+
+```sh
+uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py ecdsa-package-dev-v1.tar
+sha256sum -c packages/ecdsa.fail/package-dev-v1/SHA256SUMS
+```
+
+After merge, maintainers can attach the verified main-branch artifact to the
+`ecdsa-package-dev-v1` GitHub prerelease. Keep this release immutable. Changes
+to approved inputs require a new release and matching dev approval.
 
 ## Develop and publish
 
