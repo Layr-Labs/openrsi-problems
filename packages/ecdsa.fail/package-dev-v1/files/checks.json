@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "dockerfile": "Dockerfile",
+  "tests": [
+    {
+      "name": "reference",
+      "candidate": "tests/reference",
+      "expected": {
+        "status": "evaluated",
+        "score": 10758874395
+      }
+    },
+    {
+      "name": "blank",
+      "candidate": "tests/invalid",
+      "expected": {
+        "status": "invalid"
+      }
+    }
+  ],
+  "reference": {
+    "path": "reference",
+    "expected": {
+      "status": "evaluated",
+      "score": 10758874395
+    }
+  }
+}

@@ -24,6 +24,24 @@ resources, evaluator source, package definition, and examples.
 The manager downloads signed releases from the configured catalog;
 solvers do not need to clone this repository.
 
+## ECDSA dev package
+
+ECDSA Fail and Sprint share one archive. The [build recipe](packages/ecdsa.fail/package-dev-v1/build.py)
+uses the evaluator and scaffold revisions pinned by the original problem publisher.
+Only the dev-specific inputs live alongside the recipe. The blank workspace,
+reference circuit, trusted evaluator and matching tools are assembled in CI.
+
+To reproduce the CI artifact locally, run these commands from a clean checkout.
+
+```sh
+uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py ecdsa-package-dev-v1.tar
+sha256sum -c packages/ecdsa.fail/package-dev-v1/SHA256SUMS
+```
+
+After merge, maintainers can attach the verified main-branch artifact to the
+`ecdsa-package-dev-v1` GitHub prerelease. Keep this release immutable. Changes
+to approved inputs require a new release and matching dev approval.
+
 ## Develop and publish
 
 - [Import an existing challenge](docs/importing.md): reuse ECDSA Fail's evaluator

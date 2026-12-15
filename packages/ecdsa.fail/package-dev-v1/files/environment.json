@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "requirements": {
+    "os": "linux",
+    "architecture": [
+      "amd64"
+    ],
+    "capabilities": [
+      "offline-v1",
+      "two-stage-data-v1",
+      "initial-workspace-v1"
+    ],
+    "minimum_free_disk_mib": 8192
+  },
+  "limits": {
+    "harness": {
+      "cpus": 1,
+      "memory_mib": 512,
+      "timeout_seconds": 1200
+    },
+    "candidate": {
+      "cpus": 2,
+      "memory_mib": 4096,
+      "timeout_seconds": 600
+    },
+    "scorer": {
+      "cpus": 2,
+      "memory_mib": 4096,
+      "timeout_seconds": 600
+    }
+  },
+  "artifact": {
+    "format": "Serialized reversible circuit operation stream",
+    "schema_version": "1",
+    "max_bytes": 8589934592
+  },
+  "score": {
+    "name": "Toffoli \u00d7 peak qubits",
+    "unit": "",
+    "kind": "integer",
+    "direction": "minimize"
+  },
+  "runtime": {
+    "vm_tier": "large"
+  },
+  "verification_gaps": []
+}

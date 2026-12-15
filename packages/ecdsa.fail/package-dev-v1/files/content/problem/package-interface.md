@@ -1,0 +1,1 @@
+Use the evaluate command described in /run/task.json to evaluate src/point_add. The platform compiles candidate code in an isolated build stage, then independently scores the serialized circuit with the trusted evaluator. The run has a fixed model budget and time limit in /run/task.json.
