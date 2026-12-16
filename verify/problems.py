@@ -19,6 +19,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 import check_contract
+import pinned_source
 import problem
 import problem_check
 import problem_delivery
@@ -27,6 +28,11 @@ ROOT = problem.ROOT
 ADDITION_CHAIN = ROOT / "examples/addition-chain"
 ECHO = ROOT / "beta/echo.42"
 PROTECTED = ROOT / "examples/protected-stages"
+SPRINT = ROOT / "problems/ecdsa-sprint"
+INVALID_ACCEPTANCE_ANCHOR = 'Path("/output/result.json").write_text'
+INVALID_ACCEPTANCE_PATCH = 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + INVALID_ACCEPTANCE_ANCHOR
+GRADE_DRIFT_ANCHOR = "1 if correct else 0"
+GRADE_DRIFT_PATCH = '__import__("time").monotonic_ns() // 1000 if correct else 0'
 ARCHIVE_NAMES = ("package.tar", "reference.tar.gz", "dependencies.tar.gz")
 PYTHON = sys.executable
 ARCH = {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}
@@ -68,6 +74,98 @@ def native_architecture():
 
 def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
+
+
+# Kept in verify/ to avoid changing tools_hash() across script/*.py; consolidate next time script/ changes.
+def _validate_definition_metadata(path, rel):
+    require(not path.is_symlink(), f"{rel}/definition.json must not be a symbolic link.")
+    try:
+        definition = problem.json_read(path)
+    except (OSError, ValueError) as exc:
+        raise VerificationError(f"{rel}/definition.json: {exc}") from exc
+    if not isinstance(definition, dict) or set(definition) != {"id", "release", "title", "description", "evaluator"}:
+        raise VerificationError(f"{rel}/definition.json must contain id, release, title, description and evaluator.")
+    for key in ("id", "release"):
+        if not isinstance(definition[key], str) or not problem.IDENTIFIER.fullmatch(definition[key]):
+            raise VerificationError(f"{rel}/definition.json has invalid {key}.")
+    for key, maximum in (("title", 512), ("description", 16384)):
+        if not isinstance(definition[key], str) or not 0 < len(definition[key].encode()) <= maximum:
+            raise VerificationError(f"{rel}/definition.json has invalid {key}.")
+    evaluator = definition["evaluator"]
+    if (not isinstance(evaluator, dict) or not {"candidate_path", "build", "score"} <= set(evaluator)
+            or set(evaluator) - {"candidate_path", "build", "score", "research"}):
+        raise VerificationError(f"{rel}/definition.json has unsupported evaluator definition.")
+    try:
+        problem.relative(evaluator["candidate_path"])
+        for key in ("build", "score", *(("research",) if "research" in evaluator else ())):
+            problem.command_args(evaluator[key])
+    except ValueError as exc:
+        raise VerificationError(f"{rel}/definition.json: {exc}") from exc
+    return definition["id"]
+
+
+def check_catalog_invariants(root=ROOT):
+    """Enforce catalog metadata validity, unique IDs, and source_digest isolation."""
+    checked = 0
+    seen_ids = {}
+    for group in ("problems", "beta"):
+        parent = root / group
+        require(not parent.is_symlink(), f"{group} must not be a symbolic link.")
+        if not parent.is_dir():
+            continue
+        folders = sorted(
+            p for p in parent.iterdir()
+            if p.is_dir() and (p.name not in problem.IGNORED
+                               or (p / "definition.json").exists() or (p / "track.json").exists())
+        )
+        for folder in folders:
+            rel = folder.relative_to(root).as_posix()
+            require(not folder.is_symlink(), f"{rel} must not be a symbolic link.")
+            def_path = folder / "definition.json"
+            track_path = folder / "track.json"
+            has_def = def_path.is_file() or def_path.is_symlink()
+            has_track = track_path.is_file() or track_path.is_symlink()
+            require(has_def != has_track, f"{rel} must define exactly one of definition.json or track.json.")
+            if has_def:
+                entry_id = _validate_definition_metadata(def_path, rel)
+                presentation = folder / "content/problem/presentation.json"
+                require(not presentation.is_symlink(),
+                        f"{rel}/content/problem/presentation.json must not be a symbolic link.")
+                if group == "problems":
+                    require(presentation.is_file(),
+                            f"{rel} must define content/problem/presentation.json for data-driven catalog sync.")
+                if presentation.exists():
+                    try:
+                        problem.validate_presentation(folder)
+                    except (OSError, ValueError) as exc:
+                        raise VerificationError(f"{rel}/content/problem/presentation.json: {exc}") from exc
+            else:
+                require(not track_path.is_symlink(), f"{rel}/track.json must not be a symbolic link.")
+                try:
+                    track = problem.json_read(track_path)
+                except (OSError, ValueError) as exc:
+                    raise VerificationError(f"{rel}/track.json: {exc}") from exc
+                entry_id = track.get("id") if isinstance(track, dict) else None
+                if (not isinstance(track, dict) or track.get("kind") != "research-track"
+                        or not isinstance(entry_id, str) or not problem.IDENTIFIER.fullmatch(entry_id)):
+                    raise VerificationError(f"{rel}/track.json must declare kind 'research-track' and a valid id.")
+            if entry_id in seen_ids:
+                raise VerificationError(
+                    f"Duplicate catalog id {entry_id!r} in {rel} (already defined in {seen_ids[entry_id]}).")
+            seen_ids[entry_id] = rel
+            for directory, dirs, names in os.walk(folder, followlinks=False):
+                current = Path(directory)
+                dirs[:] = sorted(d for d in dirs if d not in problem.IGNORED)
+                bad_paths = [
+                    *(current / d for d in dirs if d == "baselines"),
+                    *(current / name for name in sorted(names) if name.endswith(".baseline.json")),
+                ]
+                if bad_paths:
+                    bad = bad_paths[0].relative_to(root).as_posix()
+                    raise VerificationError(
+                        f"Non-execution baseline data belongs under top-level baselines/<problem-id>/, not inside {rel}: {bad}")
+            checked += 1
+    return checked
 
 
 def fixture_base_image():
@@ -404,11 +502,120 @@ class Verification:
                    and archive.is_file() and archive.read_bytes() == original,
                    "A failed final image sweep marked the run failed and kept diagnostic archives intact.")
 
+    def prove_sprint_track_contract_mismatch(self, scratch):
+        name = "sprint-track-contract-mismatch"
+        source = scratch / name
+        shutil.copytree(SPRINT, source)
+        track_path = source / "track.json"
+        track = problem.json_read(track_path)
+        original = track["problem"]["contract_sha256"]
+        track["problem"]["contract_sha256"] = ("1" if original.startswith("0") else "0") + original[1:]
+        problem.write_json(track_path, track)
+        code, log = self.run(f"fault-{name}", [PYTHON, "script/problem.py", "validate", source])
+        self.proof(name, code == 1
+                   and "Track differs from the pinned package contract." in log
+                   and "Traceback" not in log,
+                   "Track validation rejected the mismatched Sprint contract digest.")
+
+    def prove_pinned_source(self, scratch):
+        work = scratch / "pinned-source"
+        problem_root = work / "problem"
+        problem_root.mkdir(parents=True)
+        checkout = work / "upstream"
+        fixture = checkout / "workspace/answer/answer.txt"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"42\n")
+        expected = problem.digest(pinned_source.local_files(checkout))
+        git_env = {**self.env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                   "GIT_CEILING_DIRECTORIES": str(scratch)}
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(checkout), "-c", "user.name=Verification Probe",
+                 "-c", "user.email=verify@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", *args],
+                env=git_env, text=True, stderr=subprocess.PIPE)
+
+        git("init", "--quiet", "--template=")
+        git("add", ".")
+        git("commit", "--quiet", "--no-gpg-sign", "-m", "Pinned source fixture")
+        revision = git("rev-parse", "HEAD").strip()
+        pin = {"repository": "https://example.invalid/echo-fixture", "revision": revision,
+               "excluded": [], "tree_sha256": ("1" if expected.startswith("0") else "0") + expected[1:]}
+        lock = problem_root / "upstream.lock.json"
+        problem.write_json(lock, pin)
+        target = problem_root / "content/problem/resources/upstream"
+        manifest = target.parent / "SOURCES.json"
+        expected_error = "Upstream tree differs from the pinned checksum; existing files were preserved."
+
+        def run_prepare():
+            saved_git = {key: os.environ.pop(key) for key in list(os.environ) if key.startswith("GIT_")}
+            try:
+                pinned_source.prepare(problem_root, checkout, target, manifest)
+            except ValueError as failure:
+                return str(failure)
+            finally:
+                os.environ.update(saved_git)
+            return ""
+
+        mismatch_error = run_prepare()
+        self.proof("pinned-source-checksum-mismatch",
+                   mismatch_error == expected_error and not target.exists() and not manifest.exists(),
+                   "Pinned source preparation rejected the mismatched checksum without writing files.")
+
+        pin["tree_sha256"] = expected
+        problem.write_json(lock, pin)
+        prepare_error = run_prepare()
+        require(prepare_error == "", f"Valid pinned source fixture failed to prepare: {prepare_error}")
+        manifest_before = manifest.read_bytes()
+        edited = target / "workspace/answer/answer.txt"
+        marker = b"local edit\n"
+        edited.write_bytes(marker)
+        edit_error = run_prepare()
+        self.proof("pinned-source-preserve-edits",
+                   edit_error == expected_error
+                   and edited.read_bytes() == marker
+                   and manifest.read_bytes() == manifest_before,
+                   "Pinned source preparation rejected the modified tree and preserved local edits.")
+
+    def catalog_invariants(self):
+        checked = check_catalog_invariants(self.cwd)
+        require(checked > 0, "No catalog entries found under problems/ or beta/.")
+        self.evidence["checks"]["catalog-invariants"] = {
+            "kind": "structural-invariants", "entries": checked, "files": {},
+        }
+
+    def prove_source_digest_isolation(self, scratch):
+        name = "source-digest-isolation"
+        repo = scratch / name
+        target = repo / "beta/echo.42"
+        shutil.copytree(ECHO, target)
+        require(check_catalog_invariants(repo) == 1, "Clean Echo copy failed catalog invariant check.")
+        errors = []
+        for bad in (target / "baselines/stock.json", target / "stock.baseline.json"):
+            bad.parent.mkdir(parents=True, exist_ok=True)
+            bad.write_text("{}\n")
+            try:
+                check_catalog_invariants(repo)
+            except VerificationError as failure:
+                errors.append(str(failure))
+            else:
+                errors.append("")
+            if bad.parent.name == "baselines":
+                shutil.rmtree(bad.parent)
+            else:
+                bad.unlink()
+        self.proof(name, all("baselines/<problem-id>/" in err for err in errors),
+                   "Catalog check rejected baseline data placed inside a problem folder.")
+
     def prove(self, scratch, arch, catalog, echo_delivery):
         self.prove_head_drift(scratch)
         self.prove_duplicate_authorized_skip()
         self.prove_final_sweep_failure(scratch)
         self.prove_corrupt_gzip_manifest(scratch)
+        self.prove_sprint_track_contract_mismatch(scratch)
+        self.prove_pinned_source(scratch)
+        self.prove_source_digest_isolation(scratch)
         self.prove_republish_retired(scratch, echo_delivery)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
@@ -449,8 +656,8 @@ class Verification:
         shutil.copytree(ADDITION_CHAIN, source)
         scorer = source / "score.py"
         original = scorer.read_text()
-        write = 'Path("/output/result.json").write_text'
-        scorer.write_text(original.replace(write, 'if not valid:\n    result = {"status": "evaluated", "score": 5}\n' + write))
+        require(INVALID_ACCEPTANCE_ANCHOR in original, "Seeded fault anchor missing in addition-chain score.py.")
+        scorer.write_text(original.replace(INVALID_ACCEPTANCE_ANCHOR, INVALID_ACCEPTANCE_PATCH, 1))
         report = self.check("fault-invalid-acceptance", source, target=arch, expected_exit=1)
         cases = {case["name"]: case for case in report["checks"]}
         self.proof("invalid-acceptance", report["failure_kind"] == "expectation_mismatch"
@@ -461,8 +668,9 @@ class Verification:
         source = scratch / "grade-drift"
         shutil.copytree(ECHO, source)
         scorer = source / "score.py"
-        scorer.write_text(scorer.read_text().replace("1 if correct else 0",
-                          '__import__("time").monotonic_ns() // 1000 if correct else 0'))
+        original = scorer.read_text()
+        require(GRADE_DRIFT_ANCHOR in original, "Seeded fault anchor missing in echo.42 score.py.")
+        scorer.write_text(original.replace(GRADE_DRIFT_ANCHOR, GRADE_DRIFT_PATCH, 1))
         report = self.check("fault-grade-drift", source, target=arch, expected_exit=1)
         grades = grade_rows(report).get("correct", [])
         self.proof("grade-drift", report["failure_kind"] == "repeatability_mismatch"
@@ -535,7 +743,10 @@ raise SystemExit(24)
             self.evidence["skips"]["linux-amd64-native"] = "Requires a native Linux x86-64 runner."
             self.evidence["skips"]["linux-arm64-qemu"] = "Linux-only replay. This Mac runs ARM64 natively."
         self.evidence["skips"]["ecdsa-case-selection"] = (
-            "The pinned scorer derives test cases from the submission. This loop does not test ECDSA.")
+            "The loop runs ECDSA process-isolation tests in Docker and validates ECDSA Sprint track binding "
+            "in unit tests and prove mode, but does not execute the pinned ECDSA scorer or qualify its "
+            "submission-derived case selection.")
+        self.catalog_invariants()
         protected = self.directory / "protected-delivery"
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)

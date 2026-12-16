@@ -56,6 +56,63 @@ trees, generated fixtures or binary caches. Prefer verified official toolchain
 and library caches where compatible. Keep them immutable to candidates.
 Verify the actual target architecture; an upstream CI host is not a requirement.
 Record native versus emulated testing and missing runtime capabilities.
+Include a valid `content/problem/presentation.json` for every problem under
+`problems/<id>/` (optional in `beta/` and `examples/`), and keep non-execution
+baseline files under top-level `baselines/<problem-id>/` instead of inside
+`problems/` or `beta/`.
+
+### Author a research track (`track.json`)
+
+When reusing an immutable published problem or prepared package under new run
+caps or hosted runtime overrides without creating a second evaluator, create
+`problems/<track-id>/track.json` instead of `definition.json` (see
+`problems/ecdsa-sprint/track.json` and
+`docs/check-contract.md#hosted-runtime-and-research-track-resources`):
+
+- Set `"schema_version": 1`, `"kind": "research-track"`, `id`, `title`,
+  `description`, `problem` (`id`, `release`, `contract_sha256`), and
+  `run_limits` (`max_seconds` integer 1–21600, `max_model_credits` finite
+  number >0–200, optional `max_model_tokens`).
+- Pin `problem.contract_sha256` to the canonical SHA-256 of the single-element
+  contract array (`packages/<id>/<release>/problem-set.json` for a prepared
+  package, or `content/problem/releases/<release>.json`'s `problems` array for
+  a release contract).
+- Add an optional `runtime` block (`workspace`, `evaluation`, `vm_tier`) only
+  for fields that override the bound problem.
+- Validate offline with:
+
+```sh
+uv run --locked python script/problem.py validate problems/<track-id>
+# Add --problem-dir PATH when disambiguating or validating runtime overrides against a local package.
+```
+
+### Pin external upstream source (`script/pinned_source.py`)
+
+When upstream files should not be committed directly (large tree, unresolved
+license, or private/restricted repository), add `upstream.lock.json` (`repository`,
+40-hex `revision`, `excluded`, 64-hex `tree_sha256`) and a thin `develop.py`
+calling `script/pinned_source.py` (`prepare`, `write_trees`, `main`; see
+`beta/consensus-fast-full/develop.py`). `pinned_source.prepare` reads committed
+Git archive bytes without executing upstream code, writes `SOURCES.json`, and
+refuses to overwrite modified materialized trees or inventories.
+
+Materialize and run locally with:
+
+```sh
+python3 <problem-dir>/develop.py --upstream /path/to/checkout prepare
+python3 <problem-dir>/develop.py validate
+```
+
+Know when private/external upstream source is vs isn't needed:
+
+- **Not needed:** authoring-CLI `validate` on problems/tracks without external
+  trees, `script/pinned_source.py` unit tests (`test_pinned_source.py` uses a
+  synthetic local Git repo), and `make check` / `make verify` (which explicitly
+  records the single Consensus adapter skip when its upstream directory is
+  absent).
+- **Needed:** materializing generated workspace/fixture overlays via
+  `develop.py prepare`, running full adapter unit tests against upstream files,
+  and running `develop.py validate`, `run-draft`, or `check` on that problem.
 
 ## Test and retain useful evidence
 
