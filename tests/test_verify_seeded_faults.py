@@ -3,6 +3,7 @@ import ast
 import io
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -70,6 +71,25 @@ class VerificationSeededFaultTests(unittest.TestCase):
         self.assertIn("ECDSA process-isolation", source)
         self.assertIn("ECDSA Sprint", source)
         self.assertIn("case selection", source)
+
+    def test_catalog_invariants_and_source_digest_isolation_proof_turn_red(self):
+        self.assertGreaterEqual(problems.check_catalog_invariants(REPO_ROOT), 4)
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary).resolve()
+            verify = problems.Verification(scratch)
+            verify.prove_source_digest_isolation(scratch)
+            self.assertEqual(verify.evidence["faults"], {
+                "source-digest-isolation": {
+                    "turned_red": True,
+                    "evidence": "Catalog check rejected baseline data placed inside a problem folder.",
+                },
+            })
+            stable_missing = scratch / "missing-presentation"
+            target = stable_missing / "problems/echo.42"
+            shutil.copytree(problems.ECHO, target)
+            (target / "content/problem/presentation.json").unlink()
+            with self.assertRaisesRegex(problems.VerificationError, r"content/problem/presentation\.json"):
+                problems.check_catalog_invariants(stable_missing)
 
 
 if __name__ == "__main__":

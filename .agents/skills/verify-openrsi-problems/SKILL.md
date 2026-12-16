@@ -22,6 +22,7 @@ make verify
 
 - Use a Docker context that shares this worktree with the daemon.
 - The doctor checks the host architecture, local image, bind mount and pinned reader files. It also checks ARM64 execution on x86-64.
+- On a containerd image store, ensure the `docker-buildx` CLI plugin is installed so `docker build` uses BuildKit and exports repeat-build referrers.
 - If the cache is missing, populate it before running verification. The loop uses the cached input and runs Python with the uv lockfile in offline mode.
 
 ## Drive
@@ -33,6 +34,7 @@ Read the [feature map](features/README.md) for per-feature preconditions, comman
 - The loop replays the exact ARM64 Echo 42 delivery, signs it with a disposable key, then verifies it from a disposable catalog with the pinned Enchantment reader.
 - `ecdsa-process-isolation` runs `verify/ecdsa_process_tests.py` in a read-only, network-disabled root container on the pinned base image, proving per-request compiler UID separation, workspace permissions, and detached-descendant cleanup on normal exit and timeout.
 - ECDSA Sprint track binding (`problems/ecdsa-sprint/track.json` against `packages/ecdsa.fail/package-dev-v1/problem-set.json` and run limits) is validated in `make check` (`tests/test_problem_authoring.py`) and proved by `sprint-track-contract-mismatch` in `make verify PROVE=1`.
+- `catalog-invariants` checks the open-closed data-driven catalog (each folder under `problems/` or `beta/` defines either `definition.json` or `track.json`, stable `problems/<id>/` defines a valid `content/problem/presentation.json` for verifier/UI auto-sync) and `source_digest` isolation (no `baselines/` directory or `*.baseline.json` inside `problems/<id>/` or `beta/<id>/`; non-execution baselines live under top-level `baselines/<problem-id>/`). The `source-digest-isolation` fault proves this offline in `make verify PROVE=1`.
 - Recorded skip `ecdsa-case-selection`: the loop does not execute the pinned ECDSA Rust scorer or qualify its submission-derived test-case selection.
 - Run `make verify PROVE=1` before handing off changes to the loop. It requires the child processes to reject the archive edit, invalid-candidate score, score drift and grader network call for the specified reasons, and a child check whose `docker info` prints a cannot-connect reason before its JSON object to save that reason under `Docker info --format failed:` instead of a JSON decode error.
 - The `corrupt-gzip-manifest` fault checks that the CLI exits with a failure, saves the invalid manifest error in `report.json`, and prints no traceback before Docker starts.

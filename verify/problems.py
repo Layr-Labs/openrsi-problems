@@ -76,6 +76,41 @@ def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
 
 
+def check_catalog_invariants(root=ROOT):
+    """Enforce open-closed catalog metadata and source_digest isolation."""
+    checked = 0
+    for group in ("problems", "beta"):
+        parent = root / group
+        if not parent.is_dir():
+            continue
+        for folder in sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            rel = folder.relative_to(root).as_posix()
+            has_def = (folder / "definition.json").is_file()
+            has_track = (folder / "track.json").is_file()
+            require(has_def != has_track, f"{rel} must define exactly one of definition.json or track.json.")
+            if has_def:
+                presentation = folder / "content/problem/presentation.json"
+                if group == "problems":
+                    require(presentation.is_file(),
+                            f"{rel} must define content/problem/presentation.json for data-driven catalog sync.")
+                if presentation.is_file():
+                    problem.validate_presentation(folder)
+            for directory, dirs, names in os.walk(folder, followlinks=False):
+                current = Path(directory)
+                dirs[:] = sorted(d for d in dirs if d not in problem.IGNORED)
+                if "baselines" in dirs:
+                    bad = (current / "baselines").relative_to(root).as_posix()
+                    raise VerificationError(
+                        f"Non-execution baseline data belongs under top-level baselines/<problem-id>/, not inside {rel}: {bad}")
+                for name in sorted(names):
+                    if name.endswith(".baseline.json"):
+                        bad = (current / name).relative_to(root).as_posix()
+                        raise VerificationError(
+                            f"Non-execution baseline data belongs under top-level baselines/<problem-id>/, not inside {rel}: {bad}")
+            checked += 1
+    return checked
+
+
 def fixture_base_image():
     bases = set()
     for source in (ADDITION_CHAIN, ECHO, PROTECTED):
@@ -484,6 +519,36 @@ class Verification:
                    and manifest.read_bytes() == manifest_before,
                    "Pinned source preparation rejected the modified tree and preserved local edits.")
 
+    def catalog_invariants(self):
+        checked = check_catalog_invariants(self.cwd)
+        require(checked > 0, "No catalog entries found under problems/ or beta/.")
+        self.evidence["checks"]["catalog-invariants"] = {
+            "kind": "structural-invariants", "entries": checked, "files": {},
+        }
+
+    def prove_source_digest_isolation(self, scratch):
+        name = "source-digest-isolation"
+        repo = scratch / name
+        target = repo / "beta/echo.42"
+        shutil.copytree(ECHO, target)
+        require(check_catalog_invariants(repo) == 1, "Clean Echo copy failed catalog invariant check.")
+        errors = []
+        for bad in (target / "baselines/stock.json", target / "stock.baseline.json"):
+            bad.parent.mkdir(parents=True, exist_ok=True)
+            bad.write_text("{}\n")
+            try:
+                check_catalog_invariants(repo)
+            except VerificationError as failure:
+                errors.append(str(failure))
+            else:
+                errors.append("")
+            if bad.parent.name == "baselines":
+                shutil.rmtree(bad.parent)
+            else:
+                bad.unlink()
+        self.proof(name, all("baselines/<problem-id>/" in err for err in errors),
+                   "Catalog check rejected baseline data placed inside a problem folder.")
+
     def prove(self, scratch, arch, catalog, echo_delivery):
         self.prove_head_drift(scratch)
         self.prove_duplicate_authorized_skip()
@@ -491,6 +556,7 @@ class Verification:
         self.prove_corrupt_gzip_manifest(scratch)
         self.prove_sprint_track_contract_mismatch(scratch)
         self.prove_pinned_source(scratch)
+        self.prove_source_digest_isolation(scratch)
         self.prove_republish_retired(scratch, echo_delivery)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
@@ -621,6 +687,7 @@ raise SystemExit(24)
             "The loop runs ECDSA process-isolation tests in Docker and validates ECDSA Sprint track binding "
             "in unit tests and prove mode, but does not execute the pinned ECDSA scorer or qualify its "
             "submission-derived case selection.")
+        self.catalog_invariants()
         protected = self.directory / "protected-delivery"
         self.check("protected-delivery", PROTECTED)
         self.suite(protected)

@@ -8,7 +8,7 @@ This directory is the maintained source for verifying the user-facing authoring,
 - Start with a clean Git checkout; do not commit or switch branches during a `make verify` run.
 - Sync the locked Python environment with `uv sync --locked` so offline `uv run --offline --locked` commands work without network access.
 - For Docker-backed features, ensure a local Docker daemon is running with the pinned fixture base image preloaded (`docker pull "$(uv run --offline --locked python verify/problems.py --base-image)"`) and `make verify-doctor` exits `0`.
-- Keep all check outputs and disposable catalogs outside tracked problem folders (for example under `local/` or `.verify/runs/`).
+- Keep all check outputs, disposable catalogs, and non-execution baseline data outside tracked problem folders (outputs under `local/` or `.verify/runs/`; baselines under top-level `baselines/<problem-id>/`, never inside `problems/<id>/` or `beta/<id>/` where they mutate `source_sha256`).
 
 ## Driving conventions
 
@@ -36,7 +36,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Package contract checks](./package-contract-checks.md) covers `script/problem.py` validation, Docker fixture/reference grading, Protected Stages delivery, ARM64 Echo replay, disposable catalog signing/verification, and core prove-mode faults.
+- [Package contract checks](./package-contract-checks.md) covers `script/problem.py` validation, open-closed catalog and `source_digest` isolation invariants, Docker fixture/reference grading, Protected Stages delivery, ARM64 Echo replay, disposable catalog signing/verification, and core prove-mode faults.
 - [Consensus Fast](./consensus-fast.md) covers the offline pinning tests that always run, the authorized adapter skip when upstream is absent, and full preparation/validation/Docker checks when upstream is prepared.
 - [ECDSA Sprint](./ecdsa-sprint.md) covers `problems/ecdsa-sprint/track.json` validation, exact package contract binding, run-limit bounds, runtime envelope checks, and the `sprint-track-contract-mismatch` fault proof.
 - [Pinned source](./pinned-source.md) covers shared `script/pinned_source.py` + `upstream.lock.json` materialization, checksum verification, local-edit preservation, and the `pinned-source-*` fault proofs.
