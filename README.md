@@ -50,6 +50,9 @@ image. A fresh Docker build can have a different image ID.
   pattern, adapt executable candidates, and save a draft for local testing.
 - [Authoring guide](docs/authoring.md): create an unpublished draft, test its
   evaluator and reference harness locally, and prepare a GitHub PR.
+- [Ivy playtest and Dungeness integration](docs/ivy-playtest.md): author and
+  evaluate `openrsi-problem-v1` challenges and subscription-funded agent
+  harnesses on Cloud Ivy (`agent-compose`) with a Yukon-compatible draft feed.
 - [Preparation and delivery contract](docs/check-contract.md): one `problem.py check`
   command, dependency recipes, runtime compatibility, retained packages and exact-byte publication.
 - [Publishing guide](docs/publishing.md): build, validate and sign a release.
