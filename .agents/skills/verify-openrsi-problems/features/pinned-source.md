@@ -7,7 +7,7 @@ Shared pinned source preparation (`script/pinned_source.py` + `upstream.lock.jso
 - `pin-archive-materialize` reads committed bytes and executable modes from a local Git checkout via `git archive`, ignoring dirty worktree edits and excluded paths.
 - `pin-checksum-gate` rejects mismatched `tree_sha256`, invalid revisions, symlinks, non-regular entries, and case-alias collisions without writing target files or `SOURCES.json`.
 - `pin-preserve-edits` refuses to overwrite modified files inside an already-materialized upstream tree, edited `SOURCES.json` inventories, or edited overlay trees (`write_trees`).
-- `pin-prove-faults` proves `verify/problems.py --prove` turns red on both `pinned-source-checksum-mismatch` and `pinned-source-preserve-edits` using the offline `beta/echo.42/content` fixture.
+- `pin-prove-faults` proves `verify/problems.py --prove` turns red on both `pinned-source-checksum-mismatch` and `pinned-source-preserve-edits` using an offline synthetic fixture.
 
 ## How to get to it (user POV)
 

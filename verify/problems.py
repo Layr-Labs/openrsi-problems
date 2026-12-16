@@ -76,6 +76,7 @@ def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
 
 
+# Kept in verify/ to avoid changing tools_hash() across script/*.py; consolidate next time script/ changes.
 def _validate_definition_metadata(path, rel):
     require(not path.is_symlink(), f"{rel}/definition.json must not be a symbolic link.")
     try:
@@ -128,10 +129,12 @@ def check_catalog_invariants(root=ROOT):
             if has_def:
                 entry_id = _validate_definition_metadata(def_path, rel)
                 presentation = folder / "content/problem/presentation.json"
+                require(not presentation.is_symlink(),
+                        f"{rel}/content/problem/presentation.json must not be a symbolic link.")
                 if group == "problems":
-                    require(presentation.is_file() and not presentation.is_symlink(),
+                    require(presentation.is_file(),
                             f"{rel} must define content/problem/presentation.json for data-driven catalog sync.")
-                if presentation.exists() or presentation.is_symlink():
+                if presentation.exists():
                     try:
                         problem.validate_presentation(folder)
                     except (OSError, ValueError) as exc:

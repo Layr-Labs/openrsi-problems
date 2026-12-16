@@ -101,19 +101,23 @@ class VerificationSeededFaultTests(unittest.TestCase):
                     shutil.copytree(problems.ECHO, repo / sub)
                 return repo
 
-            # Stable problem missing presentation.json
             repo = make_repo("missing-presentation", ("problems/echo.42",))
             (repo / "problems/echo.42/content/problem/presentation.json").unlink()
             with self.assertRaisesRegex(problems.VerificationError, r"content/problem/presentation\.json"):
                 problems.check_catalog_invariants(repo)
 
-            # Invalid presentation.json names the folder
+            repo = make_repo("dangling-presentation-symlink", ("beta/echo.42",))
+            pres = repo / "beta/echo.42/content/problem/presentation.json"
+            pres.unlink()
+            pres.symlink_to("missing-target.json")
+            with self.assertRaisesRegex(problems.VerificationError, r"beta/echo\.42/content/problem/presentation\.json.*symbolic link"):
+                problems.check_catalog_invariants(repo)
+
             repo = make_repo("bad-presentation", ("beta/echo.42",))
             (repo / "beta/echo.42/content/problem/presentation.json").write_text("{}\n")
             with self.assertRaisesRegex(problems.VerificationError, r"beta/echo\.42/content/problem/presentation\.json"):
                 problems.check_catalog_invariants(repo)
 
-            # Malformed definition.json (e.g. non-string title)
             repo = make_repo("bad-definition", ("beta/echo.42",))
             def_path = repo / "beta/echo.42/definition.json"
             data = problems.problem.json_read(def_path)
@@ -122,18 +126,15 @@ class VerificationSeededFaultTests(unittest.TestCase):
             with self.assertRaisesRegex(problems.VerificationError, r"beta/echo\.42/definition\.json.*invalid title"):
                 problems.check_catalog_invariants(repo)
 
-            # Duplicate problem ID across problems/ and beta/
             repo = make_repo("duplicate-id", ("problems/echo.42", "beta/echo.42"))
             with self.assertRaisesRegex(problems.VerificationError, r"Duplicate catalog id 'echo\.42'"):
                 problems.check_catalog_invariants(repo)
 
-            # Dot-prefixed folder under problems/ is not skipped
             repo = make_repo("dot-prefixed", ("problems/.draft",))
             (repo / "problems/.draft/content/problem/presentation.json").unlink()
             with self.assertRaisesRegex(problems.VerificationError, r"problems/\.draft.*presentation\.json"):
                 problems.check_catalog_invariants(repo)
 
-            # Exactly one of definition.json or track.json
             repo = make_repo("both-def-and-track", ("beta/echo.42",))
             (repo / "beta/echo.42/track.json").write_text("{}\n")
             with self.assertRaisesRegex(problems.VerificationError, r"exactly one of definition\.json or track\.json"):
