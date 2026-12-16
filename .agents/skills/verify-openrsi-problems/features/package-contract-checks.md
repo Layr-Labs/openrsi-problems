@@ -9,7 +9,7 @@ Package contract checks validate problem definitions and environments, build and
 - `pkg-docker-grade` builds and grades `examples/addition-chain`, `beta/echo.42`, and `examples/protected-stages` twice per case in offline Docker containers.
 - `pkg-delivery-replay` verifies repeated Echo 42 ARM64 builds produce identical evaluator images and `--prepared` replay matches bytes and grades.
 - `pkg-catalog-sign` signs the Echo 42 delivery with a disposable key via `script/publish-problem.py` and verifies it with the vendored Enchantment reader.
-- `pkg-prove-faults` confirms tampered archives, invalid-candidate acceptance, score drift, grader network calls, corrupt gzip manifests, HEAD drift, duplicate skips, sweep failures, `source-digest-isolation`, and retired-release republication all fail for their exact expected reasons.
+- `pkg-prove-faults` confirms tampered archives, invalid-candidate acceptance, score drift, grader network calls, corrupt gzip manifests, `docker-info-reason`, HEAD drift, duplicate skips, sweep failures, `source-digest-isolation`, and retired-release republication all fail for their exact expected reasons.
 
 ## How to get to it (user POV)
 

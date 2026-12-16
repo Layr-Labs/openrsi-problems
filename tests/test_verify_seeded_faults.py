@@ -30,8 +30,6 @@ class VerificationSeededFaultTests(unittest.TestCase):
         sprint_track = problems.problem.json_read(problems.SPRINT / "track.json")
         self.assertRegex(sprint_track["problem"]["contract_sha256"], r"^[0-9a-f]{64}$")
 
-        self.assertTrue((problems.ECHO / "content/workspace/answer/answer.txt").is_file())
-
     def test_sprint_track_contract_mismatch_proof_turns_red(self):
         with tempfile.TemporaryDirectory() as temporary:
             temp_root = Path(temporary).resolve()
@@ -65,15 +63,27 @@ class VerificationSeededFaultTests(unittest.TestCase):
                 },
             })
 
-    def test_ecdsa_skip_separates_process_isolation_sprint_and_case_selection(self):
-        source = (REPO_ROOT / "verify/problems.py").read_text()
-        self.assertNotIn("This loop does not test ECDSA.", source)
-        self.assertIn("ECDSA process-isolation", source)
-        self.assertIn("ECDSA Sprint", source)
-        self.assertIn("case selection", source)
+    def test_drive_records_accurate_ecdsa_skip_and_catalog_invariants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary).resolve()
+            verify = problems.Verification(scratch, cwd=REPO_ROOT)
+
+            class StopAfterCatalog(Exception):
+                pass
+
+            with patch.object(verify, "check", side_effect=StopAfterCatalog):
+                with self.assertRaises(StopAfterCatalog):
+                    verify.drive(scratch, "arm64", prove=False)
+
+            skip = verify.evidence["skips"]["ecdsa-case-selection"]
+            self.assertNotIn("This loop does not test ECDSA.", skip)
+            self.assertIn("ECDSA process-isolation", skip)
+            self.assertIn("ECDSA Sprint", skip)
+            self.assertIn("case selection", skip)
+            self.assertGreater(verify.evidence["checks"]["catalog-invariants"]["entries"], 0)
 
     def test_catalog_invariants_and_source_digest_isolation_proof_turn_red(self):
-        self.assertGreaterEqual(problems.check_catalog_invariants(REPO_ROOT), 4)
+        self.assertGreater(problems.check_catalog_invariants(REPO_ROOT), 0)
         with tempfile.TemporaryDirectory() as temporary:
             scratch = Path(temporary).resolve()
             verify = problems.Verification(scratch)
@@ -84,12 +94,55 @@ class VerificationSeededFaultTests(unittest.TestCase):
                     "evidence": "Catalog check rejected baseline data placed inside a problem folder.",
                 },
             })
-            stable_missing = scratch / "missing-presentation"
-            target = stable_missing / "problems/echo.42"
-            shutil.copytree(problems.ECHO, target)
-            (target / "content/problem/presentation.json").unlink()
+
+            def make_repo(name, subpaths):
+                repo = scratch / name
+                for sub in subpaths:
+                    shutil.copytree(problems.ECHO, repo / sub)
+                return repo
+
+            # Stable problem missing presentation.json
+            repo = make_repo("missing-presentation", ("problems/echo.42",))
+            (repo / "problems/echo.42/content/problem/presentation.json").unlink()
             with self.assertRaisesRegex(problems.VerificationError, r"content/problem/presentation\.json"):
-                problems.check_catalog_invariants(stable_missing)
+                problems.check_catalog_invariants(repo)
+
+            # Invalid presentation.json names the folder
+            repo = make_repo("bad-presentation", ("beta/echo.42",))
+            (repo / "beta/echo.42/content/problem/presentation.json").write_text("{}\n")
+            with self.assertRaisesRegex(problems.VerificationError, r"beta/echo\.42/content/problem/presentation\.json"):
+                problems.check_catalog_invariants(repo)
+
+            # Malformed definition.json (e.g. non-string title)
+            repo = make_repo("bad-definition", ("beta/echo.42",))
+            def_path = repo / "beta/echo.42/definition.json"
+            data = problems.problem.json_read(def_path)
+            data["title"] = 25
+            problems.problem.write_json(def_path, data)
+            with self.assertRaisesRegex(problems.VerificationError, r"beta/echo\.42/definition\.json.*invalid title"):
+                problems.check_catalog_invariants(repo)
+
+            # Duplicate problem ID across problems/ and beta/
+            repo = make_repo("duplicate-id", ("problems/echo.42", "beta/echo.42"))
+            with self.assertRaisesRegex(problems.VerificationError, r"Duplicate catalog id 'echo\.42'"):
+                problems.check_catalog_invariants(repo)
+
+            # Dot-prefixed folder under problems/ is not skipped
+            repo = make_repo("dot-prefixed", ("problems/.draft",))
+            (repo / "problems/.draft/content/problem/presentation.json").unlink()
+            with self.assertRaisesRegex(problems.VerificationError, r"problems/\.draft.*presentation\.json"):
+                problems.check_catalog_invariants(repo)
+
+            # Exactly one of definition.json or track.json
+            repo = make_repo("both-def-and-track", ("beta/echo.42",))
+            (repo / "beta/echo.42/track.json").write_text("{}\n")
+            with self.assertRaisesRegex(problems.VerificationError, r"exactly one of definition\.json or track\.json"):
+                problems.check_catalog_invariants(repo)
+
+            repo = scratch / "neither-def-nor-track"
+            (repo / "beta/empty").mkdir(parents=True)
+            with self.assertRaisesRegex(problems.VerificationError, r"exactly one of definition\.json or track\.json"):
+                problems.check_catalog_invariants(repo)
 
 
 if __name__ == "__main__":

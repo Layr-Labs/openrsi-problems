@@ -15,14 +15,14 @@ ECDSA Sprint (`problems/ecdsa-sprint/track.json`) defines a research-track deplo
 - Run `uv run --offline --locked python script/problem.py validate problems/ecdsa-sprint` to validate the track directly.
 - Run `uv run --offline --locked python -m unittest tests.test_problem_authoring -v` (included in `make check` and `make verify`) for full contract, run-limit, and runtime-envelope tests.
 - Run `uv run --offline --locked python -m unittest tests.test_verify_seeded_faults.VerificationSeededFaultTests.test_sprint_track_contract_mismatch_proof_turns_red -v` or `make verify PROVE=1` to run the `sprint-track-contract-mismatch` fault proof.
-- Optionally reproduce the shared ECDSA archive with `uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py ecdsa-package-dev-v1.tar` and `sha256sum -c packages/ecdsa.fail/package-dev-v1/SHA256SUMS`.
+- Optionally reproduce the shared ECDSA archive with `uv run --locked python -B packages/ecdsa.fail/package-dev-v1/build.py /tmp/ecdsa-package-dev-v1.tar` (fetches pinned upstream GitHub repos over the network; write outside the checkout so `make verify` sees a clean tree) and verify against `packages/ecdsa.fail/package-dev-v1/SHA256SUMS`.
 
 ## Driving it with script/problem.py and verify/problems.py
 
 Preconditions:
 
 - Locked Python environment synced (`uv sync --locked`).
-- No Docker daemon or model credentials are required for track validation or the offline fault proof.
+- No Docker daemon, network access, or model credentials are required for track validation or the offline fault proof (only the optional archive rebuild above fetches upstream repos).
 
 - **Validate the Sprint track.** Run `uv run --offline --locked python script/problem.py validate problems/ecdsa-sprint`. Exit code `0` and stdout prints JSON with `"valid": true`, `"track_id": "ecdsa-sprint"`, `"problem_id": "ecdsa.fail"`, and `"source_sha256"`.
 - **Verify exact package binding and limit bounds.** Run `uv run --offline --locked python -m unittest tests.test_problem_authoring.AuthoringTests.test_sprint_matches_the_qualified_execution_package tests.test_problem_authoring.AuthoringTests.test_track_run_limits_match_verifier_bounds tests.test_problem_authoring.AuthoringTests.test_track_contract_digest_is_checked_for_release_contracts tests.test_problem_authoring.AuthoringTests.test_legacy_ecdsa_track_runtime_uses_the_shared_evaluator_budget -v`. All 4 tests exit `0` (`OK`).

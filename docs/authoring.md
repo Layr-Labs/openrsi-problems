@@ -89,7 +89,7 @@ The folder contains:
 
 - `definition.json`: problem identity and the evaluator's build/score commands.
 - `content/problem/description.md`: task statement visible during execution.
-- `content/problem/presentation.json`: optional chart preset and display labels.
+- `content/problem/presentation.json`: chart preset and display labels (required in `problems/`, optional in `beta/` and `examples/`).
 - `content/problem/authoring.md`: guidance for harness authors.
 - `content/problem/constraints.json`: versioned public rules and exceptions.
   New problems should include this file even when its constraint list is empty.
@@ -174,7 +174,8 @@ Scores, direction and units still come from the evaluator contract.
 The authoring CLI validates this file. Repository sync includes it as
 `sources[].presentation` in the public problem catalog, which the OpenRSI
 challenge page reads to format the shared chart. Both local and hosted pages
-read the same catalog. Missing metadata uses the common optimization chart with
+read the same catalog. Missing metadata (for example in `beta/` or legacy
+releases) uses the common optimization chart with
 compact labels and a logarithmic score scale (linear for nonpositive scores).
 ECDSA selects `optimization` with a logarithmic score scale and compact numbers
 in `problems/ecdsa.fail/content/problem/presentation.json`. Its trusted research

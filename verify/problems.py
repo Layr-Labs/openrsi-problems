@@ -76,37 +76,91 @@ def grade_rows(report):
     return {case["name"]: case["attempts"] for case in report["checks"]}
 
 
+def _validate_definition_metadata(path, rel):
+    require(not path.is_symlink(), f"{rel}/definition.json must not be a symbolic link.")
+    try:
+        definition = problem.json_read(path)
+    except (OSError, ValueError) as exc:
+        raise VerificationError(f"{rel}/definition.json: {exc}") from exc
+    if not isinstance(definition, dict) or set(definition) != {"id", "release", "title", "description", "evaluator"}:
+        raise VerificationError(f"{rel}/definition.json must contain id, release, title, description and evaluator.")
+    for key in ("id", "release"):
+        if not isinstance(definition[key], str) or not problem.IDENTIFIER.fullmatch(definition[key]):
+            raise VerificationError(f"{rel}/definition.json has invalid {key}.")
+    for key, maximum in (("title", 512), ("description", 16384)):
+        if not isinstance(definition[key], str) or not 0 < len(definition[key].encode()) <= maximum:
+            raise VerificationError(f"{rel}/definition.json has invalid {key}.")
+    evaluator = definition["evaluator"]
+    if (not isinstance(evaluator, dict) or not {"candidate_path", "build", "score"} <= set(evaluator)
+            or set(evaluator) - {"candidate_path", "build", "score", "research"}):
+        raise VerificationError(f"{rel}/definition.json has unsupported evaluator definition.")
+    try:
+        problem.relative(evaluator["candidate_path"])
+        for key in ("build", "score", *(("research",) if "research" in evaluator else ())):
+            problem.command_args(evaluator[key])
+    except ValueError as exc:
+        raise VerificationError(f"{rel}/definition.json: {exc}") from exc
+    return definition["id"]
+
+
 def check_catalog_invariants(root=ROOT):
-    """Enforce open-closed catalog metadata and source_digest isolation."""
+    """Enforce catalog metadata validity, unique IDs, and source_digest isolation."""
     checked = 0
+    seen_ids = {}
     for group in ("problems", "beta"):
         parent = root / group
+        require(not parent.is_symlink(), f"{group} must not be a symbolic link.")
         if not parent.is_dir():
             continue
-        for folder in sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        folders = sorted(
+            p for p in parent.iterdir()
+            if p.is_dir() and (p.name not in problem.IGNORED
+                               or (p / "definition.json").exists() or (p / "track.json").exists())
+        )
+        for folder in folders:
             rel = folder.relative_to(root).as_posix()
-            has_def = (folder / "definition.json").is_file()
-            has_track = (folder / "track.json").is_file()
+            require(not folder.is_symlink(), f"{rel} must not be a symbolic link.")
+            def_path = folder / "definition.json"
+            track_path = folder / "track.json"
+            has_def = def_path.is_file() or def_path.is_symlink()
+            has_track = track_path.is_file() or track_path.is_symlink()
             require(has_def != has_track, f"{rel} must define exactly one of definition.json or track.json.")
             if has_def:
+                entry_id = _validate_definition_metadata(def_path, rel)
                 presentation = folder / "content/problem/presentation.json"
                 if group == "problems":
-                    require(presentation.is_file(),
+                    require(presentation.is_file() and not presentation.is_symlink(),
                             f"{rel} must define content/problem/presentation.json for data-driven catalog sync.")
-                if presentation.is_file():
-                    problem.validate_presentation(folder)
+                if presentation.exists() or presentation.is_symlink():
+                    try:
+                        problem.validate_presentation(folder)
+                    except (OSError, ValueError) as exc:
+                        raise VerificationError(f"{rel}/content/problem/presentation.json: {exc}") from exc
+            else:
+                require(not track_path.is_symlink(), f"{rel}/track.json must not be a symbolic link.")
+                try:
+                    track = problem.json_read(track_path)
+                except (OSError, ValueError) as exc:
+                    raise VerificationError(f"{rel}/track.json: {exc}") from exc
+                entry_id = track.get("id") if isinstance(track, dict) else None
+                if (not isinstance(track, dict) or track.get("kind") != "research-track"
+                        or not isinstance(entry_id, str) or not problem.IDENTIFIER.fullmatch(entry_id)):
+                    raise VerificationError(f"{rel}/track.json must declare kind 'research-track' and a valid id.")
+            if entry_id in seen_ids:
+                raise VerificationError(
+                    f"Duplicate catalog id {entry_id!r} in {rel} (already defined in {seen_ids[entry_id]}).")
+            seen_ids[entry_id] = rel
             for directory, dirs, names in os.walk(folder, followlinks=False):
                 current = Path(directory)
                 dirs[:] = sorted(d for d in dirs if d not in problem.IGNORED)
-                if "baselines" in dirs:
-                    bad = (current / "baselines").relative_to(root).as_posix()
+                bad_paths = [
+                    *(current / d for d in dirs if d == "baselines"),
+                    *(current / name for name in sorted(names) if name.endswith(".baseline.json")),
+                ]
+                if bad_paths:
+                    bad = bad_paths[0].relative_to(root).as_posix()
                     raise VerificationError(
                         f"Non-execution baseline data belongs under top-level baselines/<problem-id>/, not inside {rel}: {bad}")
-                for name in sorted(names):
-                    if name.endswith(".baseline.json"):
-                        bad = (current / name).relative_to(root).as_posix()
-                        raise VerificationError(
-                            f"Non-execution baseline data belongs under top-level baselines/<problem-id>/, not inside {rel}: {bad}")
             checked += 1
     return checked
 
@@ -465,7 +519,9 @@ class Verification:
         problem_root = work / "problem"
         problem_root.mkdir(parents=True)
         checkout = work / "upstream"
-        shutil.copytree(ECHO / "content", checkout)
+        fixture = checkout / "workspace/answer/answer.txt"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"42\n")
         expected = problem.digest(pinned_source.local_files(checkout))
         git_env = {**self.env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                    "GIT_CEILING_DIRECTORIES": str(scratch)}

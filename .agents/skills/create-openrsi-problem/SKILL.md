@@ -56,6 +56,10 @@ trees, generated fixtures or binary caches. Prefer verified official toolchain
 and library caches where compatible. Keep them immutable to candidates.
 Verify the actual target architecture; an upstream CI host is not a requirement.
 Record native versus emulated testing and missing runtime capabilities.
+Include a valid `content/problem/presentation.json` for every problem under
+`problems/<id>/` (optional in `beta/` and `examples/`), and keep non-execution
+baseline files under top-level `baselines/<problem-id>/` instead of inside
+`problems/` or `beta/`.
 
 ### Author a research track (`track.json`)
 
