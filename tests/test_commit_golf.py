@@ -558,6 +558,17 @@ class EvaluatorTests(unittest.TestCase):
             with self.subTest(code=code, timeout=timeout):
                 self.assertEqual(self.score_artifact(source, code=code, marker=marker, timeout=timeout), (3, None))
 
+    def test_check_submission_claim_rejects_duplicate_json_keys(self):
+        sys.path.insert(0, str(ROOT / "beta/commit.golf/verifier"))
+        try:
+            import check_submission
+            dup = self.root / "dup-claim.json"
+            dup.write_text('{"n": 4, "n": 4, "m": 1, "q": 1, "B": 1, "C": 1}')
+            with self.assertRaises(ValueError):
+                check_submission.claim(dup)
+        finally:
+            sys.path.pop(0)
+
 
 if __name__ == "__main__":
     unittest.main()

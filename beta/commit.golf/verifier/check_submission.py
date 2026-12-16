@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from artifact import load_artifact
+from artifact import load_artifact, unique_object
 
 MAX_FILES = 1000
 MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -72,7 +72,7 @@ def claim(path: Path) -> dict[str, int]:
     raw = path.read_bytes()
     if len(raw) > 512:
         raise ValueError("claim.json exceeds 512 bytes")
-    value = json.loads(raw)
+    value = json.loads(raw, object_pairs_hook=unique_object)
     score_claim(value)
     return value
 
