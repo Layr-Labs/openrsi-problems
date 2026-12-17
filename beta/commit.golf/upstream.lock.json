@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/Layr-Labs/commit.golf",
+  "revision": "0585bfb7ab74cad0be5d213dcdb20b433dffebb2",
+  "track": "product",
+  "benchmark_id": "b469bf0b-606b-4b74-a219-af3b5bbe3c6f",
+  "reset_revision": "47f2a83a76e090338970354dddbd121ec7e744e3",
+  "contract_verified_through": "6144190589ad74cdd310ac6b63e8bedafef8fcbf",
+  "license": {
+    "upstream": "Apache-2.0",
+    "unlicensed_dependencies": 0
+  },
+  "pruned_packages": [
+    "Sail"
+  ],
+  "excluded": [
+    ".github/",
+    ".gitignore",
+    "AGENTS.md",
+    "CommitGolfBaseline.lean",
+    "CommitGolfBaseline/",
+    "README.md",
+    "benchmark.json",
+    "licenses/",
+    "scripts/",
+    "submission-pareto/",
+    "verifier/fetch.py",
+    "verifier/linux_exec.py",
+    "verifier/setup_tools.sh",
+    "verifier/tests/",
+    "verifier/verify.py"
+  ],
+  "tree_sha256": "1ba15703af9d7bbc06d1e94bf6d75a6a113badeb48dba9697e2b463b14248622",
+  "fixtures": {
+    "tests/step-09-tagged-128b-salt": {
+      "revision": "9c0d6ff2eba8dd7e1748a05151abfe8b0baaa36d",
+      "subtree": "submission",
+      "tree_sha256": "ab880a85979e48e636213e3178b77b7758c94034ae20d2dbcc12e4e192ad4aa1"
+    }
+  }
+}

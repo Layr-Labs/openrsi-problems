@@ -46,6 +46,7 @@ def downloads(recipe, cache, stage, architecture=None):
 
     def fetch(item):
         opener = urllib.request.build_opener(HTTPSOnly())
+        opener.addheaders = [("User-Agent", "openrsi-problem-check/1.0")]
         target = cache / item["sha256"]
         if target.is_symlink():
             raise ValueError("Dependency cache entries must not be symlinks.")

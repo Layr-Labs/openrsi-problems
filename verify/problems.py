@@ -392,6 +392,29 @@ class Verification:
                    and error.startswith("Invalid dependency manifest ") and "Traceback" not in log,
                    "The child check reported the corrupt dependency manifest cleanly.")
 
+    def prove_commit_golf(self, scratch):
+        faults = [
+            ("score-ceiling", "verifier/scoring.py", "if max(size, cycles, score) > MAX_SCORE:",
+             "if max(size, cycles) > MAX_SCORE:", "test_score_ceiling",
+             ("score ceiling accepted an out-of-range product", "'score': 9007199254740992")),
+            ("fast-cache-invalidation", "check_fast.py", "ctx.store.forget(dirty)", "pass",
+             "test_check_fast_parallel_failure_invalidates_cache", ("stale A key during",)),
+        ]
+        for fault, path, before, after, method, errors in faults:
+            name = f"commit-golf-{fault}"
+            source = scratch / name
+            shutil.copytree(ROOT / "beta/commit.golf", source, ignore=shutil.ignore_patterns("__pycache__"))
+            target = source / path
+            original = target.read_text()
+            require(original.count(before) == 1, f"Expected one {name} fault anchor in {path}.")
+            target.write_text(original.replace(before, after))
+            test = f"EvaluatorTests.{method}"
+            code, log = self.run(f"fault-{name}", [PYTHON, "-B", "tests/test_commit_golf.py", test],
+                                 env={"OPENRSI_COMMIT_GOLF_DIR": source})
+            self.proof(name, code == 1 and f"FAIL: {method} (__main__.{test})" in log
+                       and all(message in log for message in errors) and "FAILED (failures=1)" in log,
+                       f"{test} detected the missing {fault} check.")
+
     def prove_republish_retired(self, scratch, echo_delivery):
         name = "republish-retired-release"
         directory = scratch / "republish-retired"
@@ -617,6 +640,7 @@ class Verification:
         self.prove_pinned_source(scratch)
         self.prove_source_digest_isolation(scratch)
         self.prove_republish_retired(scratch, echo_delivery)
+        self.prove_commit_golf(scratch)
         bin_dir = scratch / "docker-probe-bin"
         bin_dir.mkdir()
         fake = bin_dir / "docker"

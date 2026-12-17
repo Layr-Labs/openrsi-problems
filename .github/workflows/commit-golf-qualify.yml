@@ -1,0 +1,80 @@
+name: Qualify commit.golf
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch' || (github.event.label.name == 'qualify-commit-golf'
+    && github.event.pull_request.head.repo.id == github.repository_id))
+    && 'commit-golf-qualify' || format('commit-golf-qualify-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name == 'qualify-commit-golf' &&
+       github.event.pull_request.head.repo.id == github.repository_id)
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Print host diagnostics
+        continue-on-error: true
+        run: |
+          uname -a
+          nproc
+          free -h
+          df -h / /tmp /var/lib/docker
+          docker version
+          docker info --format 'Architecture={{.Architecture}} MemoryBytes={{.MemTotal}} CPUs={{.NCPU}}'
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          version: "0.12.3"
+          python-version: "3.12.11"
+
+      - name: Fetch pinned revisions
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        shell: python
+        run: |
+          import json, os, subprocess
+          from pathlib import Path
+          lock = json.loads(Path("beta/commit.golf/upstream.lock.json").read_text())
+          upstream = Path(os.environ["RUNNER_TEMP"]) / "commit-golf-upstream"
+          revisions = [lock["revision"], *(spec["revision"] for spec in lock["fixtures"].values())]
+          subprocess.run(["git", "init", "-q", upstream], check=True)
+          subprocess.run(["git", "-C", upstream, "-c", "credential.helper=", "fetch", "--quiet",
+                          "--depth=1", "--", lock["repository"], *revisions], check=True)
+
+      - name: Test the prepared problem
+        run: |
+          uv run --locked python -B beta/commit.golf/develop.py --upstream "$RUNNER_TEMP/commit-golf-upstream" prepare
+          uv run --locked python -B -m unittest tests.test_commit_golf_package tests.test_commit_golf -v
+
+      - name: Qualify fixtures
+        run: |
+          uv run --locked python -Bu beta/commit.golf/develop.py --upstream "$RUNNER_TEMP/commit-golf-upstream" check \
+            --runtime docker --local-only --no-register \
+            --cache "$RUNNER_TEMP/commit-golf-cache" --output "$RUNNER_TEMP/commit-golf-check"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: commit-golf-qualification
+          path: ${{ runner.temp }}/commit-golf-check
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

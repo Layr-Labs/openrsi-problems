@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "id": "commit-golf-papers-v1",
+  "title": "Hiding vector commitment references",
+  "curated_at": "2026-12-05",
+  "count": 4,
+  "provenance": {
+    "license_review": "licenses-v1.json"
+  },
+  "rights_notice": "Individual license terms apply to the unmodified PDFs. Keep the attribution and rights notices with the files.",
+  "papers": [
+    {
+      "id": "arxiv-2611-33508v1",
+      "file": "arxiv-2611-33508v1.pdf",
+      "title": "Merkle Trees Minimize Verifier Complexity in the ROM",
+      "source_id": "arXiv:2611.33508v1",
+      "source_url": "https://arxiv.org/abs/2611.33508v1",
+      "pdf_url": "https://arxiv.org/pdf/2611.33508v1",
+      "authors": [
+        "Miranda Christ",
+        "Oliver Korten",
+        "Tal Malkin",
+        "Noam Mazor",
+        "Shyamal Patel"
+      ],
+      "pages": 37,
+      "sha256": "e02527bfb3dfa1a55b757cd889be3e1d7708513aeff818dded432dd14936ce2c",
+      "bytes": 800086,
+      "media_type": "application/pdf",
+      "modifications": "none",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_status": "verified-version-specific-publisher-metadata",
+      "origin": {
+        "file": "https://arxiv.org/pdf/2611.33508v1",
+        "sha256": "e02527bfb3dfa1a55b757cd889be3e1d7708513aeff818dded432dd14936ce2c"
+      }
+    },
+    {
+      "id": "nist-fips-202",
+      "file": "nist-fips-202.pdf",
+      "title": "SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions",
+      "source_id": "FIPS PUB 202",
+      "source_url": "https://doi.org/10.6028/NIST.FIPS.202",
+      "pdf_url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+      "authors": [
+        "National Institute of Standards and Technology"
+      ],
+      "pages": 37,
+      "sha256": "1592607831ff0908cc590632ce371c6c95e94025bb1a0c8ae90a4d0ec1ed025e",
+      "bytes": 1459683,
+      "media_type": "application/pdf",
+      "modifications": "none",
+      "license": "Public-Domain",
+      "license_url": "https://www.nist.gov/open/license",
+      "license_status": "verified-version-specific-publisher-metadata",
+      "origin": {
+        "file": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf",
+        "sha256": "1592607831ff0908cc590632ce371c6c95e94025bb1a0c8ae90a4d0ec1ed025e"
+      }
+    },
+    {
+      "id": "plonky2",
+      "file": "plonky2.pdf",
+      "title": "Plonky2: Fast Recursive Arguments with PLONK and FRI",
+      "source_id": "0xPolygonZero/plonky2@7fbbd301a7d8a3f9025a714d16cebf4f0bbe5f3f",
+      "source_url": "https://github.com/0xPolygonZero/plonky2/blob/7fbbd301a7d8a3f9025a714d16cebf4f0bbe5f3f/plonky2/plonky2.pdf",
+      "pdf_url": "https://raw.githubusercontent.com/0xPolygonZero/plonky2/7fbbd301a7d8a3f9025a714d16cebf4f0bbe5f3f/plonky2/plonky2.pdf",
+      "authors": [
+        "The Plonky2 Authors"
+      ],
+      "pages": 16,
+      "sha256": "3c052c7d4d73e7d384a3cbc351d071ca6685c407eb0ff3e5aa7ddb9a4bd6c920",
+      "bytes": 236419,
+      "media_type": "application/pdf",
+      "modifications": "none",
+      "license": "Apache-2.0 / MIT",
+      "license_url": "https://github.com/0xPolygonZero/plonky2/blob/7fbbd301a7d8a3f9025a714d16cebf4f0bbe5f3f/plonky2/LICENSE-MIT",
+      "license_status": "verified-version-specific-publisher-metadata",
+      "origin": {
+        "file": "https://raw.githubusercontent.com/0xPolygonZero/plonky2/7fbbd301a7d8a3f9025a714d16cebf4f0bbe5f3f/plonky2/plonky2.pdf",
+        "sha256": "3c052c7d4d73e7d384a3cbc351d071ca6685c407eb0ff3e5aa7ddb9a4bd6c920"
+      }
+    },
+    {
+      "id": "blake3-spec",
+      "file": "blake3-spec.pdf",
+      "title": "BLAKE3: one function, fast everywhere",
+      "source_id": "BLAKE3-team/BLAKE3-specs@ac78a717924dd9e6f16f547baa916c6f71470b1a",
+      "source_url": "https://github.com/BLAKE3-team/BLAKE3-specs/blob/ac78a717924dd9e6f16f547baa916c6f71470b1a/blake3.pdf",
+      "pdf_url": "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3-specs/ac78a717924dd9e6f16f547baa916c6f71470b1a/blake3.pdf",
+      "authors": [
+        "Jack O’Connor",
+        "Jean-Philippe Aumasson",
+        "Samuel Neves",
+        "Zooko Wilcox-O’Hearn"
+      ],
+      "pages": 31,
+      "sha256": "ce179e62f29a6e43ec1ac2fe62b5e063a18632cf936c430d1373bfa0b81fb349",
+      "bytes": 304371,
+      "media_type": "application/pdf",
+      "modifications": "none",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "license_status": "verified-version-specific-publisher-metadata",
+      "origin": {
+        "file": "https://raw.githubusercontent.com/BLAKE3-team/BLAKE3-specs/ac78a717924dd9e6f16f547baa916c6f71470b1a/blake3.pdf",
+        "sha256": "ce179e62f29a6e43ec1ac2fe62b5e063a18632cf936c430d1373bfa0b81fb349"
+      }
+    }
+  ],
+  "linked_only": [
+    {
+      "id": "cy24",
+      "title": "Building Cryptographic Proofs from Hash Functions",
+      "authors": [
+        "Alessandro Chiesa",
+        "Eylon Yogev"
+      ],
+      "source_url": "https://github.com/hash-based-snargs-book/hash-based-snargs-book/tree/305fa3d9d19ee6dba135de64b3156d1760df8426",
+      "pdf_url": "https://github.com/hash-based-snargs-book/hash-based-snargs-book/blob/305fa3d9d19ee6dba135de64b3156d1760df8426/snargs-book.pdf",
+      "license": "CC-BY-SA-4.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "reason": "The authors license this book under CC BY-SA 4.0. This collection links to the book at the version cited by the challenge."
+    },
+    {
+      "id": "merkle-signatures",
+      "title": "A Digital Signature Based on a Conventional Encryption Function",
+      "source_url": "https://doi.org/10.1007/3-540-48184-2_32",
+      "reason": "Springer proceedings version. This collection does not rely on redistribution rights for this version."
+    },
+    {
+      "id": "szydlo-traversal",
+      "title": "Merkle Tree Traversal in Log Space and Time",
+      "source_url": "https://doi.org/10.1007/978-3-540-24676-3_32",
+      "reason": "Springer proceedings version. This collection does not rely on redistribution rights for this version."
+    },
+    {
+      "id": "rogaway-steinberger",
+      "title": "Security/Efficiency Tradeoffs for Permutation-Based Hashing",
+      "source_url": "https://doi.org/10.1007/978-3-540-78967-3_13",
+      "reason": "Springer proceedings version. This collection does not rely on redistribution rights for this version."
+    },
+    {
+      "id": "sound-tree-hashing",
+      "title": "Sufficient conditions for sound tree and sequential hashing modes",
+      "source_url": "https://eprint.iacr.org/2009/210",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "sakura",
+      "title": "Sakura: a flexible coding for tree hashing",
+      "source_url": "https://eprint.iacr.org/2013/231",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "mitigating-multi-target-attacks",
+      "title": "Mitigating Multi-Target Attacks in Hash-based Signatures",
+      "source_url": "https://eprint.iacr.org/2015/1256",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "improving-stateless-signatures",
+      "title": "Improving Stateless Hash-Based Signatures",
+      "source_url": "https://eprint.iacr.org/2017/933",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "ethstark",
+      "title": "ethSTARK Documentation",
+      "source_url": "https://eprint.iacr.org/2021/582",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "vector-commitments",
+      "title": "Vector Commitments and their Applications",
+      "source_url": "https://eprint.iacr.org/2011/495",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "batching-accumulators",
+      "title": "Batching Techniques for Accumulators with Applications to IOPs and Stateless Blockchains",
+      "source_url": "https://eprint.iacr.org/2018/1188",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    },
+    {
+      "id": "lattice-commitments",
+      "title": "Vector and Functional Commitments from Lattices",
+      "source_url": "https://eprint.iacr.org/2021/1254",
+      "reason": "This version predates IACR’s 2022 license policy change. The collection links to the record and makes no claim about the rights for its PDF.",
+      "license_policy_url": "https://eprint.iacr.org/licenses"
+    }
+  ]
+}
