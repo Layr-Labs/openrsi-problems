@@ -23,11 +23,15 @@ Playtesting uses two project-scoped resources in Ivy:
    deployed per challenge or per submission: each invocation boots a fresh VM,
    builds and runs the containers, merges outputs onto Ivy Drive, and tears the
    VM down immediately.
-2. **`openrsi-draft-feed` Project Cloud service (shared scale-to-zero reader):**
-   One lightweight HTTP server per project (`dev` environment, sleeping at zero
-   compute when idle) connected to the project's `cloud/` Drive folder
-   (`agentc cloud connect openrsi-draft-feed --to drive`). It reads all
-   published catalog entries and run records directly off Drive on request.
+2. **`openrsi-draft-feed` Project Cloud service (shared scale-to-zero dashboard + feed):**
+   One lightweight `shared-1x-512` Fly.io machine per project (`dev` environment,
+   sleeping at zero compute when idle, `[deploy] strategy = "immediate"` for
+   in-place updates without allocating a second machine) connected to the
+   project's `cloud/` Drive folder (`agentc cloud connect openrsi-draft-feed --to drive`).
+   It reads all published catalog entries, un-registered draft folders, and run
+   records directly off Drive on request, serving both a workspace-gated
+   multi-challenge Playtest Dashboard (`/`, `/?problem=<id>`, `/widget`) and
+   Yukon-compatible `/public/problems` and `/public/runs` JSON endpoints.
 
 ```mermaid
 flowchart TB
@@ -53,8 +57,8 @@ flowchart TB
     Edge["Ivy / E2B Egress Proxy\n(swaps placeholder Bearer -> real OAuth token)"]
     Vendor["Model Vendor API\n(chatgpt.com / api.anthropic.com)"]
     Drive["Ivy Drive (main branch)\nprojects/<slug>/cloud/openrsi-playtest/"]
-    Feed["openrsi-draft-feed (*.ivyup.io)\nGET /public/problems · GET /public/runs"]
-    Yukon["Yukon Dev (/openrsi)\nOPENRSI_EVALUATOR_URL"]
+    Feed["openrsi-draft-feed (*.ivyup.io)\nDashboard (/?problem=...) · Home Widget (/widget)\nGET /public/problems · GET /public/runs"]
+    Yukon["Yukon Dev (/openrsi)\n(optional / future ?draft=...)"]
 
     Res -->|"mode = 'setup'"| Step1
     Sol -->|"mode = 'run' (--funding subscription)"| Step1
@@ -272,34 +276,60 @@ web server access to the rest of the project's Drive.
   with a write-only Ivy project/workflow secret rather than committing plaintext
   fixtures to the shared project folder.
 
-## Draft feed (`*.ivyup.io`) and Yukon compatibility
+## Playtest dashboard, Home widget, and Yukon feed (`*.ivyup.io`)
 
-`openrsi-draft-feed` projects Drive files directly into the two read-only HTTP
-endpoints consumed by Yukon's `/openrsi` UI (`problemCatalogSchema` and
-`parseRemoteRuns`):
+Rather than deploying a separate Project Cloud machine per challenge (which
+quickly exhausts Fly.io org machine quotas), a single shared `openrsi-draft-feed`
+service (`access: "workspace"`, `[deploy] strategy = "immediate"` in `fly.toml`)
+serves every OpenRSI challenge in the project behind Ivy's workspace SSO edge:
 
-- **`GET /public/problems`:** Reads sorted
-  `openrsi-playtest/catalog/problems/*.json` entries and emits
-  `{ problems, funded_packages, sources }`.
-- **`GET /public/runs`:** Reads `openrsi-playtest/runs/*/feed-item.json` sorted
-  newest-first (`created_at`, tie-broken by `evaluation_id`), deduplicates
-  `problem_versions` per `(id, release)`, computes deterministic
-  `problem_version = sha256(canonicalJson(problems))`, and emits
-  `{ protocol: "openrsi-public-runs-v1", problem_version, problem_versions, items, next_cursor }`.
+- **Multi-challenge Playtest Dashboard (`GET /`, `GET /?problem=<id>`, `GET /challenges/<id>`):**
+  Auto-discovers every validated challenge in `openrsi-playtest/catalog/problems/*.json`
+  and any un-registered draft in `openrsi-playtest/drafts/*/definition.json`,
+  enriched with `content/problem/description.md`, `environment.json`, and starter
+  workspace filenames. Renders a challenge switcher, interactive **Score vs.
+  Normalized Cost (`$`)** and **Score vs. Wall Time (`s`)** curves, an
+  auto-refreshing (15s) leaderboard with expandable `/evaluate` checkpoint trails,
+  and a **"Submit an Agent Harness"** prompt/CLI builder (built-in subscription
+  harnesses, inline Python `agent.py`, or custom Ivy Drive harness folders).
+  No solver code executes on this web server; copied prompts/commands dispatch
+  isolated `openrsi-playtest` E2B VMs.
+- **Ivy Home widget (`GET /widget`, `GET /.well-known/ivy-widgets.json`):**
+  Exposes an embeddable `OpenRSI Challenges` tile (`sizes: ["M", "L", "XL"]`)
+  implementing Ivy's `ivy:hello` / `ivy:init` / `ivy:ready` / `ivy:open`
+  postMessage contract, with `/go/problem/<id>` redirects so clicking a tile row
+  opens the full challenge board.
+- **Dashboard API (`GET /api/dashboard`):**
+  8-second coalesced in-memory cache combining catalog entries, draft specs, and
+  run metrics (with a 2.5-second SSR hydration bound so cold wakes never time out
+  Home widget frames).
+- **Yukon-compatible JSON feeds (`GET /public/problems`, `GET /public/runs`):**
+  - `GET /public/problems` reads sorted `openrsi-playtest/catalog/problems/*.json`
+    entries and emits `{ problems, funded_packages, sources }` (`problemCatalogSchema`).
+  - `GET /public/runs` reads `openrsi-playtest/runs/*/feed-item.json` sorted
+    newest-first (`created_at`, tie-broken by `evaluation_id`), deduplicates
+    `problem_versions` per `(id, release)`, computes deterministic
+    `problem_version = sha256(canonicalJson(problems))`, and emits
+    `{ protocol: "openrsi-public-runs-v1", problem_version, problem_versions, items, next_cursor }`
+    (`parseRemoteRuns`).
 
-### Previewing in Yukon Dev
+### Operational notes for `openrsi-draft-feed`
 
-New Project Cloud web services default to **Workspace members** edge access
-(returning `401 {"error":"sign_in_required"}` to unauthenticated clients, while
-signed-in browser tabs authenticate via Ivy's edge cookie). Because Yukon's
-Next.js server fetches `${OPENRSI_EVALUATOR_URL}/public/problems` and
-`${OPENRSI_EVALUATOR_URL}/public/runs` with `credentials: "omit"`, toggle
-**Cloud → `openrsi-draft-feed` → Settings → Access → Anyone with the link** in
-the Ivy dashboard and point Yukon Dev at the draft feed origin:
-
-```sh
-OPENRSI_EVALUATOR_URL=https://<service>-dev-<project-uid>.ivyup.io
-```
+- **Workspace-only privacy by default:** Because researchers and solvers view the
+  built-in Playtest Dashboard directly in a signed-in browser on `*.ivyup.io` and
+  sibling Project Cloud services read `/public/runs` over the private Fly network
+  (`agentc cloud connect <svc> --to openrsi-draft-feed`), `openrsi-draft-feed`
+  can remain gated to **Workspace members** without making draft data public.
+- **Optional external Yukon Dev preview:** If an external Yukon Dev instance
+  (outside the workspace) needs to fetch `${OPENRSI_EVALUATOR_URL}/public/{problems,runs}`
+  server-side without cookies (`credentials: "omit"`), toggle
+  **Cloud → `openrsi-draft-feed` → Settings → Access → Anyone with the link** and
+  point `OPENRSI_EVALUATOR_URL` at the `*.ivyup.io` origin.
+- **In-place redeploys while suspended:** `fly.toml` sets
+  `[deploy] strategy = "immediate"` so UI/server upgrades replace the existing
+  1 machine in-place (`0` extra machines). If the machine has auto-suspended
+  (`asleep`), wake it via `agentc cloud stop` followed by `agentc cloud start`
+  before running `agentc cloud deploy` so Fly boots the updated image immediately.
 
 ### Graduating a challenge to `openrsi-problems`
 
