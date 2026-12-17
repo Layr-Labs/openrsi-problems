@@ -41,3 +41,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [ECDSA Sprint](./ecdsa-sprint.md) covers `problems/ecdsa-sprint/track.json` validation, exact package contract binding, run-limit bounds, runtime envelope checks, and the `sprint-track-contract-mismatch` fault proof.
 - [Pinned source](./pinned-source.md) covers shared `script/pinned_source.py` + `upstream.lock.json` materialization, checksum verification, local-edit preservation, and the `pinned-source-*` fault proofs.
 - [ECDSA process isolation](./ecdsa-process-isolation.md) covers stateless HTTP concurrency, Docker-isolated multi-UID compiler execution and descendant cleanup, and the explicit `ecdsa-case-selection` boundary.
+- [Commit Golf](./commit-golf.md) covers offline evaluator/envelope/cache unit tests, package and upstream pinning checks, `commit-golf-*` prove-mode faults, and the explicit Linux x86-64 Lean/Mathlib qualification boundary.

@@ -1,7 +1,6 @@
 """Compile the candidate in its own container and stream a CGP1 submission."""
 import os
 from pathlib import Path
-import resource
 import shutil
 import subprocess
 import sys
@@ -34,17 +33,11 @@ def probe():
 
 
 def build(targets):
-    from artifact import parse_artifact
-    from check_submission import check
+    from check_submission import load_submission
 
-    policy = check(CANDIDATE)
-    if not policy["ok"]:
+    policy, submission = load_submission(CANDIDATE)
+    if not policy["ok"] or submission is None:
         raise ValueError("candidate source policy rejected the submission")
-    claim = (CANDIDATE / "claim.json").read_bytes()
-    programs = (CANDIDATE / "programs.json").read_bytes()
-    artifact = parse_artifact(programs)
-    if artifact.digest != policy["artifactDigest"]:
-        raise ValueError("artifact digest differs from the validated source")
 
     with tempfile.TemporaryDirectory(dir=WORK, prefix="project-") as directory:
         project = Path(directory)
@@ -52,29 +45,31 @@ def build(targets):
             shutil.copy2(contract.TEMPLATE / name, project / name)
         shutil.copytree(contract.TEMPLATE / "CommitGolf", project / "CommitGolf")
         shutil.copytree(contract.TEMPLATE / ".lake/build", project / ".lake/build")
-        contract.generate_modules(project, artifact, policy["claim"])
+        contract.generate_modules(project, submission.artifact, submission.claim)
         with (project / "lakefile.lean").open("a", encoding="utf-8") as lakefile:
             lakefile.write("\nlean_lib Solution\n")
-        candidates = CANDIDATE / "CommitGolfCandidate"
-        if candidates.is_dir():
-            copied = project / candidates.name
-            shutil.copytree(candidates, copied)
-            for root, _, files in os.walk(copied):
-                folder = Path(root)
-                folder.chmod(0o755)
-                for name in files:
-                    (folder / name).chmod(0o644)
+        for mod, raw in sorted(submission.candidate_modules.items()):
+            folder = project
+            parts = mod.split(".")
+            for part in parts[:-1]:
+                folder = folder / part
+                if not folder.exists():
+                    folder.mkdir()
+                    folder.chmod(0o755)
+            dest = folder / f"{parts[-1]}.lean"
+            dest.write_bytes(raw)
+            dest.chmod(0o644)
         solution = project / "Solution.lean"
-        shutil.copy2(CANDIDATE / solution.name, solution)
+        solution.write_bytes(submission.solution_bytes)
         solution.chmod(0o644)
         env = contract.lean_env()
         subprocess.run(["lake", "build", "Solution"], cwd=project, env=env, check=True)
         max_bytes = contract.settings()["artifact"]["max_bytes"]
         with (WORK / "submission").open("xb") as out:
-            export_offset = write_prefix(out, claim, programs)
+            export_offset = write_prefix(out, submission.raw_claim, submission.raw_programs)
             subprocess.run(["lake", "env", "lean4export", "Solution", "--", *targets],
                            cwd=project, env=env, stdout=out, check=True,
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (max_bytes, max_bytes)))
+                           preexec_fn=contract.bound_fsize(max_bytes))
             if not export_offset < os.fstat(out.fileno()).st_size <= max_bytes:
                 raise ValueError("missing or oversized solution export")
 

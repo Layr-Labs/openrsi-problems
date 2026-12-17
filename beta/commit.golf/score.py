@@ -23,6 +23,7 @@ def parse_claim(raw: bytes) -> tuple[dict, int]:
     try:
         return claim, score_claim(claim)
     except ValueError:
+        # Upstream scoring.score_claim raises ValueError for both schema errors and > MAX_SCORE.
         if (type(claim) is dict and set(claim) == set(CLAIM_KEYS)
                 and all(type(value) is int and value >= 0 for value in claim.values())):
             raise InvalidSubmission(Reason.SCORE_TOO_LARGE) from None
@@ -33,9 +34,7 @@ def compile_challenge(scratch, artifact, claim):
     settings = contract.settings()
     deadline = monotonic() + settings["limits"]["scorer"]["timeout_seconds"] / 2
     max_bytes = settings["artifact"]["max_bytes"]
-
-    def bound_output():
-        resource.setrlimit(resource.RLIMIT_FSIZE, (max_bytes, max_bytes))
+    bound_output = contract.bound_fsize(max_bytes)
 
     src = scratch / "src"
     lib = scratch / "lib"

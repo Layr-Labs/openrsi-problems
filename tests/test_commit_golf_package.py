@@ -288,7 +288,7 @@ class PackageTests(unittest.TestCase):
                          upstream["fixtures"]["tests/step-09-tagged-128b-salt"]["tree_sha256"])
         if (SOURCE / "upstream").is_dir():
             self.assertEqual(upstream["tree_sha256"], problem.digest(problem.source_files(SOURCE / "upstream")))
-            for name in ("Challenge.lean.in", "artifact.py", "check_submission.py", "comparator.json", "scoring.py"):
+            for name in ("Challenge.lean.in", "artifact.py", "comparator.json", "scoring.py"):
                 self.assertEqual((SOURCE / "verifier" / name).read_bytes(),
                                  (SOURCE / "upstream/verifier" / name).read_bytes())
         if (SOURCE / "content/workspace").is_dir():

@@ -1,5 +1,8 @@
-The files Challenge.lean.in, artifact.py, check_submission.py, comparator.json,
-and scoring.py in this directory are unmodified copies from
-https://github.com/Layr-Labs/commit.golf at commit
-0585bfb7ab74cad0be5d213dcdb20b433dffebb2, distributed under the Apache License,
-Version 2.0 (see ../lean_wrapper/LICENSE).
+The files Challenge.lean.in, artifact.py, comparator.json, and scoring.py in
+this directory are unmodified copies from https://github.com/Layr-Labs/commit.golf
+at commit 0585bfb7ab74cad0be5d213dcdb20b433dffebb2, distributed under the Apache
+License, Version 2.0 (see ../lean_wrapper/LICENSE).
+
+check_submission.py is derived from the same commit with OpenRSI hardening:
+duplicate claim JSON key rejection, bounded non-blocking regular-file reads,
+and single-read submission snapshotting.

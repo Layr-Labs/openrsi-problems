@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import resource
 import subprocess
 import sys
 
@@ -10,7 +11,8 @@ CONFIG = ROOT / "environment.json"
 VERIFIER = ROOT / "verifier"
 TEMPLATE = Path("/opt/commit-golf-template")
 EXCLUDED_CONTRACT_MODULES = frozenset({"Artifact", "Challenge"})
-sys.path.insert(0, str(VERIFIER))
+if str(VERIFIER) not in sys.path:
+    sys.path.insert(0, str(VERIFIER))
 
 
 def settings():
@@ -63,6 +65,15 @@ def targets():
     if not names or any(not name or len(name.split()) != 1 for name in names):
         raise RuntimeError("verifier target list is missing or malformed")
     return names
+
+
+def bound_fsize(max_bytes: int):
+    def apply() -> None:
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        limit = max_bytes if hard == resource.RLIM_INFINITY else min(max_bytes, hard)
+        soft_limit = limit if soft == resource.RLIM_INFINITY else min(limit, soft)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft_limit, limit))
+    return apply
 
 
 def generate_modules(project, artifact, claim):

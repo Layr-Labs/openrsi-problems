@@ -1,13 +1,18 @@
 """CGP1 carries two length-prefixed JSON documents and a streamed Lean export."""
+from enum import Enum
 import os
+from pathlib import Path
 import stat
 import struct
-from enum import Enum
+import sys
+
+_VERIFIER = str(Path(__file__).resolve().parent / "verifier")
+if _VERIFIER not in sys.path:
+    sys.path.insert(0, _VERIFIER)
+from check_submission import MAX_CLAIM_BYTES as MAX_CLAIM, MAX_FILE_BYTES as MAX_PROGRAMS
 
 HEADER = struct.Struct(">4sII")
 MAGIC = b"CGP1"
-MAX_CLAIM = 512
-MAX_PROGRAMS = 8 * 1024**2
 
 
 class Reason(str, Enum):

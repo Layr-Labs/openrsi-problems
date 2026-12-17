@@ -151,7 +151,7 @@ class EvaluatorTests(unittest.TestCase):
             }))
             return 0
 
-        with patch.object(shutil, "which", return_value=None), patch.object(subprocess, "run", side_effect=self.fake_tool):
+        with patch.object(shutil, "which", return_value=None), patch.object(self.check_fast, "_exec_tool", side_effect=self.fake_tool):
             code, rep = self.check_fast.run_check(cand, cache, mode="quick", jobs=2)
             self.assertEqual((code, rep["status"]), (3, "error"))
             self.assertIn("commit-golf-fastcheck", rep["error"])
@@ -159,7 +159,7 @@ class EvaluatorTests(unittest.TestCase):
 
         orig_sol = (cand / "Solution.lean").read_text()
         with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
-              patch.object(subprocess, "run", side_effect=self.fake_tool),
+              patch.object(self.check_fast, "_exec_tool", side_effect=self.fake_tool),
               patch.object(self.check_fast.contract, "targets", return_value=["CommitGolf.Challenge.certificate"]),
               patch.object(self.check_fast.score_mod, "score", side_effect=fake_score)):
             (cand / "Solution.lean").write_text("set_option debug.skipKernelTC true\n" + orig_sol)
@@ -178,7 +178,7 @@ class EvaluatorTests(unittest.TestCase):
             self.assertEqual(rep["axioms"], ["propext", "Quot.sound"])
 
             self.compiled.clear()
-            (cand / "Solution.lean").write_text((cand / "Solution.lean").read_text() + "-- skipKernelTC comment\n")
+            (cand / "Solution.lean").write_text((cand / "Solution.lean").read_text() + "-- harmless comment\n")
             code, rep = self.check_fast.run_check(cand, cache, mode="quick", jobs=2)
             self.assertEqual((code, self.compiled, rep["timings"]["modules_dirty"]), (0, ["FastCheck"], 0.0))
 
@@ -224,7 +224,7 @@ class EvaluatorTests(unittest.TestCase):
             return self.fake_tool(args, **kwargs)
 
         with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
-              patch.object(subprocess, "run", side_effect=fail_one_module)):
+              patch.object(self.check_fast, "_exec_tool", side_effect=fail_one_module)):
             self.assertEqual(self.check_fast.run_check(cand, cache, mode="quick", jobs=2)[0], 0)
 
             fail_a = True
@@ -263,7 +263,7 @@ class EvaluatorTests(unittest.TestCase):
             return self.fake_tool(args, **kwargs)
 
         with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
-              patch.object(subprocess, "run", side_effect=artifact_ok)):
+              patch.object(self.check_fast, "_exec_tool", side_effect=artifact_ok)):
             code, rep = self.check_fast.run_check(cand, cache, mode="quick", jobs=2)
         self.assertEqual((code, rep["status"], rep["reason"], lock_checked),
                          (1, "invalid", "candidate_build_failed", [True]))
@@ -273,7 +273,7 @@ class EvaluatorTests(unittest.TestCase):
             fcntl.flock(probe.fileno(), fcntl.LOCK_UN)
 
         with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
-              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(["lean"], 1, stdout="", stderr="art err"))):
+              patch.object(self.check_fast, "_exec_tool", return_value=subprocess.CompletedProcess(["lean"], 1, stdout="", stderr="art err"))):
             code, rep = self.check_fast.run_check(cand, self.root / "fast-cache-art-fail", mode="quick", jobs=1)
         self.assertEqual((code, rep["reason"]), (1, "candidate_build_failed"))
         self.assertIn("art err", rep["error"])
@@ -287,7 +287,7 @@ class EvaluatorTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 1, stderr="missing target declaration")
             return self.fake_tool(args, **kwargs)
 
-        with (patch.object(subprocess, "run", side_effect=export_fail),
+        with (patch.object(self.check_fast, "_exec_tool", side_effect=export_fail),
               patch.object(self.check_fast.contract, "targets", return_value=["CommitGolf.Challenge.certificate"])):
             code, rep = self.check_fast.run_check(cand, cache, mode="full", jobs=1)
         self.assertEqual((code, rep["status"], rep["reason"]), (1, "invalid", "candidate_build_failed"))
@@ -314,7 +314,7 @@ class EvaluatorTests(unittest.TestCase):
             raise subprocess.TimeoutExpired(args, kwargs["timeout"])
 
         with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
-              patch.object(subprocess, "run", side_effect=time_out),
+              patch.object(self.check_fast, "_exec_tool", side_effect=time_out),
               patch.object(self.check_fast.contract, "targets", return_value=["CommitGolf.Challenge.certificate"])):
             code, rep = self.check_fast.run_check(cand, cache, mode="quick", jobs=1)
             self.assertEqual((code, rep["reason"]), (1, "candidate_build_failed"))
@@ -391,6 +391,7 @@ class EvaluatorTests(unittest.TestCase):
                 self.assertFalse((cwd / ".lake/packages").is_symlink())
                 self.assertEqual(stat.S_IMODE((cwd / "Solution.lean").stat().st_mode), 0o644)
                 folder = cwd / "CommitGolfCandidate"
+                self.assertEqual((folder / "Helper.lean").read_text(), "def helper := 1\n")
                 for path in [folder, *folder.rglob("*")]:
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755 if path.is_dir() else 0o644)
                 cache = cwd / ".lake/build/restricted"
@@ -419,10 +420,15 @@ class EvaluatorTests(unittest.TestCase):
                 self.assertGreater(kwargs["timeout"], 0)
                 self.assertLessEqual(kwargs["timeout"], settings["limits"]["scorer"]["timeout_seconds"] / 2)
                 self.assertEqual(kwargs["env"]["LEAN_NUM_THREADS"], "1")
-                with patch.object(resource, "setrlimit") as setrlimit:
+                with (patch.object(resource, "getrlimit", return_value=(resource.RLIM_INFINITY, resource.RLIM_INFINITY)),
+                      patch.object(resource, "setrlimit") as setrlimit):
                     kwargs["preexec_fn"]()
                 max_bytes = settings["artifact"]["max_bytes"]
                 setrlimit.assert_called_once_with(resource.RLIMIT_FSIZE, (max_bytes, max_bytes))
+                with (patch.object(resource, "getrlimit", return_value=(1024, 2048)),
+                      patch.object(resource, "setrlimit") as capped):
+                    kwargs["preexec_fn"]()
+                capped.assert_called_once_with(resource.RLIMIT_FSIZE, (1024, 2048))
             if args[0] == "lean":
                 target = Path(args[args.index("-o") + 1])
                 self.assertFalse(target.exists())
@@ -559,13 +565,286 @@ class EvaluatorTests(unittest.TestCase):
                 self.assertEqual(self.score_artifact(source, code=code, marker=marker, timeout=timeout), (3, None))
 
     def test_check_submission_claim_rejects_duplicate_json_keys(self):
-        sys.path.insert(0, str(ROOT / "beta/commit.golf/verifier"))
+        sys.path.insert(0, str(SOURCE / "verifier"))
         try:
             import check_submission
-            dup = self.root / "dup-claim.json"
-            dup.write_text('{"n": 4, "n": 4, "m": 1, "q": 1, "B": 1, "C": 1}')
+            raw = b'{"proofBytes": 1, "proofBytes": 2, "commitCycles": 1, "openingCycles": 1}'
+            with self.assertRaisesRegex(ValueError, "duplicate manifest key: proofBytes"):
+                check_submission.parse_claim(raw)
+            dup_cand = self.make_candidate("dup-cand", {}, "import CommitGolf\n")
+            (dup_cand / "claim.json").write_bytes(raw)
+            report, snap = check_submission.load_submission(dup_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("duplicate manifest key: proofBytes" in e for e in report["errors"]))
+        finally:
+            sys.path.pop(0)
+
+    def test_check_submission_rejects_fifo_symlink_and_oversized_without_reading(self):
+        sys.path.insert(0, str(SOURCE / "verifier"))
+        try:
+            import check_submission
+            fifo_cand = self.make_candidate("fifo-cand", {}, "import CommitGolf\n")
+            (fifo_cand / "claim.json").unlink()
+            os.mkfifo(fifo_cand / "claim.json")
+            report, snap = check_submission.load_submission(fifo_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("claim.json: symlinks and special files are forbidden" in e for e in report["errors"]))
+
+            big_raw = b" " * 600 + b'{"proofBytes":1,"commitCycles":1,"openingCycles":1}'
+            with self.assertRaisesRegex(ValueError, "claim.json exceeds 512 bytes"):
+                check_submission.parse_claim(big_raw)
+            big_cand = self.make_candidate("big-claim-cand", {}, "import CommitGolf\n")
+            (big_cand / "claim.json").write_bytes(big_raw)
+            report, snap = check_submission.load_submission(big_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("claim.json exceeds 512 bytes" in e for e in report["errors"]))
+
+            sym_cand = self.make_candidate("sym-cand", {}, "import CommitGolf\n")
+            (sym_cand / "Solution.lean").unlink()
+            (sym_cand / "Solution.lean").symlink_to(fifo_cand / "claim.json")
+            report, snap = check_submission.load_submission(sym_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("Solution.lean: symlinks and special files are forbidden" in e for e in report["errors"]))
+        finally:
+            sys.path.pop(0)
+
+    def test_check_fast_compiles_single_validated_snapshot(self):
+        self.prepare_template()
+        orig_base = "import CommitGolf\ndef x := 1\n"
+        orig_leaf = "import CommitGolfCandidate.Base\ndef y := x + 1\n"
+        orig_sol = "import CommitGolfCandidate.Leaf\nimport CommitGolf.Artifact\n"
+        cand = self.make_candidate("snap-cand", {"Base": orig_base, "Leaf": orig_leaf}, orig_sol)
+        cache = self.root / "snap-cache"
+        mutated = False
+
+        def mutate_after_policy(args, **kwargs):
+            nonlocal mutated
+            if not mutated and args[0] == "lean" and Path(args[-1]).stem == "Artifact":
+                mutated = True
+                (cand / "CommitGolfCandidate/Leaf.lean").write_text("import CommitGolf\ndef y := 999\n")
+                (cand / "Solution.lean").write_text("import CommitGolf\ndef tampered := 1\n")
+            return self.fake_tool(args, **kwargs)
+
+        with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
+              patch.object(self.check_fast, "_exec_tool", side_effect=mutate_after_policy)):
+            code, rep = self.check_fast.run_check(cand, cache, mode="quick", jobs=1)
+        self.assertEqual((code, rep["status"], mutated), (0, "fast_checked", True))
+        self.assertEqual((cache / "src/CommitGolfCandidate/Leaf.lean").read_text(), orig_leaf)
+        self.assertEqual((cache / "src/Solution.lean").read_text(), orig_sol)
+
+    def test_check_fast_full_replay_caps_export_size(self):
+        self.prepare_template()
+        cand = self.make_candidate("cap-cand", {}, "import CommitGolf.Artifact\n")
+        cache = self.root / "cap-cache"
+        max_bytes = self.contract.settings()["artifact"]["max_bytes"]
+        seen_rlimit = []
+
+        def export_sigxfsz(args, **kwargs):
+            if args[0] == "lean4export":
+                with (patch.object(resource, "getrlimit", return_value=(resource.RLIM_INFINITY, resource.RLIM_INFINITY)),
+                      patch.object(resource, "setrlimit") as setrlimit):
+                    kwargs["preexec_fn"]()
+                seen_rlimit.append(setrlimit.call_args)
+                # Also verify inherited hard limit below max_bytes is respected without raising.
+                with (patch.object(resource, "getrlimit", return_value=(1024, 2048)),
+                      patch.object(resource, "setrlimit") as capped):
+                    kwargs["preexec_fn"]()
+                capped.assert_called_once_with(resource.RLIMIT_FSIZE, (1024, 2048))
+                return subprocess.CompletedProcess(args, -signal.SIGXFSZ, stdout="", stderr="")
+            return self.fake_tool(args, **kwargs)
+
+        with (patch.object(self.check_fast, "_exec_tool", side_effect=export_sigxfsz),
+              patch.object(self.check_fast.contract, "targets", return_value=["CommitGolf.Challenge.certificate"])):
+            code, rep = self.check_fast.run_check(cand, cache, mode="full", jobs=1)
+        self.assertEqual((code, rep["status"], rep["reason"]), (1, "invalid", "artifact_too_large"))
+        self.assertEqual(seen_rlimit, [call(resource.RLIMIT_FSIZE, (max_bytes, max_bytes))])
+
+        tight = {**self.contract.settings(), "artifact": {**self.contract.settings()["artifact"], "max_bytes": 1}}
+        with (patch.object(self.check_fast, "_exec_tool", side_effect=self.fake_tool),
+              patch.object(self.check_fast.contract, "settings", return_value=tight),
+              patch.object(self.check_fast.contract, "targets", return_value=["CommitGolf.Challenge.certificate"])):
+            code, rep = self.check_fast.run_check(cand, cache, mode="full", jobs=1)
+        self.assertEqual((code, rep["status"], rep["reason"]), (1, "invalid", "artifact_too_large"))
+
+    def test_check_submission_enforces_entry_budget_canonical_modules_and_no_solution_import(self):
+        sys.path.insert(0, str(SOURCE / "verifier"))
+        try:
+            import check_submission
+
+            dotted = self.make_candidate("dotted-cand", {}, "import CommitGolf\n")
+            (dotted / "CommitGolfCandidate/A.B.lean").write_text("import CommitGolf\n")
+            report, snap = check_submission.load_submission(dotted)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("A.B.lean" in e for e in report["errors"]))
+
+            sol_cycle = self.make_candidate(
+                "sol-cycle-cand",
+                {"Helper": "import Solution\ndef h := 1\n"},
+                "import CommitGolfCandidate.Helper\nimport CommitGolf.Artifact\n",
+            )
+            report, snap = check_submission.load_submission(sol_cycle)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any("import Solution is outside the allowed modules" in e for e in report["errors"]))
+
+            many = self.make_candidate("many-cand", {f"M{i}": "import CommitGolf\n" for i in range(6)}, "import CommitGolf\n")
+            with patch.object(check_submission, "MAX_FILES", 4):
+                report, snap = check_submission.load_submission(many)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertEqual(report["files"], 5)
+            self.assertTrue(any("more than 4 entries" in e for e in report["errors"]))
+
+            budget_cand = self.make_candidate("budget-cand", {"A": "x" * 20, "B": "y" * 20}, "z" * 20)
+            with patch.object(check_submission, "MAX_TOTAL_BYTES", 32):
+                report, snap = check_submission.load_submission(budget_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertLessEqual(report["bytes"], 32)
+            self.assertTrue(any("submission exceeds 32 MiB" in e for e in report["errors"]))
+
+            real_cand = self.make_candidate("real-cand", {}, "import CommitGolf\n")
+            sym_root = self.root / "sym-root"
+            sym_root.symlink_to(real_cand)
+            with patch.object(sys, "argv", ["check_fast.py", str(sym_root), "--cache-dir", str(self.root / "sym-cache")]), \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                code = self.check_fast.main()
+            self.assertEqual(code, 1)
+            self.assertIn("submission root is not a directory", out.getvalue())
+
+            # Deeply nested directories must be rejected without RecursionError or quadratic traversal.
+            deep = self.make_candidate("deep-cand", {}, "import CommitGolf\n")
+            cur = deep / "CommitGolfCandidate"
+            for _ in range(check_submission.MAX_DEPTH + 4):
+                cur = cur / "A"
+                cur.mkdir()
+            report, snap = check_submission.load_submission(deep)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertTrue(any(f"directory nesting exceeds {check_submission.MAX_DEPTH}" in e for e in report["errors"]))
+
+            # Header-only imports() parses comments around imports cleanly in O(N) and rejects alternate headers.
+            self.assertEqual(check_submission.imports("import/- x -/Init\nprivate def foo := 1\n"), ["Init"])
+            self.assertEqual(len(check_submission.imports("import Init\n" * 20000)), 20000)
             with self.assertRaises(ValueError):
-                check_submission.claim(dup)
+                check_submission.imports("import--x\nSolution\n")
+            with self.assertRaisesRegex(ValueError, "alternate module headers"):
+                check_submission.imports("public import Init\n")
+
+            # Quick mode accepts normal Lean sources with strings/comments/macros, and conservatively rejects
+            # any raw occurrence of skipKernelTC (including tricky lexer inputs) while directing users to --mode full.
+            lit_cand = self.make_candidate(
+                "lit-cand",
+                {
+                    "Lit": (
+                        'import/- c -/CommitGolf\n'
+                        'private def marker : String := "/-"\n'
+                        'def rawStr : String := r#"quote: " /-"#\n'
+                        'def q : Char := \'"\'\n'
+                        'def interp : String := s!"{"/-"}"\n'
+                        'def «literal/-marker» : Nat := 1\n'
+                    ),
+                },
+                'import CommitGolfCandidate.Lit\nimport CommitGolf.Artifact\ndef s := "escaped \\" /- ok"\n',
+            )
+            self.prepare_template()
+            with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
+                  patch.object(self.check_fast, "_exec_tool", side_effect=self.fake_tool)):
+                code, rep = self.check_fast.run_check(lit_cand, self.root / "lit-cache", mode="quick", jobs=1)
+            self.assertEqual((code, rep["status"]), (0, "fast_checked"))
+
+            for case, body in (
+                ("panic-brace", 'import CommitGolf\ndef f := panic! "{"\nset_option debug.skipKernelTC true\n'),
+                ("unclosed-comment", "import CommitGolf\ndef x := 1\n/- unclosed skipKernelTC\n"),
+                ("raw-string-trick", 'import CommitGolf\ndef x := ²r"\\"; set_option debug.skipKernelTC true in 0 -- "\n'),
+                ("comment-conservative", "import CommitGolf\n-- skipKernelTC\ndef x := 1\n"),
+            ):
+                with self.subTest(quick_reject=case):
+                    bad = self.make_candidate(f"quick-{case}", {}, body)
+                    with (patch.object(shutil, "which", return_value="/usr/local/bin/commit-golf-fastcheck"),
+                          patch.object(self.check_fast, "_exec_tool", side_effect=self.fake_tool)):
+                        code, rep = self.check_fast.run_check(bad, self.root / f"cache-{case}", mode="quick", jobs=1)
+                    self.assertEqual((code, rep["reason"]), (1, "kernel_rejected"))
+                    self.assertIn("--mode full", rep["error"])
+
+            # Real subprocess output in check_fast._exec_tool must stay bounded while preserving the LAST fastcheck-ok,
+            # and a descendant holding pipes open past the deadline must trigger TimeoutExpired promptly.
+            noisy = (
+                "import sys\n"
+                "sys.stdout.write('fastcheck-ok spoofed\\n' + 'A' * (1024 * 1024) + '\\nfastcheck-ok propext,Quot.sound\\n' + 'B' * (1024 * 1024))\n"
+                "sys.stderr.write('E' * (1024 * 1024))\n"
+            )
+            proc = self.check_fast._exec_tool(
+                [sys.executable, "-c", noisy], cwd=self.root, env=os.environ.copy(), timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0)
+            self.assertLessEqual(len(proc.stdout), self.check_fast.MAX_TOOL_OUTPUT_BYTES + 256)
+            self.assertLessEqual(len(proc.stderr), self.check_fast.MAX_TOOL_OUTPUT_BYTES)
+            markers = [row for row in proc.stdout.splitlines() if row.startswith("fastcheck-ok")]
+            self.assertEqual(markers[-1], "fastcheck-ok propext,Quot.sound")
+
+            lingering = (
+                "import subprocess, sys\n"
+                "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'])\n"
+            )
+            import time as _time
+            t0 = _time.monotonic()
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.check_fast._exec_tool(
+                    [sys.executable, "-c", lingering], cwd=self.root, env=os.environ.copy(), timeout=0.25,
+                )
+            self.assertLess(_time.monotonic() - t0, 2.0)
+
+            # Unbuffered _read_bounded must not read ahead past cap + 1 bytes at the OS fd level.
+            probe_file = self.root / "probe-unbuf.txt"
+            probe_file.write_bytes(b"0123456789" * 1000)
+            os_reads = []
+            orig_os_read = os.read
+
+            def spy_os_read(fd, n):
+                piece = orig_os_read(fd, n)
+                os_reads.append(len(piece))
+                return piece
+
+            with patch.object(check_submission.os, "read", side_effect=spy_os_read):
+                got = check_submission._read_bounded(probe_file, 4, "probe")
+            self.assertEqual((len(got), sum(os_reads)), (5, 5))
+
+            # Growing files between lstat and read must still charge consumed bytes against MAX_TOTAL_BYTES.
+            grow_cand = self.make_candidate("grow-cand", {"A": "x", "B": "y"}, "z")
+            reads = []
+            orig_lstat = os.lstat
+
+            def small_lstat(path, *, dir_fd=None):
+                st = orig_lstat(path, dir_fd=dir_fd)
+                if stat.S_ISREG(st.st_mode):
+                    return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink,
+                                           st.st_uid, st.st_gid, 1, st.st_atime, st.st_mtime, st.st_ctime))
+                return st
+
+            (grow_cand / "CommitGolfCandidate/A.lean").write_bytes(b"a" * 30)
+            (grow_cand / "CommitGolfCandidate/B.lean").write_bytes(b"b" * 30)
+            orig_read_bounded = check_submission._read_bounded
+
+            def tracked_read(*args, **kwargs):
+                out = orig_read_bounded(*args, **kwargs)
+                reads.append(len(out))
+                return out
+
+            with (patch.object(check_submission, "MAX_TOTAL_BYTES", 16),
+                  patch.object(check_submission.os, "lstat", side_effect=small_lstat),
+                  patch.object(check_submission, "_read_bounded", side_effect=tracked_read)):
+                report, snap = check_submission.load_submission(grow_cand)
+            self.assertFalse(report["ok"])
+            self.assertIsNone(snap)
+            self.assertLessEqual(sum(reads), 17)
+            self.assertEqual(report["bytes"], sum(reads))
+            self.assertTrue(any("submission exceeds 32 MiB" in e for e in report["errors"]))
         finally:
             sys.path.pop(0)
 

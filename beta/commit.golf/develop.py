@@ -14,6 +14,9 @@ def overlay_files(folder):
     return {Path(name): data for name, (data, _) in pinned_source.local_files(folder).items()}
 
 
+UNMODIFIED_VERIFIER_FILES = frozenset({"Challenge.lean.in", "artifact.py", "comparator.json", "scoring.py"})
+
+
 def prepare(root=ROOT, upstream=None):
     files = pinned_source.prepare(root, upstream, root / "upstream", root / "SOURCES.json")
     pruned = json.loads((root / "upstream.lock.json").read_text())["pruned_packages"]
@@ -25,7 +28,7 @@ def prepare(root=ROOT, upstream=None):
     for name, data in files.items():
         if name.parts[0] == "verifier":
             tracked = root / name
-            if tracked.is_file() and tracked.read_bytes() != data:
+            if name.name in UNMODIFIED_VERIFIER_FILES and tracked.is_file() and tracked.read_bytes() != data:
                 raise ValueError(f"Tracked verifier helper differs from upstream: {tracked}")
             continue
         if name == Path("CommitGolfTests.lean"):
