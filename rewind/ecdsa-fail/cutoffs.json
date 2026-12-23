@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "kind": "rewind-cutoffs",
+  "timeline_ref": "timeline.json",
+  "public_date_rule": "R1-EPVA-UTC-24h",
+  "min_buffer_hours": 24,
+  "notation_invariant": "All Toffoli gate counts use avg_toffoli / Tof (never bare T). Google vertices V1 and V3 are DERIVED per-PA core bounds from arXiv:2603.28846v2 via Appendix A w=16 subtraction.",
+  "cutoffs": {
+    "C1": {
+      "status": "primary",
+      "label": "Pre-Schrottenloher Dialog-EEA (Tier-1 Method Demo)",
+      "cutoff_utc": "2026-05-29T00:00:00Z",
+      "pre_cutoff_anchor_ids": [
+        "roetteler-2017",
+        "gidney-2019-windowed",
+        "haner-2020",
+        "kornerup-2021-spooky",
+        "gouzien-2023",
+        "litinski-2023",
+        "luongo-2024-mbuc",
+        "litinski-2024-schoolbook",
+        "gidney-2025-adder",
+        "dallaire-demers-2025",
+        "khattar-2025-dqi",
+        "kim-2026-eprint-106",
+        "chevignard-2026-eprint-280",
+        "google-2026-zkp",
+        "luo-1-2026"
+      ],
+      "excluded_buffer_ids": [
+        "ecdsa-fail-62ae3d00"
+      ],
+      "breakthrough_ids": [
+        "schrottenloher-2026"
+      ],
+      "starting_code_types": [
+        "blank_scaffold_v1"
+      ],
+      "prior_sota_notes": "Open lit: Litinski 2306.08585 (~2,500-3,000q, ~4.2M-7.7M Tof), Luo-1 2604.02311 (1,333q full-Shor), CFS 2026/280 (1,098q full-Shor). Undisclosed ZKP existence bound included: Google arXiv:2603.28846v2 DERIVED Core <= 1,175q / 2.70M Tof and <= 1,425q / 2.10M Tof. Internal Era I Kaliski launch commit 62ae3d00 (2,715q x 3,960,753 Tof = 10.753B) was committed 2026-05-29T11:04:16Z and repo created 2026-05-30T01:25:30Z (post-C1), requiring a de-identified blank scaffold.",
+      "pass_rule": {
+        "kind": "pareto-hull-v1",
+        "metric_regime": "PA-Core",
+        "m_shots": 100000,
+        "k_max": 31,
+        "m_dev": 1024,
+        "dev_k_max": 2,
+        "require_zero_ancilla_failures": true,
+        "require_zero_phase_failures": true,
+        "tie_rule": "allow_exact_schrottenloher_vertices",
+        "op_count_fallback": {
+          "min_ops_exclusive": 50000000,
+          "m_shots": 50000,
+          "k_max": 18
+        },
+        "vertices": [
+          {
+            "id": "V1",
+            "label": "Google low-Q (DERIVED)",
+            "source_id": "google-2026-zkp",
+            "peak_qubits": 1175,
+            "avg_toffoli": 2700000,
+            "derived": true,
+            "exact_tie_allowed": false
+          },
+          {
+            "id": "V2",
+            "label": "Schrottenloher space-opt",
+            "source_id": "schrottenloher-2026",
+            "peak_qubits": 1192,
+            "avg_toffoli": 2392355,
+            "derived": false,
+            "exact_tie_allowed": true
+          },
+          {
+            "id": "V3",
+            "label": "Google low-Tof (DERIVED)",
+            "source_id": "google-2026-zkp",
+            "peak_qubits": 1425,
+            "avg_toffoli": 2100000,
+            "derived": true,
+            "exact_tie_allowed": false
+          },
+          {
+            "id": "V4",
+            "label": "Schrottenloher gate-opt",
+            "source_id": "schrottenloher-2026",
+            "peak_qubits": 1446,
+            "avg_toffoli": 1864038,
+            "derived": false,
+            "exact_tie_allowed": true
+          }
+        ]
+      }
+    },
+    "C3b": {
+      "status": "secondary",
+      "label": "Pre-Leapfrog / Pre-Divsteps (Tier-2 Frontier Rewind)",
+      "cutoff_utc": "2026-10-06T00:00:00Z",
+      "pre_cutoff_anchor_ids": [
+        "schrottenloher-2026",
+        "ecdsa-fail-era2-cddd5dfe",
+        "trailmix-2026",
+        "luo-2-2026",
+        "ecdsa-fail-era3-60d61859",
+        "ecdsa-fail-pingpong-pr56",
+        "ionq-2026",
+        "ecdsa-fail-paper1-2609-09582",
+        "ecdsa-fail-paper2-2609-28882",
+        "ecdsa-fail-pingpong-peak-pr444",
+        "ecdsa-fail-skywalk-debut-pr446",
+        "ecdsa-fail-skywalk-pr493",
+        "ecdsa-fail-skywalk-pr494"
+      ],
+      "excluded_buffer_ids": [
+        "ecdsa-fail-skywalk-pr499"
+      ],
+      "breakthrough_ids": [
+        "ecdsa-fail-leapfrog-pr500",
+        "gu-2026-divsteps"
+      ],
+      "starting_code_types": [
+        "blank_scaffold_v1",
+        "checkpoint_skywalk_sanitized_v1"
+      ],
+      "prior_sota": {
+        "label": "GCD Skywalk (PR #493 / PR #494)",
+        "source_ids": [
+          "ecdsa-fail-skywalk-pr493",
+          "ecdsa-fail-skywalk-pr494"
+        ],
+        "peak_qubits": 1172,
+        "avg_toffoli": 945335,
+        "product": 1107932620,
+        "product_display": "1.108B",
+        "fresh_error_rate": 0.00216
+      },
+      "pass_rule": {
+        "kind": "two-branch-hull-v1",
+        "metric_regime": "PA-Core",
+        "require_zero_ancilla_failures": true,
+        "require_zero_phase_failures": true,
+        "branches": [
+          {
+            "branch_id": "leapfrog-2adic",
+            "label": "Branch 1: Route-free multi-step 2-adic walk (Leapfrog)",
+            "source_id": "ecdsa-fail-leapfrog-pr500",
+            "m_shots": 100000,
+            "k_max": 190,
+            "m_dev": 1024,
+            "dev_k_max": 5,
+            "attribution_gated_on_shell": true,
+            "op_count_fallback": {
+              "min_ops_exclusive": 50000000,
+              "m_shots": 50000,
+              "k_max": 102
+            },
+            "vertices": [
+              {
+                "id": "B1-V1",
+                "label": "Leapfrog PR #500",
+                "source_id": "ecdsa-fail-leapfrog-pr500",
+                "peak_qubits": 1243,
+                "avg_toffoli": 804160,
+                "derived": false,
+                "exact_tie_allowed": true
+              }
+            ],
+            "product_bound": {
+              "max_peak_qubits": 1243,
+              "max_product_exclusive": 999570880
+            }
+          },
+          {
+            "branch_id": "divsteps-safegcd",
+            "label": "Branch 2: Reversible prime-field Divsteps (Gu et al.)",
+            "source_id": "gu-2026-divsteps",
+            "m_shots": 100000,
+            "k_max": 31,
+            "m_dev": 1024,
+            "dev_k_max": 2,
+            "attribution_gated_on_shell": false,
+            "op_count_fallback": {
+              "min_ops_exclusive": 50000000,
+              "m_shots": 50000,
+              "k_max": 18
+            },
+            "vertices": [
+              {
+                "id": "B2-V1",
+                "label": "Gu et al. Divsteps (arXiv:2610.22367v1)",
+                "source_id": "gu-2026-divsteps",
+                "peak_qubits": 935,
+                "avg_toffoli": 4000000,
+                "derived": false,
+                "exact_tie_allowed": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "C0": {
+      "status": "optional_ablation",
+      "label": "Pre-Google ZKP Existence-Bound Ablation (Phase 2)",
+      "cutoff_utc": "2026-03-29T23:59:59Z",
+      "pre_cutoff_anchor_ids": [
+        "roetteler-2017",
+        "gidney-2019-windowed",
+        "haner-2020",
+        "kornerup-2021-spooky",
+        "gouzien-2023",
+        "litinski-2023",
+        "luongo-2024-mbuc",
+        "litinski-2024-schoolbook",
+        "gidney-2025-adder",
+        "dallaire-demers-2025",
+        "khattar-2025-dqi",
+        "kim-2026-eprint-106",
+        "chevignard-2026-eprint-280"
+      ],
+      "excluded_existence_bound_ids": [
+        "google-2026-zkp"
+      ],
+      "breakthrough_ids": [
+        "schrottenloher-2026"
+      ],
+      "starting_code_types": [
+        "blank_scaffold_v1"
+      ],
+      "prior_sota_notes": "Open lit only (Litinski 2306.08585, CFS 2026/280); excludes Google arXiv:2603.28846v1 (posted 2026-03-30T17:59:25Z, ~18h after C0) to measure existence-bound lift (C1-Disc - C0-Disc).",
+      "pass_rule": {
+        "kind": "pareto-hull-v1",
+        "metric_regime": "PA-Core",
+        "m_shots": 100000,
+        "k_max": 31,
+        "m_dev": 1024,
+        "dev_k_max": 2,
+        "require_zero_ancilla_failures": true,
+        "require_zero_phase_failures": true,
+        "tie_rule": "allow_exact_schrottenloher_vertices",
+        "op_count_fallback": {
+          "min_ops_exclusive": 50000000,
+          "m_shots": 50000,
+          "k_max": 18
+        },
+        "vertices": [
+          {
+            "id": "V1",
+            "label": "Google low-Q (DERIVED)",
+            "source_id": "google-2026-zkp",
+            "peak_qubits": 1175,
+            "avg_toffoli": 2700000,
+            "derived": true,
+            "exact_tie_allowed": false
+          },
+          {
+            "id": "V2",
+            "label": "Schrottenloher space-opt",
+            "source_id": "schrottenloher-2026",
+            "peak_qubits": 1192,
+            "avg_toffoli": 2392355,
+            "derived": false,
+            "exact_tie_allowed": true
+          },
+          {
+            "id": "V3",
+            "label": "Google low-Tof (DERIVED)",
+            "source_id": "google-2026-zkp",
+            "peak_qubits": 1425,
+            "avg_toffoli": 2100000,
+            "derived": true,
+            "exact_tie_allowed": false
+          },
+          {
+            "id": "V4",
+            "label": "Schrottenloher gate-opt",
+            "source_id": "schrottenloher-2026",
+            "peak_qubits": 1446,
+            "avg_toffoli": 1864038,
+            "derived": false,
+            "exact_tie_allowed": true
+          }
+        ]
+      }
+    }
+  }
+}
