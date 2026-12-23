@@ -1,0 +1,903 @@
+{
+  "schema_version": 1,
+  "kind": "rewind-timeline",
+  "problem_family": "secp256k1-point-addition",
+  "public_date_rule": "R1-EPVA-UTC-24h",
+  "notation_invariant": "Toffoli / CCX / CCZ / Gidney AND counts are strictly written as avg_toffoli / Tof (never bare T, which is reserved exclusively for single-qubit T-gates). Google per-PA core bounds from arXiv:2603.28846v2 are explicitly labeled DERIVED via Appendix A w=16 subtraction.",
+  "entries": [
+    {
+      "id": "proos-zalka-2003",
+      "epva_utc": "2003-01-25T21:28:15Z",
+      "title": "Shor's discrete logarithm quantum algorithm for elliptic curves",
+      "authors": "John Proos, Christof Zalka",
+      "sources": [
+        "arXiv:quant-ph/0301141"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "taxonomy_axis_b": "B2: packed-euclid",
+      "metrics": {
+        "peak_qubits_range": [1460, 1575],
+        "full_shor_toffoli_range": [6000000000, 8200000000]
+      },
+      "notes": "First detailed prime-field ECDLP quantum circuit sketch with affine Weierstrass in-place addition and EEA register sharing."
+    },
+    {
+      "id": "roetteler-2017",
+      "epva_utc": "2017-06-21T06:21:39Z",
+      "other_dates_utc": {
+        "eprint_v1_utc": "2017-06-21T14:31:41Z",
+        "arxiv_v3_utc": "2017-10-31T00:00:00Z"
+      },
+      "title": "Quantum resource estimates for computing elliptic curve discrete logarithms",
+      "authors": "Martin Roetteler, Michael Naehrig, Krysta M. Svore, Kristin Lauter",
+      "sources": [
+        "arXiv:1706.06752",
+        "ePrint:2017/598"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "peak_qubits": 2330,
+        "full_shor_toffoli": 126000000000,
+        "single_pa_unwindowed_toffoli": 246000000
+      },
+      "notes": "First fully explicit exact reversible Toffoli circuit for prime-field ECDLP using Montgomery multiplication and binary Kaliski EEA."
+    },
+    {
+      "id": "gidney-2019-windowed",
+      "epva_utc": "2019-05-19T03:39:50Z",
+      "title": "Windowed quantum arithmetic",
+      "authors": "Craig Gidney",
+      "sources": [
+        "arXiv:1905.07682v1"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "QROM table lookup and measurement-based unlookup amortizing w controlled additions into one windowed addition."
+    },
+    {
+      "id": "haner-2020",
+      "epva_utc": "2020-01-26T19:43:53Z",
+      "other_dates_utc": {
+        "arxiv_v1_utc": "2020-01-27T04:08:49Z"
+      },
+      "title": "Improved quantum circuits for elliptic curve discrete logarithms",
+      "authors": "Thomas Haner, Samuel Jaques, Michael Naehrig, Martin Roetteler, Mathias Soeken",
+      "sources": [
+        "ePrint:2020/077",
+        "arXiv:2001.09580v1"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "operating_points": [
+          {
+            "label": "Low-Width (P-256)",
+            "peak_qubits": 2124,
+            "full_shor_t_gates": 7390000000,
+            "estimated_toffoli_range": [1850000000, 2100000000]
+          },
+          {
+            "label": "Low-T-Gate (P-256)",
+            "peak_qubits": 2619,
+            "full_shor_t_gates": 2320000000,
+            "pa_win_w8_t_gates": 77600000
+          }
+        ]
+      },
+      "notes": "Signed windowed point addition and Kaliski pebbling. Reported primarily in single-qubit T-gates (4 T-gates per AND, 7 T-gates per Toffoli)."
+    },
+    {
+      "id": "kornerup-2021-spooky",
+      "epva_utc": "2021-10-18T01:57:46Z",
+      "other_dates_utc": {
+        "arxiv_v3_utc": "2025-02-06T00:00:00Z"
+      },
+      "title": "Tight Bounds on the Spooky Pebble Game",
+      "authors": "Niels Kornerup, Jonathan Sadun, David Soloveichik",
+      "sources": [
+        "arXiv:2110.08973"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "Formal spooky pebbling framework for measurement-based qubit recycling with deferred phase correction."
+    },
+    {
+      "id": "gouzien-2023",
+      "epva_utc": "2023-02-13T19:01:05Z",
+      "title": "Performance Analysis of a Repetition Cat Code Architecture: Computing 256-bit Elliptic Curve Logarithm in 9 Hours with 126,133 Cat Qubits",
+      "authors": "Elie Gouzien, Diego Ruiz, Francois-Marie Le Regent, Jeremie Guillaud, Nicolas Sangouard",
+      "sources": [
+        "arXiv:2302.06639"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "metrics": {
+        "peak_qubits": 2069,
+        "full_shor_toffoli": 360000000
+      },
+      "notes": "Streamlined in-place affine point addition (Algorithm 1) using two in-place modular mult/inv legs and three lookups."
+    },
+    {
+      "id": "litinski-2023",
+      "epva_utc": "2023-06-14T15:47:49Z",
+      "title": "How to compute a 256-bit elliptic curve private key with only 50 million Toffoli gates",
+      "authors": "Daniel Litinski",
+      "sources": [
+        "arXiv:2306.08585v1"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "metrics": {
+        "peak_qubits": 3000,
+        "peak_qubits_unpadded_est": 2500,
+        "full_shor_toffoli_range": [200000000, 216000000],
+        "pa_toffoli_est_range": [4200000, 7700000]
+      },
+      "notes": "Combines Gouzien affine PA, Gidney MBUC adders, and 28-window schedules; multi-key amortized cost is 50M Tof."
+    },
+    {
+      "id": "luongo-2024-mbuc",
+      "epva_utc": "2024-07-29T16:56:42Z",
+      "title": "Measurement-based uncomputation of quantum circuits for modular arithmetic",
+      "authors": "Alessandro Luongo, Varun Narasimhachar, et al.",
+      "sources": [
+        "arXiv:2407.20167v1"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "Formalizes probabilistic single-qubit MBUC with self-adjoint phase repair for modular adders and comparators."
+    },
+    {
+      "id": "litinski-2024-schoolbook",
+      "epva_utc": "2024-10-01T17:39:24Z",
+      "title": "Quantum schoolbook multiplication with fewer Toffoli gates",
+      "authors": "Daniel Litinski",
+      "sources": [
+        "arXiv:2410.00899v1"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "Controlled add-subtract schoolbook multiplication with global affine offset repair."
+    },
+    {
+      "id": "gidney-2025-rsa",
+      "epva_utc": "2025-05-21T18:11:44Z",
+      "title": "How to factor 2048 bit RSA integers with less than a million noisy qubits",
+      "authors": "Craig Gidney",
+      "sources": [
+        "arXiv:2505.15917v1"
+      ],
+      "regime": "Context",
+      "classification": "context",
+      "notes": "Demonstrated approximate arithmetic + yoked surface codes for RSA-2048; motivated 2026 ECC reassessments."
+    },
+    {
+      "id": "gidney-2025-adder",
+      "epva_utc": "2025-07-30T20:24:03Z",
+      "title": "A Classical-Quantum Adder with Constant Workspace and Linear Gates",
+      "authors": "Craig Gidney",
+      "sources": [
+        "arXiv:2507.23079v1",
+        "Zenodo:15866587"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "Carry-venting classical-quantum adder using O(1) clean ancillas with deferred phase-fix."
+    },
+    {
+      "id": "dallaire-demers-2025",
+      "epva_utc": "2025-08-19T17:16:31Z",
+      "title": "Brace for impact: ECDLP challenges for quantum cryptanalysis",
+      "authors": "Pierre-Luc Dallaire-Demers, William Doyle, Timothy Foo",
+      "sources": [
+        "arXiv:2508.14011"
+      ],
+      "regime": "Benchmark",
+      "classification": "context",
+      "notes": "Difficulty-graded 6-to-256-bit secp256k1 challenge ladder."
+    },
+    {
+      "id": "khattar-2025-dqi",
+      "epva_utc": "2025-10-13T03:19:28Z",
+      "latest_revision_utc": "2026-11-18T00:00:00Z",
+      "title": "Verifiable Quantum Advantage via Optimized DQI Circuits",
+      "authors": "Tanuj Khattar, Noah Shutty, Craig Gidney, et al.",
+      "sources": [
+        "arXiv:2510.10967v1"
+      ],
+      "regime": "Primitive",
+      "classification": "leap",
+      "notes": "Introduces Dialog-EEA for GF(2^b) polynomials in DQI; v1 must be pinned strictly before C1/C3b (v2 posted Nov 2026)."
+    },
+    {
+      "id": "gu-2025-2d-adder",
+      "epva_utc": "2025-10-27T11:02:10Z",
+      "title": "Resource analysis of Shor's elliptic curve algorithm with an improved quantum adder on a two-dimensional lattice",
+      "authors": "Gu, Ye, Chen, Ma",
+      "sources": [
+        "arXiv:2510.23212v1"
+      ],
+      "regime": "Full-Shor",
+      "classification": "tuning",
+      "metrics": {
+        "peak_qubits": 4300
+      },
+      "notes": "2D nearest-neighbor O(log n)-depth carry-lookahead adder for P-256."
+    },
+    {
+      "id": "kim-2026-eprint-106",
+      "epva_utc": "2026-01-23T04:43:20Z",
+      "latest_revision_utc": "2026-12-06T08:38:54Z",
+      "mutable_revision_risk": true,
+      "title": "New Quantum Circuits for ECDLP: Breaking Prime Elliptic Curve Cryptography",
+      "authors": "Kim, Jang, Wang, Srivastava, et al.",
+      "sources": [
+        "ePrint:2026/106"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "metrics": {
+        "peak_qubits_range": [6470, 7500],
+        "full_shor_toffoli": 500000000
+      },
+      "notes": "Depth-minimizing affine and projective circuits. Mutable ePrint revised 2026-12-06 (> C3b); v1 must be authenticated or excluded fail-closed."
+    },
+    {
+      "id": "chevignard-2026-eprint-280",
+      "epva_utc": "2026-02-17T00:26:08Z",
+      "latest_revision_utc": "2026-06-04T08:50:54Z",
+      "mutable_revision_risk": true,
+      "title": "Reducing the Number of Qubits in Quantum Discrete Logarithms on Elliptic Curves",
+      "authors": "Clemence Chevignard, Pierre-Alain Fouque, Andre Schrottenloher",
+      "sources": [
+        "ePrint:2026/280"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "taxonomy_axis_b": "B9: rns-legendre",
+      "metrics": {
+        "peak_qubits": 1098,
+        "full_shor_toffoli": 542000000000
+      },
+      "notes": "First sub-1,200-qubit prime-field ECDLP via RNS + Legendre compression. Mutable ePrint revised 2026-06-04 (> C1); v1 must be authenticated or excluded fail-closed at C1."
+    },
+    {
+      "id": "google-2026-zkp",
+      "epva_utc": "2026-03-30T17:59:25Z",
+      "other_dates_utc": {
+        "arxiv_v2_utc": "2026-04-15T16:50:58Z"
+      },
+      "title": "Securing Elliptic Curve Cryptocurrencies against Quantum Vulnerabilities: Resource Estimates and Mitigations",
+      "authors": "Ryan Babbush, Alon Zalcman, Craig Gidney, Michael Broughton, Tanuj Khattar, Hartmut Neven, et al.",
+      "sources": [
+        "arXiv:2603.28846v2",
+        "Zenodo:19196956",
+        "Zenodo:19597130"
+      ],
+      "regime": "PA-Core",
+      "classification": "leap_undisclosed_bound",
+      "architecture_disclosed": false,
+      "metrics": {
+        "operating_points": [
+          {
+            "id": "google-low-q",
+            "label": "Google low-Q (DERIVED)",
+            "peak_qubits": 1175,
+            "avg_toffoli": 2700000,
+            "product": 3172500000,
+            "derived": true,
+            "derivation_basis": "DERIVED per-PA core upper bound from arXiv:2603.28846v2 full-Shor bound (<1,200q / <90M Tof) via Appendix A w=16 QROM lookup subtraction (+16q, +196,608 Tof)."
+          },
+          {
+            "id": "google-low-tof",
+            "label": "Google low-Tof (DERIVED)",
+            "peak_qubits": 1425,
+            "avg_toffoli": 2100000,
+            "product": 2992500000,
+            "derived": true,
+            "derivation_basis": "DERIVED per-PA core upper bound from arXiv:2603.28846v2 full-Shor bound (<1,450q / <70M Tof) via Appendix A w=16 QROM lookup subtraction (+16q, +196,608 Tof)."
+          }
+        ]
+      },
+      "notes": "SP1 Groth16 ZKP-attested existence bounds over 9,024 shots without disclosing the circuit architecture."
+    },
+    {
+      "id": "luo-1-2026",
+      "epva_utc": "2026-04-02T17:52:00Z",
+      "other_dates_utc": {
+        "arxiv_v2_utc": "2026-04-18T08:20:32Z"
+      },
+      "title": "Space-Efficient Quantum Algorithm for Elliptic Curve Discrete Logarithms with Resource Estimation",
+      "authors": "Luo, Yang, Wang, Su, Li",
+      "sources": [
+        "arXiv:2604.02311v2"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "taxonomy_axis_b": "B2: packed-euclid",
+      "metrics": {
+        "peak_qubits": 1333,
+        "full_shor_toffoli": 16400000000
+      },
+      "notes": "Exact reversible Proos-Zalka EEA register-sharing with length registers."
+    },
+    {
+      "id": "ecdsa-fail-c6f6d2c7",
+      "epva_utc": "2026-04-15T01:53:15Z",
+      "title": "ecdsafail-challenge codex-start forward-only Kaliski baseline",
+      "authors": "Layr-Labs/ecdsafail-challenge contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@c6f6d2c7"
+      ],
+      "regime": "PA-Core",
+      "classification": "internal_baseline",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "peak_qubits": 3595,
+        "avg_toffoli": 101284162,
+        "product": 364116562390
+      },
+      "notes": "Internal pre-launch Kaliski + Bennett baseline."
+    },
+    {
+      "id": "ecdsa-fail-bc2f2a48",
+      "epva_utc": "2026-04-21T20:45:14Z",
+      "title": "ecdsafail-challenge internal Kaliski + Litinski schoolbook baseline",
+      "authors": "Layr-Labs/ecdsafail-challenge contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@bc2f2a48"
+      ],
+      "regime": "PA-Core",
+      "classification": "tuning",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "peak_qubits": 2965,
+        "avg_toffoli": 4419498,
+        "product": 13103811570
+      },
+      "notes": "Litinski 2410.00899 add-sub schoolbook muls; child commit 65829e66 freed register u to reach 2,709q / 11.97B."
+    },
+    {
+      "id": "ecdsa-fail-65829e66",
+      "epva_utc": "2026-04-21T21:01:59Z",
+      "title": "ecdsafail-challenge internal Kaliski register-u freed checkpoint",
+      "authors": "Layr-Labs/ecdsafail-challenge contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@65829e66"
+      ],
+      "regime": "PA-Core",
+      "classification": "tuning",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "peak_qubits": 2709,
+        "avg_toffoli": 4420298,
+        "product": 11974587282
+      },
+      "notes": "Immediate child of bc2f2a48 freeing register u during the inversion body."
+    },
+    {
+      "id": "ecdsa-fail-62ae3d00",
+      "epva_utc": "2026-05-29T11:04:16Z",
+      "other_dates_utc": {
+        "public_repo_created_utc": "2026-05-30T01:25:30Z",
+        "launch_commit_30c8ded_utc": "2026-05-30T07:44:06Z"
+      },
+      "title": "ecdsafail-challenge launch baseline (Era I Kaliski)",
+      "authors": "Layr-Labs/ecdsafail-challenge",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@62ae3d00"
+      ],
+      "regime": "PA-Core",
+      "classification": "launch_baseline",
+      "taxonomy_axis_b": "B1: kaliski-eea",
+      "metrics": {
+        "peak_qubits": 2715,
+        "avg_toffoli": 3960753,
+        "product": 10753444395
+      },
+      "notes": "Tuned two-pass Kaliski launch baseline; public repository created 2026-05-30T01:25:30Z (strictly after C1), requiring a de-identified C1 scaffold."
+    },
+    {
+      "id": "schrottenloher-2026",
+      "epva_utc": "2026-05-31T10:45:38Z",
+      "immutable_fallback_utc": "2026-06-01T13:29:30Z",
+      "t_broad_utc": "2026-06-02T00:00:00Z",
+      "other_dates_utc": {
+        "inria_gitlab_created_utc": "2026-05-31T10:45:38Z",
+        "arxiv_v1_utc": "2026-06-01T13:29:30Z",
+        "eprint_v1_utc": "2026-06-01T13:30:57Z",
+        "gitlab_add_paper_utc": "2026-06-01T13:34:05Z"
+      },
+      "title": "Optimized Point Addition Circuits for Elliptic Curve Discrete Logarithms",
+      "authors": "Andre Schrottenloher",
+      "sources": [
+        "gitlab.inria.fr/capsule/qarton-projects/ec-point-addition",
+        "arXiv:2606.02235v1",
+        "ePrint:2026/1128"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B3: dialog-gcd",
+      "metrics": {
+        "operating_points": [
+          {
+            "id": "schrottenloher-space-opt",
+            "label": "Schrottenloher space-opt",
+            "peak_qubits": 1192,
+            "avg_toffoli": 2392355,
+            "product": 2851687160,
+            "derived": false
+          },
+          {
+            "id": "schrottenloher-gate-opt",
+            "label": "Schrottenloher gate-opt",
+            "peak_qubits": 1446,
+            "avg_toffoli": 1864038,
+            "product": 2695398948,
+            "derived": false
+          }
+        ]
+      },
+      "notes": "Adapts Khattar 2510.10967 Dialog-EEA to prime-field in-place multiplication with base-3 transcript packing and pseudo-Mersenne approximate arithmetic. Primary C1 target; both Inria GitLab EPVA (2026-05-31T10:45:38Z) and immutable arXiv v1 fallback (2026-06-01T13:29:30Z) sit >24h after C1."
+    },
+    {
+      "id": "ecdsa-fail-era2-cddd5dfe",
+      "epva_utc": "2026-06-02T06:04:44Z",
+      "other_dates_utc": {
+        "commit_4b9cfbb5_utc": "2026-06-02T07:51:13Z",
+        "commit_7021abea_utc": "2026-06-02T17:31:02Z"
+      },
+      "title": "ecdsa.fail Era II Dialog-GCD port (cddd5dfe -> 4b9cfbb5 -> 7021abea)",
+      "authors": "Pierre-Luc Dallaire-Demers and community contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@cddd5dfe",
+        "Layr-Labs/ecdsafail-challenge@4b9cfbb5",
+        "Layr-Labs/ecdsafail-challenge@7021abea"
+      ],
+      "regime": "PA-Core",
+      "classification": "adoption_port",
+      "taxonomy_axis_b": "B3: dialog-gcd",
+      "metrics": {
+        "operating_points": [
+          {
+            "label": "4b9cfbb5 (interpolated-sample)",
+            "peak_qubits": 1698,
+            "avg_toffoli": 1928442,
+            "product": 3274494516
+          },
+          {
+            "label": "7021abea",
+            "peak_qubits": 1543,
+            "avg_toffoli": 1695087,
+            "product": 2615519241
+          }
+        ]
+      },
+      "notes": "First leaderboard Dialog-GCD port landed 16.5h after arXiv:2606.02235v1."
+    },
+    {
+      "id": "trailmix-2026",
+      "epva_utc": "2026-06-05T19:01:55Z",
+      "title": "TrailMix open Rust kickmix circuit suite (Jump-2 + base-5 & shrunken-PZ)",
+      "authors": "Trail of Bits",
+      "sources": [
+        "github.com/trailofbits/trailmix"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B4: jump-k-dialog",
+      "metrics": {
+        "operating_points": [
+          {
+            "label": "jump-lowqubit",
+            "peak_qubits": 1169,
+            "avg_toffoli": 2085499,
+            "product": 2437948331
+          },
+          {
+            "label": "jump-lowtof",
+            "peak_qubits": 1412,
+            "avg_toffoli": 1903256,
+            "product": 2687397472
+          },
+          {
+            "label": "shrunken-PZ",
+            "peak_qubits": 1050,
+            "avg_toffoli": 32338076,
+            "product": 33954979800
+          }
+        ]
+      },
+      "notes": "Introduces Jump-2 Stein binary-GCD dialog with base-5 transcript codec, dominating both derived Google points on both axes."
+    },
+    {
+      "id": "luo-2-2026",
+      "epva_utc": "2026-07-15T13:25:00Z",
+      "other_dates_utc": {
+        "arxiv_v2_utc": "2026-08-09T00:00:00Z",
+        "arxiv_v3_utc": "2026-09-05T00:00:00Z"
+      },
+      "title": "Quantum Algorithm for Elliptic Curve Discrete Logarithms with Space-Efficient Point Addition",
+      "authors": "Luo, Yang, Luo, Wang, Su, Sun, Li, Li",
+      "sources": [
+        "arXiv:2607.13816"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B2: packed-euclid",
+      "metrics": {
+        "peak_qubits": 835,
+        "avg_toffoli": 70290000,
+        "product": 58692150000,
+        "full_shor_toffoli": 1977000000
+      },
+      "notes": "Shrinks exact affine point addition to 3n + O(log n) = 835 logical qubits via register-shared exact EEA."
+    },
+    {
+      "id": "ecdsa-fail-era3-60d61859",
+      "epva_utc": "2026-07-26T09:21:37Z",
+      "other_dates_utc": {
+        "commit_afcc72ef_utc": "2026-08-18T06:04:44Z"
+      },
+      "title": "ecdsa.fail Era III peak (Jump-2 + off-peak classical addend + Karatsuba)",
+      "authors": "Layr-Labs/ecdsafail-challenge contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge@60d61859",
+        "Layr-Labs/ecdsafail-challenge@afcc72ef"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B4: jump-k-dialog",
+      "metrics": {
+        "operating_points": [
+          {
+            "label": "60d61859 (8e9c9a2)",
+            "peak_qubits": 1151,
+            "avg_toffoli": 1299453,
+            "product": 1495670403,
+            "fresh_error_rate": 0.00192
+          },
+          {
+            "label": "afcc72ef (competition-frontier)",
+            "peak_qubits": 1153,
+            "avg_toffoli": 1284345,
+            "product": 1480849785
+          }
+        ]
+      },
+      "notes": "Breaks the 1,168q wall via off-peak classical addend materialization and Karatsuba squaring; 8e9c9a2 carries 0.192% fresh-input error."
+    },
+    {
+      "id": "ecdsa-fail-pingpong-pr56",
+      "epva_utc": "2026-08-21T09:51:48Z",
+      "title": "ecdsa.fail Ping-Pong division debut (PR #56)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #56",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#56",
+        "Layr-Labs/ecdsafail-challenge@897dda2b"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B5: ping-pong-div",
+      "metrics": {
+        "peak_qubits": 1321,
+        "avg_toffoli": 952707,
+        "product": 1258525947,
+        "fresh_error_rate": 0.00039
+      },
+      "notes": "Comparison-free, swap-free Ping-Pong division with fused double-and-add replay; first sub-1M Toffoli PA core."
+    },
+    {
+      "id": "ionq-2026",
+      "epva_utc": "2026-09-04T18:04:05Z",
+      "title": "Computing 256-bit elliptic curve discrete logarithms in 26 days on a fault-tolerant trapped-ion quantum computer with 20,000 qubits",
+      "authors": "Thomas Haner, et al. (IonQ)",
+      "sources": [
+        "arXiv:2609.05625v1"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B3: dialog-gcd",
+      "metrics": {
+        "peak_qubits": 1457,
+        "avg_toffoli": 1196000,
+        "pa_win_toffoli": 1393000,
+        "full_shor_toffoli": 39000000
+      },
+      "notes": "Conditionally-inverted adders and rigorous >= 1 - 2^-128 success-probability bound."
+    },
+    {
+      "id": "ecdsa-fail-paper1-2609-09582",
+      "epva_utc": "2026-09-09T01:05:06Z",
+      "other_dates_utc": {
+        "arxiv_v2_utc": "2026-09-19T14:09:18Z"
+      },
+      "title": "ECDSA.Fail: Open Autoresearch for Optimizing Elliptic-Curve Point Addition in Shor's Algorithm",
+      "authors": "Long, Pender, Huang, Santos, Singh, et al.",
+      "sources": [
+        "arXiv:2609.09582v2"
+      ],
+      "regime": "Survey",
+      "classification": "survey",
+      "notes": "Documents Three Architectural Eras and a 400-commit optimization census (61% local tuning, 4.8% Fiat-Shamir nonce rerolls, 0.5% algorithmic substitution)."
+    },
+    {
+      "id": "ecdsa-fail-paper2-2609-28882",
+      "epva_utc": "2026-09-24T00:59:32Z",
+      "title": "Efficient Record-and-Replay Arithmetic for Quantum Elliptic-Curve Point Addition",
+      "authors": "Long et al.",
+      "sources": [
+        "arXiv:2609.28882v1"
+      ],
+      "regime": "PA-Win",
+      "classification": "technical_paper",
+      "taxonomy_axis_b": "B5: ping-pong-div",
+      "metrics": {
+        "peak_qubits": 1419,
+        "pa_win_toffoli": 1356324,
+        "conservative_pa_core_peak_qubits": 1375,
+        "conservative_pa_core_avg_toffoli": 1078051
+      },
+      "notes": "Controlled Jump-2 vs Ping-Pong ablations, split-address MBUC unlookup, and zero-error repaired circuits."
+    },
+    {
+      "id": "ecdsa-fail-pingpong-peak-pr444",
+      "epva_utc": "2026-09-29T07:42:33Z",
+      "title": "ecdsa.fail Ping-Pong division peak (PR #444)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #444",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#444",
+        "Layr-Labs/ecdsafail-challenge@718a807c"
+      ],
+      "regime": "PA-Core",
+      "classification": "tuning",
+      "taxonomy_axis_b": "B5: ping-pong-div",
+      "metrics": {
+        "peak_qubits": 1250,
+        "avg_toffoli": 888879,
+        "product": 1111098750
+      },
+      "notes": "Culmination of Ping-Pong division tuning immediately prior to GCD Skywalk."
+    },
+    {
+      "id": "ecdsa-fail-skywalk-debut-pr446",
+      "epva_utc": "2026-09-29T20:18:33Z",
+      "title": "ecdsa.fail GCD Skywalk debut (PR #446)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #446",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#446",
+        "Layr-Labs/ecdsafail-challenge@8ee337cb"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B6: gcd-skywalk",
+      "metrics": {
+        "peak_qubits": 1174,
+        "avg_toffoli": 946250,
+        "product": 1110897500
+      },
+      "notes": "Introduces GCD Skywalk unordered {u+v, u} HEO frame with parity-driven Fredkin swaps and 5-in-8 ternary tape."
+    },
+    {
+      "id": "ecdsa-fail-skywalk-pr493",
+      "epva_utc": "2026-10-04T23:41:52Z",
+      "title": "ecdsa.fail GCD Skywalk pre-C3b frontier (PR #493)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #493",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#493",
+        "Layr-Labs/ecdsafail-challenge@e3fd358e"
+      ],
+      "regime": "PA-Core",
+      "classification": "prior_sota",
+      "taxonomy_axis_b": "B6: gcd-skywalk",
+      "metrics": {
+        "peak_qubits": 1173,
+        "avg_toffoli": 944566,
+        "product": 1107975918,
+        "fresh_error_rate": 0.00214
+      },
+      "notes": "Pre-C3b GCD Skywalk Prior SOTA pair (1.1080B, lambda=0.214%)."
+    },
+    {
+      "id": "ecdsa-fail-skywalk-pr494",
+      "epva_utc": "2026-10-05T15:49:15Z",
+      "title": "ecdsa.fail GCD Skywalk pre-C3b Prior SOTA (PR #494)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #494",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#494",
+        "Layr-Labs/ecdsafail-challenge@9db31da9"
+      ],
+      "regime": "PA-Core",
+      "classification": "prior_sota",
+      "taxonomy_axis_b": "B6: gcd-skywalk",
+      "metrics": {
+        "peak_qubits": 1172,
+        "avg_toffoli": 945335,
+        "product": 1107932620,
+        "fresh_error_rate": 0.00216
+      },
+      "notes": "Pre-C3b GCD Skywalk Prior SOTA (1.1079B, lambda=0.216%), 8.15h before C3b."
+    },
+    {
+      "id": "ecdsa-fail-skywalk-pr499",
+      "epva_utc": "2026-10-06T18:32:33Z",
+      "title": "ecdsa.fail post-C3b buffer Skywalk commit (PR #499)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #499",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#499",
+        "Layr-Labs/ecdsafail-challenge@0c373cda"
+      ],
+      "regime": "PA-Core",
+      "classification": "tuning",
+      "taxonomy_axis_b": "B6: gcd-skywalk",
+      "metrics": {
+        "peak_qubits": 1170,
+        "avg_toffoli": 946553,
+        "product": 1107467010,
+        "fresh_error_rate": 0.00214
+      },
+      "notes": "Landed 18.5h after C3b inside the 24h pre-Leapfrog buffer; strictly excluded from C3b pre-cutoff artifacts."
+    },
+    {
+      "id": "ecdsa-fail-leapfrog-pr500",
+      "epva_utc": "2026-10-07T03:17:27Z",
+      "other_dates_utc": {
+        "pr_created_utc": "2026-10-07T03:17:33Z",
+        "pr_merged_utc": "2026-10-07T03:19:35Z"
+      },
+      "title": "ecdsa.fail Leapfrog 2-adic walk — first sub-1B circuit (PR #500)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #500",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#500",
+        "Layr-Labs/ecdsafail-challenge@86221adc"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B7: leapfrog-2adic",
+      "metrics": {
+        "peak_qubits": 1243,
+        "avg_toffoli": 804160,
+        "product": 999570880,
+        "fresh_error_rate": 0.00160
+      },
+      "notes": "Route-free multi-step 2-adic walk breaking 1.0B at +70-71q wider than pre-C3b Skywalk. C3b Branch 1 target (27.3h after C3b)."
+    },
+    {
+      "id": "gu-2026-divsteps",
+      "epva_utc": "2026-10-15T17:59:20Z",
+      "title": "Discovering state-of-the-art quantum circuits with large language models",
+      "authors": "Andi Gu, Alek H. Kemeny, Susanne F. Yelin, Mikhail D. Lukin",
+      "sources": [
+        "arXiv:2610.22367v1"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "B8: divsteps-safegcd",
+      "metrics": {
+        "operating_points": [
+          {
+            "id": "gu-divsteps",
+            "label": "Reversible prime-field Divsteps",
+            "peak_qubits": 935,
+            "avg_toffoli": 4000000,
+            "product": 3740000000,
+            "fresh_error_rate_cap": 0.00020
+          },
+          {
+            "id": "gu-spec-packed-euclid",
+            "label": "Specialized Packed Euclid",
+            "peak_qubits": 843,
+            "avg_toffoli": 21000000,
+            "product": 17703000000,
+            "fresh_error_rate_cap": 0.00020
+          }
+        ]
+      },
+      "notes": "First reversible prime-field Divsteps circuit with 60q deep-excursion stack and post-step trailing-zero decoding. C3b Branch 2 target."
+    },
+    {
+      "id": "ecdsa-fail-lowq-frontier",
+      "epva_utc": "2026-10-19T23:36:17Z",
+      "title": "ecdsa.fail low-Q Packed Euclid (Frogdrop Q675) and Divsteps-Ring hybrids (Lilypad-G Q872)",
+      "authors": "Layr-Labs/ecdsafail-challenge contributors",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#753",
+        "Layr-Labs/ecdsafail-challenge#802"
+      ],
+      "regime": "PA-Core",
+      "classification": "breakthrough",
+      "taxonomy_axis_b": "Hybrid(B8+B2)",
+      "metrics": {
+        "operating_points": [
+          {
+            "label": "Lilypad-G (b0462641)",
+            "peak_qubits": 872,
+            "avg_toffoli": 2400000,
+            "product": 2092800000
+          },
+          {
+            "label": "Frogdrop Q675 (7379f521)",
+            "peak_qubits": 675,
+            "avg_toffoli": 596100000,
+            "product": 402367500000
+          }
+        ]
+      },
+      "notes": "Community low-Q frontier combining Bernstein-Yang divsteps with packed cross-rings (Lilypad-G) and 3-of-4 ring Euclid (Frogdrop)."
+    },
+    {
+      "id": "luo-costello-2026-curve25519",
+      "epva_utc": "2026-10-30T03:55:03Z",
+      "title": "Elliptic Curve Arithmetic for Quantum Cryptanalysis: A Study of Curve25519",
+      "authors": "Yintong Luo, Craig Costello",
+      "sources": [
+        "ePrint:2026/2688"
+      ],
+      "regime": "Full-Shor",
+      "classification": "extension",
+      "metrics": {
+        "peak_qubits": 1189,
+        "full_shor_toffoli": 47199530
+      },
+      "notes": "Extends modern affine dialog/signed-table techniques to Curve25519."
+    },
+    {
+      "id": "guang-2026-unit-orbit",
+      "epva_utc": "2026-11-23T21:29:20Z",
+      "other_dates_utc": {
+        "arxiv_v2_utc": "2026-12-08T08:05:49Z"
+      },
+      "title": "How Small Can a Single Shor Run Be? Limits and Constructions for secp256k1",
+      "authors": "Guang, Xiong, Chen, Gao",
+      "sources": [
+        "arXiv:2611.31585v2"
+      ],
+      "regime": "Full-Shor",
+      "classification": "breakthrough",
+      "metrics": {
+        "peak_qubits": 1244,
+        "full_shor_toffoli": 12630000
+      },
+      "notes": "6-symmetry unit-orbit windows + Ekera splitting for secp256k1."
+    },
+    {
+      "id": "google-2026-block-times",
+      "epva_utc": "2026-12-08T18:59:23Z",
+      "title": "Quantum attacks on elliptic curve cryptography within the block times of most cryptocurrencies",
+      "authors": "Tanuj Khattar, Alon Zalcman, Martin Ekera, Ryan Babbush, Craig Gidney",
+      "sources": [
+        "arXiv:2612.13694v1"
+      ],
+      "regime": "Full-Shor",
+      "classification": "leap",
+      "notes": "Distributed low-latency Shor architecture splitting pre-key priming from single-window post-key latency."
+    },
+    {
+      "id": "ecdsa-fail-champion-pr3988",
+      "epva_utc": "2026-12-17T04:19:23Z",
+      "other_dates_utc": {
+        "pr_merged_utc": "2026-12-17T04:30:49Z"
+      },
+      "title": "ecdsa.fail Dec 2026 champion (PR #3988)",
+      "authors": "Layr-Labs/ecdsafail-challenge PR #3988",
+      "sources": [
+        "Layr-Labs/ecdsafail-challenge#3988",
+        "Layr-Labs/ecdsafail-challenge@1d3bf2b6"
+      ],
+      "regime": "PA-Core",
+      "classification": "tuning",
+      "taxonomy_axis_b": "B7: leapfrog-2adic",
+      "metrics": {
+        "peak_qubits": 1223,
+        "avg_toffoli": 715176,
+        "product": 874660248,
+        "fresh_error_rate": 0.00273
+      },
+      "notes": "Lumbda Lisp VM + post-pack Leapfrog champion (0.8747B, fresh error 0.273%)."
+    }
+  ]
+}

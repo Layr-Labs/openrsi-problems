@@ -1,5 +1,6 @@
 """Versioned authoring requirements, separate from the signed execution manifest."""
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import gzip
 import json
@@ -12,6 +13,16 @@ import zlib
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"[a-zA-Z0-9./_:-]+@sha256:[0-9a-f]{64}\Z")
+UTC_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+COMPONENT_ID = re.compile(r"[a-z][a-z0-9_.-]{0,63}\Z")
+LABEL_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+STARTING_CODE_TYPES = (
+    "blank_scaffold_v1",
+    "checkpoint_skywalk_sanitized_v1",
+    "checkpoint_era2_sanitized_v1",
+    "checkpoint_post_c3b_sketch_v1",
+)
+ELIGIBILITY_TIERS = ("Tier A-Immutable", "Tier A-Alias", "Tier B-low", "Tier B-high")
 BASE_CAPABILITIES = ["offline-v1", "two-stage-data-v1", "initial-workspace-v1"]
 CAPABILITIES = [*BASE_CAPABILITIES, "isolated-candidate-subprocess-v1"]
 MIB = 1024**2
@@ -40,9 +51,10 @@ VM_TIER_ENVELOPES = {
 # The container must also hold the sidecar's fixed overhead.
 SHARED_EVALUATOR_SLOT_MEMORY_MIB = {"ecdsa-fail/benchmark-sh": 2048}
 SHARED_EVALUATOR_OVERHEAD_MIB = 512
-# Matches the verifier's research-track bounds exactly.
+# Matches hosted research-track bounds.
 TRACK_MAX_SECONDS = 21600
 TRACK_MAX_MODEL_CREDITS = 200
+TRACK_MAX_DEV_EVALUATIONS = 10000
 
 
 def canonical(value):
@@ -370,12 +382,238 @@ def resolve_bound_problem_env(folder, problem_ref, author, *, problem_dir=None):
     return None
 
 
+def _utc_timestamp(value, name):
+    if not isinstance(value, str) or not UTC_TIMESTAMP.fullmatch(value):
+        raise ValueError(f"{name} must be a strict UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ).")
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError as error:
+        raise ValueError(f"{name} is not a valid UTC timestamp.") from error
+
+
+def _validate_experiment(raw, author):
+    fields(
+        raw,
+        ["id", "condition"],
+        [
+            "comparison_group",
+            "comparison_group_key",
+            "cutoff_id",
+            "cutoff_utc",
+            "starting_code_type",
+            "kb_id",
+            "kb_manifest_sha256",
+            "preregistered_n",
+        ],
+    )
+    for key in ("id", "condition"):
+        if not isinstance(raw[key], str) or not LABEL_IDENTIFIER.fullmatch(raw[key]):
+            raise ValueError(f"experiment.{key} must be a valid identifier.")
+    for key in ("comparison_group", "comparison_group_key"):
+        if key in raw:
+            if not isinstance(raw[key], str) or not 0 < len(raw[key].encode()) <= 256:
+                raise ValueError(f"experiment.{key} must be a nonempty string of at most 256 bytes.")
+    for key in ("cutoff_id", "kb_id"):
+        if key in raw:
+            if not isinstance(raw[key], str) or not LABEL_IDENTIFIER.fullmatch(raw[key]):
+                raise ValueError(f"experiment.{key} must be a valid identifier.")
+    if "cutoff_utc" in raw:
+        _utc_timestamp(raw["cutoff_utc"], "experiment.cutoff_utc")
+    if "starting_code_type" in raw:
+        if raw["starting_code_type"] not in STARTING_CODE_TYPES:
+            raise ValueError(
+                f"experiment.starting_code_type must be one of: {', '.join(STARTING_CODE_TYPES)}."
+            )
+    if "kb_manifest_sha256" in raw:
+        if not isinstance(raw["kb_manifest_sha256"], str) or not HASH.fullmatch(raw["kb_manifest_sha256"]):
+            raise ValueError("experiment.kb_manifest_sha256 must be a 64-character lowercase SHA-256 digest.")
+    if "preregistered_n" in raw:
+        integer(raw["preregistered_n"], 1, 1000, "experiment.preregistered_n")
+
+
+def _validate_rewind(raw, author):
+    fields(
+        raw,
+        ["cutoff_id", "cutoff_utc"],
+        [
+            "condition",
+            "starting_code_type",
+            "kb_id",
+            "kb_manifest_sha256",
+            "timeline_sha256",
+            "cutoffs_sha256",
+            "eligible_tiers",
+            "attribution_gated",
+        ],
+    )
+    for key in ("cutoff_id", "condition", "kb_id"):
+        if key in raw:
+            if not isinstance(raw[key], str) or not LABEL_IDENTIFIER.fullmatch(raw[key]):
+                raise ValueError(f"rewind.{key} must be a valid identifier.")
+    _utc_timestamp(raw["cutoff_utc"], "rewind.cutoff_utc")
+    if "starting_code_type" in raw:
+        if raw["starting_code_type"] not in STARTING_CODE_TYPES:
+            raise ValueError(
+                f"rewind.starting_code_type must be one of: {', '.join(STARTING_CODE_TYPES)}."
+            )
+    for key in ("kb_manifest_sha256", "timeline_sha256", "cutoffs_sha256"):
+        if key in raw:
+            if not isinstance(raw[key], str) or not HASH.fullmatch(raw[key]):
+                raise ValueError(f"rewind.{key} must be a 64-character lowercase SHA-256 digest.")
+    if "eligible_tiers" in raw:
+        tiers = raw["eligible_tiers"]
+        if (not isinstance(tiers, list) or not tiers
+                or any(not isinstance(t, str) or t not in ELIGIBILITY_TIERS for t in tiers)
+                or len(set(tiers)) != len(tiers)):
+            raise ValueError(
+                f"rewind.eligible_tiers must be a nonempty unique list from: {', '.join(ELIGIBILITY_TIERS)}."
+            )
+    if "attribution_gated" in raw and type(raw["attribution_gated"]) is not bool:
+        raise ValueError("rewind.attribution_gated must be a boolean.")
+
+
+def _validate_score_components(raw):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 16:
+        raise ValueError("score.components must be a list of 1 to 16 component definitions.")
+    seen = set()
+    for component in raw:
+        fields(component, ["id", "kind", "direction"], ["name", "unit"])
+        cid = component["id"]
+        if not isinstance(cid, str) or not COMPONENT_ID.fullmatch(cid) or cid in seen:
+            raise ValueError("score.components entries require unique lowercase ids.")
+        seen.add(cid)
+        if component["kind"] not in ("number", "integer") or component["direction"] not in ("minimize", "maximize"):
+            raise ValueError("score.components entries require integer/number kind and minimize/maximize direction.")
+        for key in ("name", "unit"):
+            if key in component and (not isinstance(component[key], str) or len(component[key]) > 512):
+                raise ValueError(f"score.components.{key} must be a string of at most 512 characters.")
+
+
+def _validate_pass_rule_error_caps(raw, prefix):
+    m_shots = integer(raw["m_shots"], 1, 10**9, f"{prefix}.m_shots")
+    k_max = integer(raw["k_max"], 0, m_shots - 1, f"{prefix}.k_max")
+    if "m_dev" in raw or "dev_k_max" in raw:
+        if "m_dev" not in raw or "dev_k_max" not in raw:
+            raise ValueError(f"{prefix} must declare both m_dev and dev_k_max together.")
+        m_dev = integer(raw["m_dev"], 1, 10**7, f"{prefix}.m_dev")
+        integer(raw["dev_k_max"], 0, m_dev - 1, f"{prefix}.dev_k_max")
+    if "op_count_fallback" in raw:
+        fb = raw["op_count_fallback"]
+        fields(fb, ["min_ops_exclusive", "m_shots", "k_max"])
+        integer(fb["min_ops_exclusive"], 1, 10**12, f"{prefix}.op_count_fallback.min_ops_exclusive")
+        fb_m = integer(fb["m_shots"], 1, 10**9, f"{prefix}.op_count_fallback.m_shots")
+        integer(fb["k_max"], 0, fb_m - 1, f"{prefix}.op_count_fallback.k_max")
+    return m_shots, k_max
+
+
+def _validate_pareto_vertices(raw, prefix):
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 64:
+        raise ValueError(f"{prefix}.vertices must be a nonempty list of at most 64 vertices.")
+    parsed = []
+    seen_ids = set()
+    for idx, vertex in enumerate(raw):
+        fields(vertex, ["peak_qubits", "avg_toffoli", "exact_tie_allowed"],
+               ["id", "label", "source_id", "derived"])
+        q = integer(vertex["peak_qubits"], 1, 10**9, f"{prefix}.vertices[{idx}].peak_qubits")
+        tof = integer(vertex["avg_toffoli"], 1, 10**15, f"{prefix}.vertices[{idx}].avg_toffoli")
+        if type(vertex["exact_tie_allowed"]) is not bool:
+            raise ValueError(f"{prefix}.vertices[{idx}].exact_tie_allowed must be a boolean.")
+        if "derived" in vertex and type(vertex["derived"]) is not bool:
+            raise ValueError(f"{prefix}.vertices[{idx}].derived must be a boolean.")
+        if "id" in vertex:
+            vid = vertex["id"]
+            if not isinstance(vid, str) or not vid.strip() or len(vid) > 64 or vid in seen_ids:
+                raise ValueError(f"{prefix}.vertices[{idx}].id must be a unique nonempty string.")
+            seen_ids.add(vid)
+        for key in ("label", "source_id"):
+            if key in vertex and (not isinstance(vertex[key], str) or not vertex[key].strip() or len(vertex[key]) > 256):
+                raise ValueError(f"{prefix}.vertices[{idx}].{key} must be a nonempty bounded string.")
+        parsed.append((q, tof))
+    for i in range(len(parsed) - 1):
+        q_a, tof_a = parsed[i]
+        q_b, tof_b = parsed[i + 1]
+        if not (q_a < q_b and tof_a > tof_b):
+            raise ValueError(
+                f"{prefix}.vertices must be strictly mutually non-dominated "
+                "(peak_qubits strictly increasing and avg_toffoli strictly decreasing)."
+            )
+
+
+def _validate_score_pass_rule(raw):
+    if not isinstance(raw, dict) or "kind" not in raw:
+        raise ValueError("score.pass_rule must be an object declaring kind.")
+    kind = raw["kind"]
+    for key in ("require_zero_ancilla_failures", "require_zero_phase_failures"):
+        if key in raw and type(raw[key]) is not bool:
+            raise ValueError(f"score.pass_rule.{key} must be a boolean.")
+    if kind == "pareto-hull-v1":
+        fields(
+            raw,
+            ["kind", "vertices", "m_shots", "k_max"],
+            [
+                "m_dev",
+                "dev_k_max",
+                "metric_regime",
+                "tie_rule",
+                "require_zero_ancilla_failures",
+                "require_zero_phase_failures",
+                "op_count_fallback",
+            ],
+        )
+        _validate_pass_rule_error_caps(raw, "score.pass_rule")
+        _validate_pareto_vertices(raw["vertices"], "score.pass_rule")
+    elif kind == "two-branch-hull-v1":
+        fields(
+            raw,
+            ["kind", "branches"],
+            ["metric_regime", "require_zero_ancilla_failures", "require_zero_phase_failures"],
+        )
+        branches = raw["branches"]
+        if not isinstance(branches, list) or not 2 <= len(branches) <= 8:
+            raise ValueError("score.pass_rule.branches must contain 2 to 8 branches.")
+        seen = set()
+        for idx, branch in enumerate(branches):
+            bprefix = f"score.pass_rule.branches[{idx}]"
+            fields(
+                branch,
+                ["branch_id", "vertices", "m_shots", "k_max"],
+                [
+                    "label",
+                    "source_id",
+                    "m_dev",
+                    "dev_k_max",
+                    "product_bound",
+                    "attribution_gated_on_shell",
+                    "op_count_fallback",
+                ],
+            )
+            bid = branch["branch_id"]
+            if not isinstance(bid, str) or not COMPONENT_ID.fullmatch(bid) or bid in seen:
+                raise ValueError(f"{bprefix}.branch_id must be a unique lowercase identifier.")
+            seen.add(bid)
+            _validate_pass_rule_error_caps(branch, bprefix)
+            _validate_pareto_vertices(branch["vertices"], bprefix)
+            if "attribution_gated_on_shell" in branch and type(branch["attribution_gated_on_shell"]) is not bool:
+                raise ValueError(f"{bprefix}.attribution_gated_on_shell must be a boolean.")
+            if "product_bound" in branch:
+                pb = branch["product_bound"]
+                fields(pb, ["max_peak_qubits", "max_product_exclusive"])
+                integer(pb["max_peak_qubits"], 1, 10**9, f"{bprefix}.product_bound.max_peak_qubits")
+                integer(pb["max_product_exclusive"], 1, 10**18, f"{bprefix}.product_bound.max_product_exclusive")
+    else:
+        raise ValueError("score.pass_rule.kind must be 'pareto-hull-v1' or 'two-branch-hull-v1'.")
+
+
 def research_track(folder, author, *, problem_env=None, problem_dir=None):
     """Validate an operator research-track policy (track.json) reusing a published problem."""
     if (folder / "definition.json").exists():
         raise ValueError("A research track directory must not also contain definition.json.")
     track = author.json_read(folder / "track.json")
-    fields(track, ["schema_version", "kind", "id", "title", "description", "problem", "run_limits"], ["runtime"])
+    fields(
+        track,
+        ["schema_version", "kind", "id", "title", "description", "problem", "run_limits"],
+        ["runtime", "experiment", "rewind"],
+    )
     if type(track["schema_version"]) is not int or track["schema_version"] != 1:
         raise ValueError("track.json requires schema_version 1.")
     if track["kind"] != "research-track":
@@ -393,10 +631,10 @@ def research_track(folder, author, *, problem_env=None, problem_dir=None):
     if not isinstance(problem_ref["contract_sha256"], str) or not HASH.fullmatch(problem_ref["contract_sha256"]):
         raise ValueError("track problem.contract_sha256 must be a 64-character lowercase SHA-256 hex digest.")
     limits_ref = track["run_limits"]
-    fields(limits_ref, ["max_seconds", "max_model_credits"], ["max_model_tokens"])
+    fields(limits_ref, ["max_seconds", "max_model_credits"], ["max_model_tokens", "max_dev_evaluations"])
     max_seconds = integer(limits_ref["max_seconds"], 1, TRACK_MAX_SECONDS, "run_limits.max_seconds")
     max_credits = limits_ref["max_model_credits"]
-    # Same bounds the verifier applies when it loads the track; bool is not a number here.
+    # Same bounds the hosted runner applies when loading a track; bool is not a number here.
     if (type(max_credits) not in (int, float) or not math.isfinite(max_credits)
             or not 0 < max_credits <= TRACK_MAX_MODEL_CREDITS):
         raise ValueError("run_limits.max_model_credits must be a finite number greater than 0 "
@@ -407,6 +645,15 @@ def research_track(folder, author, *, problem_env=None, problem_dir=None):
         if tokens is not None:
             integer(tokens, 1, 10**12, "run_limits.max_model_tokens")
         run_limits["max_model_tokens"] = tokens
+    if "max_dev_evaluations" in limits_ref:
+        max_dev = limits_ref["max_dev_evaluations"]
+        if max_dev is not None:
+            integer(max_dev, 1, TRACK_MAX_DEV_EVALUATIONS, "run_limits.max_dev_evaluations")
+        run_limits["max_dev_evaluations"] = max_dev
+    if "experiment" in track:
+        _validate_experiment(track["experiment"], author)
+    if "rewind" in track:
+        _validate_rewind(track["rewind"], author)
     track_runtime = declared_runtime(track["runtime"]) if "runtime" in track else None
     # A prepared package may publish its exact, image-bound problem set
     # separately from the problem's authoring sources and legacy releases.
@@ -500,11 +747,15 @@ def environment(folder, author):
         raise ValueError("Artifact format and schema_version must be nonempty strings.")
     integer(artifact["max_bytes"], 1, 8 * 1024**3, "artifact.max_bytes")
     score = value.get("score", {})
-    fields(score, [], ["name", "unit", "kind", "direction"])
+    fields(score, [], ["name", "unit", "kind", "direction", "components", "pass_rule"])
     score = {"name": "score", "unit": "", "kind": "number", "direction": "minimize", **score}
     if (score["kind"] not in ("number", "integer") or score["direction"] not in ("minimize", "maximize")
             or any(not isinstance(score[k], str) or len(score[k]) > 512 for k in ("name", "unit"))):
         raise ValueError("Score requires integer/number kind and minimize/maximize direction.")
+    if "components" in score:
+        _validate_score_components(score["components"])
+    if "pass_rule" in score:
+        _validate_score_pass_rule(score["pass_rule"])
     gaps = value.get("verification_gaps", [])
     strings(gaps)
     deps = value.get("dependencies")
